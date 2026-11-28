@@ -1,5 +1,11 @@
 # Done log
 
+## 2026-11-28 — New Music Weekly: the Friday run and the phone (`m25/s5-new-music-weekly-the-friday-run`)
+
+- **Result:** Added the weekly MCP workflow, missed-Friday alert, and automation guide, plus the pinned iPhone Weekly with hidden picks and scored outcomes. Retry staging is idempotent, and Catchup excludes the current week.
+- **Verification:** Ran against 4caf4c1 (pushed to origin/m25/s5-new-music-weekly-the-friday-run). Passed: swift test --package-path VinylFeverCore; swift test --package-path VinylFeverNotes; swift test --package-path VinylFeverListening; xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation test; xcodebuild -scheme VinylFeverMobile -destination generic/platform=iOS Simulator -skipMacroValidation build; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation test. Failed: none. The MCP self-test passed. The live smoke passed the Weekly instruction and tool-list checks and library overview; the existing recent_listening probe stalled on iCloud directory enumeration and the architect will retry it on the mini at re-review.
+- **Owed:** M25 S5, M25 S6's device gate, in [device-passes.md](device-passes.md).
+
 ## 2026-11-28 — Tracked Playlist Catchup (`m25/s3-playlist-catchup-tracked-playlis`)
 
 - **Result:** The helper records changed snapshots for playlists labeled tracked, and the phone lists unheard tracks with their sources in Playlist Catchup.
