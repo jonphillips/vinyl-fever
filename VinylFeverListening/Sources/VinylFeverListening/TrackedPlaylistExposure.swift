@@ -90,10 +90,10 @@ extension TrackedPlaylistCatalogClient: DependencyKey {
       do {
         let library = try await Self.libraryPlaylists()
         let storefront = try await Self.storefront()
+        let entries = library.map { TrackedPlaylistLibraryEntry(name: $0.name, catalogID: $0.catalogID) }
         var results: [TrackedPlaylistCatalogResult] = []
         for playlist in playlists {
           let cachedID = Self.readCache()[playlist.name]
-          let entries = library.map { TrackedPlaylistLibraryEntry(name: $0.name, catalogID: $0.catalogID) }
           switch TrackedPlaylistCatalogResolver.resolve(
             name: playlist.name, library: entries, cachedID: cachedID
           ) {

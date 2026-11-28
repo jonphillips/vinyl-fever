@@ -119,11 +119,16 @@ private enum PlaylistMusicClientKey: DependencyKey {
       return Array(try await request.response().songs)
     },
     catalogSongsByIDs: { rawIDs in
+      // Batches keep each request well under Apple Music's per-request ID limit.
       let ids = rawIDs.map(MusicItemID.init(rawValue:))
-      guard !ids.isEmpty else { return [] }
-      var request = MusicCatalogResourceRequest<Song>(matching: \.id, memberOf: ids)
-      request.limit = ids.count
-      return Array(try await request.response().items)
+      var songs: [Song] = []
+      for start in stride(from: 0, to: ids.count, by: 100) {
+        let batch = Array(ids[start..<min(start + 100, ids.count)])
+        var request = MusicCatalogResourceRequest<Song>(matching: \.id, memberOf: batch)
+        request.limit = batch.count
+        songs += try await request.response().items
+      }
+      return songs
     },
     playPlaylist: { playlist, entry in
       let player = SystemMusicPlayer.shared

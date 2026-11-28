@@ -234,11 +234,6 @@ private struct PlaylistHomeView: View {
         Task { await playbackModel.prepareCatchup(catchupModel.displayedSongs) }
       }
     }
-    .onChange(of: catchupModel.sourceFilter) { _, _ in
-      if model.selection == .catchup {
-        Task { await playbackModel.prepareCatchup(catchupModel.displayedSongs) }
-      }
-    }
   }
 }
 
