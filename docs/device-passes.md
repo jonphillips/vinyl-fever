@@ -51,6 +51,8 @@ goes in `DONE-LOG.md`.
 - **album-title-fills-show-fields:** After the Mac install, parse Dave Hause - Live from Chicago 2026 and confirm Date, Venue, Location, and Plan Album. Clear Venue, edit Album to a different venue, press Return, and confirm Venue fills while Date and Location stay unchanged. ([brief](efforts/archive/album-title-fills-show-fields.md))
 - **M25 S1:** Install on the mini. From the phone's ChatGPT, stage a short playlist that's easy to match: within two minutes it's in Music without touching a device, and the phone shows it Active. Stage one with a song that can't be found: the phone shows Needs you, then finish it there. ([M25](milestones/M25-weekly-triage.md))
 - **M25 S2:** Held until the mini's Messages Apple ID exists: set the phone number in Settings → Listening History, send the test message and confirm it alerts the phone, then repeat the unfound-song staging and confirm the iMessage arrives. ([M25](milestones/M25-weekly-triage.md))
+- **M25 S4:** On iPhone, Catchup lists songs from the five tracked lists with their sources; play one and confirm it disappears after the next poll; keep one and confirm it disappears after refresh. ([M25](milestones/M25-weekly-triage.md))
+- **M25 S3:** Follow Antidote, ALT-CTRL, Breaking Alternative, Pop Deluxe, and AltPop in Music and label each `tracked`; the following day, the tracked log has one snapshot line for each. ([M25](milestones/M25-weekly-triage.md))
 ## Setup steps held for Jon
 
 - **M25, any time:** follow Antidote, ALT-CTRL, Breaking Alternative, Pop Deluxe, and AltPop in

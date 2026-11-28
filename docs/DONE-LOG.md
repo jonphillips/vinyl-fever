@@ -1,5 +1,11 @@
 # Done log
 
+## 2026-11-28 — Tracked Playlist Catchup (`m25/s3-playlist-catchup-tracked-playlis`)
+
+- **Result:** The helper records changed snapshots for playlists labeled tracked, and the phone lists unheard tracks with their sources in Playlist Catchup.
+- **Verification:** Ran against 64b61a8 (pushed to origin/m25/s3-playlist-catchup-tracked-playlis). Passed: xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation test; xcodebuild -scheme VinylFeverMobile -destination generic/platform=iOS Simulator -skipMacroValidation build; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation test; swift test --package-path VinylFeverCore; swift test --package-path VinylFeverListening; swift test --package-path VinylFeverNotes. Failed: none. Current head passed 57 Listening, 82 Notes, 348 Core, 105 macOS, and 98 iOS tests; the iOS simulator build passed.
+- **Owed:** M25 S3, M25 S4's device gate, in [device-passes.md](device-passes.md).
+
 ## 2026-11-27 — Staged playlists create themselves, with an alert when one can't (`m25/s1-staged-playlists`, #214)
 
 - **Result:** Vinyl Fever's windowless --poll-listening run on the mini now creates each staged playlist whose songs all match, and writes a needs-review line when a song is ambiguous or not found, when Apple Music fails, or when a playlist with that name is already in Music. created and dismissed lines outrank needs-review, and a needs-review playlist archives after the usual 14 days. The phone and the Mac inbox show Needs you, with the count or the reason. The run sends one iMessage per needs-review line to the number set in Settings → Listening History, which also has Send test message. The daily backup still runs from the same path, and WatchPaths on the inbox starts a run within a minute of staging.
