@@ -160,6 +160,7 @@ struct TasteIntelligenceTests {
     let week = NewMusicWeek(lastModifiedDate: date, fetchedAt: date, host: "Mini", tracks: [
       NewMusicTrack(catalogID: "1", title: "Picked Keep", artist: "A", releaseDate: "2026-10-30"),
       NewMusicTrack(catalogID: "2", title: "Unpicked Pass", artist: "B", releaseDate: "2026-10-30"),
+      NewMusicTrack(catalogID: "3", title: "Heard Before Pick", artist: "D", releaseDate: "2026-10-30"),
     ])
     let keptTrack = LibraryTrack(persistentID: "1", name: "Picked Keep", artist: "A")
     let snapshot = LibrarySnapshot(generatedAt: finishedAt.addingTimeInterval(1), tracks: [keptTrack], playlists: [
@@ -174,6 +175,8 @@ struct TasteIntelligenceTests {
           reasons: [], artistKnown: false, picked: true, source: "apple-new-music"),
         RecommendationTrack(artist: "B", title: "Unpicked Pass", year: 2026, familiar: false,
           reasons: [], artistKnown: false, picked: false, source: "apple-new-music"),
+        RecommendationTrack(artist: "D", title: "Heard Before Pick", year: 2026, familiar: false,
+          reasons: [], artistKnown: false, heardBeforePick: true, picked: true, source: "apple-new-music"),
         RecommendationTrack(artist: "C", title: "Chat Extra", year: 2026, familiar: false,
           reasons: [], artistKnown: false, why: "A bright chorus.", source: "chat"),
       ], batchDate: date)
@@ -184,6 +187,7 @@ struct TasteIntelligenceTests {
 
     #expect(outcome.kind == "new-music-weekly")
     #expect(outcome.songs.map { $0.source ?? "" } == ["apple-new-music", "apple-new-music", "chat"])
+    #expect(outcome.heardBeforePick == ["D — Heard Before Pick"])
     #expect(outcome.pickedCounts == ["kept": 1])
     #expect(outcome.notPickedCounts == ["passed": 1])
     #expect(outcome.songs[0].classification == .kept)

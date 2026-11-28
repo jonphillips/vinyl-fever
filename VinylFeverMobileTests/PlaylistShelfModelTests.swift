@@ -35,6 +35,110 @@ struct PlaylistShelfModelTests {
   }
 
   @Test @MainActor
+  func weeklyPresentationHidesPicksUntilFinishedAndSummarizesAppleSongsOnly() throws {
+    let stagedAt = Date(timeIntervalSince1970: 1_800_000_000)
+    let weekDate = stagedAt.addingTimeInterval(-86_400)
+    let batch = RecommendationBatch(kind: "new-music-weekly", recordedAt: stagedAt, host: "Mini",
+      playlist: "New Music Weekly — 2027-01-14", tracks: [
+        RecommendationTrack(artist: "Apple Artist", title: "Picked Keeper", familiar: false, reasons: [],
+          artistKnown: false, picked: true, source: "apple-new-music", note: "Bright organ on the chorus."),
+        RecommendationTrack(artist: "Apple Artist", title: "Picked Pass", familiar: false, reasons: [],
+          artistKnown: false, picked: true, source: "apple-new-music"),
+        RecommendationTrack(artist: "Apple Artist", title: "Unpicked Keeper", familiar: false, reasons: [],
+          artistKnown: false, picked: false, source: "apple-new-music"),
+        RecommendationTrack(artist: "Chat Artist", title: "Extra Keeper", familiar: false, reasons: [],
+          artistKnown: false, why: "A sharp rhythm section.", source: "chat"),
+      ], batchDate: weekDate)
+    let playlist = try #require(PlaylistShelf.make(from: RecommendationLedgerReadResult(
+      batches: [batch], skippedLines: 0), now: stagedAt, calendar: .current, timeZone: .current).first)
+    let outcomes = PlaylistProgressResult(songs: [
+      playlist.songs[0].id: .kept(in: ["Keepers"]),
+      playlist.songs[1].id: .passed(withFeedback: false),
+      playlist.songs[2].id: .kept(in: ["Keepers"]),
+      playlist.songs[3].id: .kept(in: ["Keepers"]),
+    ])
+
+    let beforeFinish = WeeklyPlaylistPresentation(playlist: playlist, isFinished: false, progress: outcomes)
+    #expect(playlist.songs.map(\.title) == ["Picked Keeper", "Picked Pass", "Unpicked Keeper", "Extra Keeper"])
+    #expect(playlist.songs.map(\.tag) == [nil, nil, nil, "Chat's pick"])
+    #expect(playlist.songs[0].note == "Bright organ on the chorus.")
+    #expect(beforeFinish.revealsPicks == false)
+    #expect(beforeFinish.calledItSongIDs.isEmpty)
+    #expect(!beforeFinish.showsCalledIt(for: playlist.songs[0].id))
+    #expect(beforeFinish.summary == nil)
+
+    let afterFinish = WeeklyPlaylistPresentation(playlist: playlist, isFinished: true, progress: outcomes)
+    #expect(afterFinish.revealsPicks)
+    #expect(afterFinish.calledItSongIDs == Set([playlist.songs[0].id, playlist.songs[1].id]))
+    #expect(afterFinish.showsCalledIt(for: playlist.songs[0].id))
+    #expect(!afterFinish.showsCalledIt(for: playlist.songs[3].id))
+    #expect(afterFinish.summary == "The chat picked 2; you kept 1 of them, and 1 it didn’t pick.")
+  }
+
+  @Test @MainActor
+  func weeklyExtraIsExcludedFromCatchupByTheShelfModelKeys() async {
+    let now = ISO8601DateFormatter().date(from: "2026-11-28T12:00:00Z")!
+    let weekDate = now.addingTimeInterval(-86_400)
+    let weekly = RecommendationBatch(kind: "new-music-weekly", recordedAt: now, host: "Mini",
+      playlist: "New Music Weekly — 2026-11-27", tracks: [
+        RecommendationTrack(artist: "Pool Artist", title: "Pool Song", familiar: false, reasons: [],
+          artistKnown: false, why: "A bright hook.", source: "chat"),
+      ], batchDate: weekDate)
+    let model = await withDependencies({ dependencies in
+      dependencies.date.now = now
+      dependencies.keepLibraryClient.isAuthorized = { false }
+      dependencies.playlistShelfClient.read = {
+        RecommendationLedgerFolderRead(ledger: RecommendationLedgerReadResult(
+          batches: [weekly], skippedLines: 0), filesRead: 1, unreadableFileCount: 0, totalFileCount: 1)
+      }
+    }) {
+      let model = PlaylistShelfModel()
+      await model.refresh()
+      return model
+    }
+    let tracked = TrackedPlaylistSnapshot(name: "Antidote", catalogID: "editorial", lastModifiedDate: weekDate,
+      fetchedAt: now, host: "Mini", tracks: [
+        TrackedPlaylistTrack(catalogID: "pool-song", title: "Pool Song", artist: "Pool Artist", releaseDate: "2026-11-20"),
+      ])
+
+    let catchup = PlaylistCatchup.make(snapshots: [tracked], heardTrackKeys: [], keeperTrackKeys: [],
+      currentWeeklyTrackKeys: model.weeklyTrackKeys)
+
+    #expect(model.weeklyTrackKeys == [ListeningTextNormalizer.trackKey(artist: "Pool Artist", title: "Pool Song")])
+    #expect(catchup.isEmpty)
+  }
+
+  @Test @MainActor
+  func pinnedWeeklyShowsNeedsReviewStatus() async throws {
+    let now = ISO8601DateFormatter().date(from: "2026-11-28T12:00:00Z")!
+    let stagedAt = now.addingTimeInterval(-3_600)
+    let weekDate = now.addingTimeInterval(-86_400)
+    let weekly = RecommendationBatch(kind: "new-music-weekly", recordedAt: stagedAt, host: "Mini",
+      playlist: "New Music Weekly — 2026-11-27", tracks: [], batchDate: weekDate)
+    let event = PlaylistCreationEvent(kind: .needsReview, host: "Mini", recordedAt: stagedAt,
+      playlist: "New Music Weekly — 2026-11-27", at: stagedAt, writerHost: "Mini", songs: 1,
+      skipped: [PlaylistCreationSkippedSong(title: "Song", artist: "Artist", reason: "not-found")])
+    let model = await withDependencies({ dependencies in
+      dependencies.date.now = now
+      dependencies.keepLibraryClient.isAuthorized = { true }
+      dependencies.keepLibraryClient.libraryPlaylists = { [] }
+      dependencies.playlistShelfClient.read = {
+        RecommendationLedgerFolderRead(ledger: RecommendationLedgerReadResult(
+          batches: [weekly], skippedLines: 0),
+          creations: PlaylistCreationsReadResult(events: [event], skippedLines: 0, filesRead: 1),
+          filesRead: 1, unreadableFileCount: 0, totalFileCount: 1)
+      }
+    }) {
+      let model = PlaylistShelfModel()
+      await model.refresh()
+      return model
+    }
+
+    let pinned = try #require(model.weeklyPlaylist)
+    #expect(model.creationStatusText(for: pinned) == "Needs you · 1 song needs you")
+  }
+
+  @Test @MainActor
   func loadedAndPartlyUnreadable() async {
     let batch = RecommendationBatch(recordedAt: .now, host: "Test", playlist: "Power Pop", tracks: [
       RecommendationTrack(artist: "Band", title: "Song", familiar: false, reasons: [], artistKnown: true),

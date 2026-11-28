@@ -909,7 +909,9 @@ private actor LibraryMCPContext {
       tracks: allTracks.map { ContractTrack(artist: $0.artist, title: $0.title, album: $0.album, year: $0.year) }))
     let contract = "VF-PLAYLIST: v1\n" + String(decoding: contractJSON, as: UTF8.self)
     _ = try PlaylistContract.decode(contract)
-    _ = try inbox.stage(contract, slug: names, now: recordedAt)
+    if try !weeklyNameAlreadyExists(names) {
+      _ = try inbox.stage(contract, slug: names, now: recordedAt)
+    }
     let noteKeys = Set((try? tasteNotesBySong(identity: identity).keys) ?? Dictionary<String, [TasteNote]>().keys)
     let familiar = RecommendationFamiliarityIndex(snapshot: snapshot, index: try self.index().0,
       playlistIndex: playlistIndex, listeningLog: try? listeningLog(now: recordedAt), tasteNoteKeys: noteKeys,
@@ -985,6 +987,19 @@ private actor LibraryMCPContext {
     let formatter = DateFormatter(); formatter.calendar = Calendar(identifier: .gregorian)
     formatter.timeZone = TimeZone(secondsFromGMT: 0); formatter.dateFormat = "yyyy-MM-dd"
     return "New Music Weekly — \(formatter.string(from: date))"
+  }
+  private func weeklyNameAlreadyExists(_ name: String) throws -> Bool {
+    let inboxHasName = try inbox.list().contains { item in
+      guard let text = try? inbox.read(item), let decoded = try? PlaylistContract.decode(text) else { return false }
+      return decoded.request.name == name
+    }
+    if inboxHasName { return true }
+    let folder = tasteRootURL.appending(path: "playlist-creations", directoryHint: .isDirectory)
+    guard FileManager.default.fileExists(atPath: folder.path) else { return false }
+    let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+      .filter { $0.pathExtension == "jsonl" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    let data = try files.compactMap { try Self.readCoordinated($0) }
+    return PlaylistCreationsCodec.readFiles(data).events.contains { $0.playlist == name }
   }
   private static func releaseDate(_ value: String) -> Date? {
     let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX")

@@ -1205,16 +1205,20 @@ struct LibraryMCPServerTests {
     #expect(!String(describing: context).contains("apple-1"))
     #expect(!String(describing: context).contains(root.path))
 
-    let args = #"{"picks":[{"artist":"Apple Artist","title":"Apple Song"}],"notes":[{"artist":"Apple Artist","title":"Apple Song","note":"A crisp bass line anchors the chorus."}],"extras":[{"artist":"Extra Artist","title":"Extra Song","year":2026,"why":"The bright harmony answers the week’s opener.","like":[{"artist":"Missing Artist","title":"Missing Song","from":"Unavailable List"}]}]}"#
+    let args = #"{"picks":[{"artist":"Apple Artist","title":"Apple Song"}],"notes":[{"artist":"Apple Artist","title":"Apple Song","note":"A crisp bass line anchors the chorus."}],"extras":[{"artist":"Pool Artist","title":"Pool Song","year":2026,"why":"The bright harmony answers the week’s opener.","like":[{"artist":"Missing Artist","title":"Missing Song","from":"Unavailable List"}]}]}"#
     let first = try #require(await resultJSON(server, id: 102, name: "stage_new_music_weekly", arguments: args) as? [String: Any])
     #expect(first["recorded"] as? Bool == true)
     #expect(first["trackCount"] as? Int == 3)
     #expect(Set(first.keys) == ["recorded", "playlist", "trackCount", "ledgerRecorded", "missingYear", "unverifiedReferences", "truncated"])
-    #expect((first["unverifiedReferences"] as? [String]) == ["Extra Artist — Extra Song: Missing Artist — Missing Song"])
+    #expect((first["unverifiedReferences"] as? [String]) == ["Pool Artist — Pool Song: Missing Artist — Missing Song"])
     #expect(!String(describing: first).contains(root.path))
     let batchFiles = try FileManager.default.contentsOfDirectory(at: recommendations, includingPropertiesForKeys: nil)
     let ledger = RecommendationLedgerCodec.readFiles(try batchFiles.map { try Data(contentsOf: $0) })
     let batch = try #require(ledger.batches.first { $0.kind == "new-music-weekly" })
+    let evidence = RecommendationLedgerEvidenceIndex(ledger: ledger, identity: .empty)
+    #expect(evidence.forSong(artist: "Apple Artist", title: "Apple Song") == nil)
+    #expect(evidence.forSong(artist: "Other Artist", title: "Another Song") == nil)
+    #expect(evidence.forSong(artist: "Pool Artist", title: "Pool Song")?.count == 1)
     #expect(batch.kind == "new-music-weekly")
     #expect(batch.tracks.map { $0.source ?? "" } == ["apple-new-music", "apple-new-music", "chat"])
     #expect(batch.tracks[0].picked == false)
@@ -1228,11 +1232,78 @@ struct LibraryMCPServerTests {
     #expect(inboxFiles.count == 1)
     let staged = try PlaylistContract.decode(String(decoding: try Data(contentsOf: try #require(inboxFiles.first)), as: UTF8.self))
     #expect(staged.request.name == "New Music Weekly — 2026-11-27")
-    #expect(staged.request.tracks.map(\.title) == ["Apple Song", "Another Song", "Extra Song"])
+    #expect(staged.request.tracks.map(\.title) == ["Apple Song", "Another Song", "Pool Song"])
     let second = try #require(await resultJSON(server, id: 103, name: "stage_new_music_weekly", arguments: args) as? [String: Any])
     #expect(second["recorded"] as? Bool == false)
     #expect(try FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil).count == 1)
     #expect(RecommendationLedgerCodec.readFiles(try batchFiles.map { try Data(contentsOf: $0) }).batches.count == 2)
+    let refreshed = try #require(await resultJSON(server, id: 104, name: "new_music_weekly_context", arguments: "{}") as? [String: Any])
+    #expect(refreshed["alreadyStaged"] as? Bool == true)
+    #expect((refreshed["catchupPool"] as? [[String: Any]])?.isEmpty == true)
+  }
+
+  @Test("a failed weekly ledger append does not duplicate its staged inbox item on retry")
+  func failedWeeklyLedgerAppendDoesNotRestage() async throws {
+    let root = temporaryDirectory()
+    let tasteRoot = root.appending(path: "Taste Intelligence", directoryHint: .isDirectory)
+    let inbox = root.appending(path: "PlaylistInbox", directoryHint: .isDirectory)
+    let now = ISO8601DateFormatter().date(from: "2026-11-28T10:00:00Z")!
+    let weekDate = ISO8601DateFormatter().date(from: "2026-11-27T00:00:00Z")!
+    let exposure = tasteRoot.appending(path: "exposure", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: exposure, withIntermediateDirectories: true)
+    let week = NewMusicWeek(lastModifiedDate: weekDate, fetchedAt: now, host: "Mini", tracks: [
+      NewMusicTrack(catalogID: "apple-1", title: "Apple Song", artist: "Apple Artist", releaseDate: "2026-11-20"),
+    ])
+    try NewMusicExposureCodec.encode(week).write(to: exposure.appending(path: "mini.jsonl"))
+    let recommendations = tasteRoot.appending(path: "recommendations", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: recommendations, withIntermediateDirectories: true)
+    try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: recommendations.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: recommendations.path) }
+    let (server, _) = try makeServer(snapshot: LibrarySnapshot(generatedAt: now, tracks: []), inbox: inbox,
+      tasteRootURL: tasteRoot, now: { now })
+    let arguments = #"{"picks":[{"artist":"Apple Artist","title":"Apple Song"}],"extras":[{"artist":"Extra Artist","title":"Extra Song","year":2026,"why":"A clear reason."}]}"#
+
+    let first = try #require(await call(server, id: 201, name: "stage_new_music_weekly", arguments: arguments))
+    #expect(first.contains("\"isError\":true"))
+    #expect(try FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil).count == 1)
+    let second = try #require(await call(server, id: 202, name: "stage_new_music_weekly", arguments: arguments))
+    #expect(second.contains("\"isError\":true"))
+    #expect(try FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil).count == 1)
+  }
+
+  @Test("a creation record for the weekly name suppresses a new inbox item")
+  func existingWeeklyCreationRecordDoesNotRestage() async throws {
+    let root = temporaryDirectory()
+    let tasteRoot = root.appending(path: "Taste Intelligence", directoryHint: .isDirectory)
+    let inbox = root.appending(path: "PlaylistInbox", directoryHint: .isDirectory)
+    let now = ISO8601DateFormatter().date(from: "2026-11-28T10:00:00Z")!
+    let weekDate = ISO8601DateFormatter().date(from: "2026-11-27T00:00:00Z")!
+    let exposure = tasteRoot.appending(path: "exposure", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: exposure, withIntermediateDirectories: true)
+    let week = NewMusicWeek(lastModifiedDate: weekDate, fetchedAt: now, host: "Mini", tracks: [
+      NewMusicTrack(catalogID: "apple-1", title: "Apple Song", artist: "Apple Artist", releaseDate: "2026-11-20"),
+    ])
+    try NewMusicExposureCodec.encode(week).write(to: exposure.appending(path: "mini.jsonl"))
+    let creationFolder = tasteRoot.appending(path: "playlist-creations", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: creationFolder, withIntermediateDirectories: true)
+    let event = PlaylistCreationEvent(kind: .needsReview, host: "Mini", recordedAt: now,
+      playlist: "New Music Weekly — 2026-11-27", at: now, writerHost: "Mini",
+      skipped: [PlaylistCreationSkippedSong(title: "Apple Song", artist: "Apple Artist", reason: "not-found")])
+    let encodedCreation = try PlaylistCreationsCodec.encode(event)
+    try encodedCreation.write(to: creationFolder.appending(path: "Mini.jsonl"))
+    #expect(PlaylistCreationsCodec.readFiles([encodedCreation]).events.first?.playlist == event.playlist)
+    let (server, _) = try makeServer(snapshot: LibrarySnapshot(generatedAt: now, tracks: []), inbox: inbox,
+      tasteRootURL: tasteRoot, now: { now })
+    let arguments = #"{"picks":[{"artist":"Apple Artist","title":"Apple Song"}],"extras":[{"artist":"Extra Artist","title":"Extra Song","year":2026,"why":"A clear reason."}]}"#
+
+    let staged = try #require(await resultJSON(server, id: 203, name: "stage_new_music_weekly", arguments: arguments) as? [String: Any])
+
+    #expect(staged["recorded"] as? Bool == true)
+    #expect(!FileManager.default.fileExists(atPath: inbox.path))
+    let recommendations = tasteRoot.appending(path: "recommendations", directoryHint: .isDirectory)
+    let files = try FileManager.default.contentsOfDirectory(at: recommendations, includingPropertiesForKeys: nil)
+    let batches = RecommendationLedgerCodec.readFiles(try files.map { try Data(contentsOf: $0) }).batches
+    #expect(batches.contains { $0.kind == "new-music-weekly" })
   }
 
   @Test("staging refuses a New Music week saved more than six days ago")
