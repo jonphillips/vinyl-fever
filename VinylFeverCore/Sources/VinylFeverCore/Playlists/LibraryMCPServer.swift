@@ -899,21 +899,39 @@ private actor LibraryMCPContext {
       PlaylistToolPayload.Track(artist: extra.artist, title: extra.title, album: nil, year: extra.year,
         why: extra.why, like: extra.like, tag: nil, details: nil, story: nil, section: nil, hasYear: true)
     }
-    let contractTracks = allTracks.map { track in
-      "{\"artist\":\(Self.json(track.artist)),\"title\":\(Self.json(track.title)),\"year\":\(track.year.map(String.init) ?? "null")}"
-    }.joined(separator: ",")
-    let contract = "VF-PLAYLIST: v1\n{\"name\":\(Self.json(names)),\"description\":\"Apple's New Music with five chat picks\",\"tracks\":[\(contractTracks)]}"
+    // The same contract stage_playlist writes, so the album reaches the matcher as a hint.
+    struct ContractTrack: Encodable { var artist: String; var title: String; var album: String?; var year: Int? }
+    struct ContractPayload: Encodable { var name: String; var description: String?; var tracks: [ContractTrack] }
+    let description = "Apple's New Music, and \(payload.extras.count) more from the chat"
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    let contractJSON = try encoder.encode(ContractPayload(name: names, description: description,
+      tracks: allTracks.map { ContractTrack(artist: $0.artist, title: $0.title, album: $0.album, year: $0.year) }))
+    let contract = "VF-PLAYLIST: v1\n" + String(decoding: contractJSON, as: UTF8.self)
+    _ = try PlaylistContract.decode(contract)
     _ = try inbox.stage(contract, slug: names, now: recordedAt)
     let noteKeys = Set((try? tasteNotesBySong(identity: identity).keys) ?? Dictionary<String, [TasteNote]>().keys)
     let familiar = RecommendationFamiliarityIndex(snapshot: snapshot, index: try self.index().0,
       playlistIndex: playlistIndex, listeningLog: try? listeningLog(now: recordedAt), tasteNoteKeys: noteKeys,
       recommendationEvidence: RecommendationLedgerEvidenceIndex(ledger: ledger, identity: identity), recordedAt: recordedAt)
+    // Songs Jon heard before the picks aren't scored, as with record_new_music_picks; earlier picks keep their marks.
+    let heardKeys: Set<String>
+    if let priorPicks {
+      heardKeys = Set(priorPicks.tracks.filter { $0.heardBeforePick == true }.map {
+        TasteIntelligence.songKey(artist: $0.artist, title: $0.title, identity: identity)
+      })
+    } else if let log = try? listeningLog(now: recordedAt) {
+      heardKeys = Set(log.plays.filter { $0.windowEnd <= recordedAt }.map {
+        TasteIntelligence.songKey(artist: $0.item.artist, title: $0.item.title, identity: identity)
+      })
+    } else { heardKeys = [] }
     var records = week.tracks.map { track -> RecommendationTrack in
       let key = TasteIntelligence.songKey(artist: track.artist, title: track.title, identity: identity)
       return RecommendationTrack(artist: track.artist, title: track.title, album: track.album,
         year: track.releaseDate.flatMap { Int($0.prefix(4)) }, familiar: false,
         reasons: [], artistKnown: false,
-        heardBeforePick: false, picked: selectedPicks.contains(key), source: "apple-new-music", note: notesByKey[key])
+        heardBeforePick: heardKeys.contains(key), picked: selectedPicks.contains(key), source: "apple-new-music",
+        note: notesByKey[key])
     }
     var truncated = false
     records += payload.extras.map { extra in
@@ -947,7 +965,7 @@ private actor LibraryMCPContext {
         source: "chat")
     }
     let batch = RecommendationBatch(kind: "new-music-weekly", recordedAt: recordedAt, host: hostName(),
-      playlist: names, tracks: records, description: "Apple's New Music with five chat picks", batchDate: week.lastModifiedDate)
+      playlist: names, tracks: records, description: description, batchDate: week.lastModifiedDate)
     let folder = tasteRootURL.appending(path: "recommendations", directoryHint: .isDirectory)
     try RecommendationLedgerCodec.append(batch, host: hostName(), folder: folder)
     cachedRecommendationLedger = nil; cachedRecommendationFiles = [:]; cachedRecommendationEvidence = nil
@@ -967,10 +985,6 @@ private actor LibraryMCPContext {
     let formatter = DateFormatter(); formatter.calendar = Calendar(identifier: .gregorian)
     formatter.timeZone = TimeZone(secondsFromGMT: 0); formatter.dateFormat = "yyyy-MM-dd"
     return "New Music Weekly — \(formatter.string(from: date))"
-  }
-  private static func json(_ value: String) -> String {
-    let data = try! JSONSerialization.data(withJSONObject: [value], options: [.fragmentsAllowed, .withoutEscapingSlashes])
-    return String(decoding: data.dropFirst().dropLast(), as: UTF8.self)
   }
   private static func releaseDate(_ value: String) -> Date? {
     let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -1232,7 +1246,7 @@ public enum LibraryMCPServer {
   Vinyl Fever exposes Jon's Apple Music library and listening stats. Whenever Jon reacts to a song, artist, or playlist, states a preference, or explains a keep or a pass, call `record_taste_note` with his words word for word before you reply, then say briefly that it's saved so he can say 'don't'. Do not record the chat's own words or a paraphrase, playlist requests, small talk without a taste statement, or the same words twice in one conversation.
   """
   public static let instructions: String = {
-    instructionHead + "\n\nUse these tools for any claim about what Jon owns, has played, or has loved — never guess. Before proposing a final list, call check_tracks on it. For taste questions, start with list_playlists. Before choosing songs for a new playlist, read `recommendation_outcomes` and `taste_notes`; learn from what Jon passed, kept, and noted. Keepers are the strongest evidence, replay positions are ranks, report evidence by role, and don't infer taste from genre. sharedAccountEra play counts aren't Jon's alone. When Jon asks for a playlist, call stage_playlist with the final list; Jon creates it in Vinyl Fever on the Mac or iPhone. Stage discoveries with stage_playlist and give every discovery its original release year, Jon's request word for word as `request`, and a one-sentence description of the music as `description`. Give every discovery a one-sentence why and up to three songs in `like`. Show each song, then stage what you showed: your label for it as `tag`, the facts beside it as `details`, its paragraph as `story`, and its heading as `section`; the `story` is the same words Jon reads in chat. Cite only songs read from a Vinyl Fever tool in this conversation and name the playlist. Drop songs recommended before, unless Jon asks for them again. For a New Music week, read `new_music_weekly_context`, choose the picks, add notes only for specific facts about a song or artist (never hint at the pick), then call `stage_new_music_weekly`. Choose extras from the Catchup pool first; any outside pick must pass `check_tracks`. Include one to five extras, each with a verified year and one-sentence why. The weekly stage is one per week and a repeated call is a no-op. Keep picks hidden until Jon taps Done listening. When Jon asks which New Music songs he'll keep, read kept_and_passed, choose, then call record_new_music_picks right away, even if he has started listening. A week keeps its first picks, so `recorded: false` means they're already saved. If the call fails, show Jon the error as reported and say the picks weren't saved. When Jon says he's finished a New Music week, read kept_and_passed for its lastModifiedDate and call finish_new_music_week without asking him to confirm. Only his saying so counts; never infer it. Read recommendation_outcomes afterward. While `awaitingSnapshot` is true, report keeps and don't report passes yet. Once it's false, review the picks. Never claim an outcome a tool didn't report. If stage_playlist returns `ledgerRecorded: false`, tell Jon the playlist is staged but its record wasn't saved, and give him `ledgerReason`. `list_playlists` and `check_tracks` return `openQuestions` when there are any. In a taste conversation, ask at most one without waiting to be asked, and only when it bears on what Jon is doing. Record his reply word for word as `note`; never ask what tools can tell you. When Jon asks for a review of finished playlists, read `playlist_reviews`. If `outcomeSource` is `mac` and `snapshotTakenAt` is older than `finishedAt`, say that keeps since the snapshot may be missing. When you stage, show Jon each song's year, and its story or why. If the result lists `missingYear` or `unverifiedReferences`, tell Jon which songs. Don't stage the same batch again.\n\n" + PlaylistContract.trackRules + "\n\nDo not include IDs, ISRCs, or URLs."
+    instructionHead + "\n\nUse these tools for any claim about what Jon owns, has played, or has loved — never guess. Before proposing a final list, call check_tracks on it. For Jon's uploads, use an exact album from uploadedAlbums as the album hint. When Jon asks for the playlist, call stage_playlist with the final list instead of printing it; Jon creates it in Vinyl Fever on the Mac or iPhone. Snapshot age is in library_overview. For taste questions, start with list_playlists. Before choosing songs for a new playlist, read `recommendation_outcomes` and `taste_notes`, and learn from what Jon passed as well as what he kept, and from his notes on both. keepers are the strongest evidence and replay positions are ranks. Report evidence by role, not by counting playlists; don't infer taste from genre. sharedAccountEra play counts aren't Jon's alone. Stage discoveries with stage_playlist, because Vinyl Fever records which songs were new to Jon. Give every discovery its original release year, Jon's request word for word as `request`, including how he said it; never summarize it or substitute your plan. Include the chat's own one-sentence description of the music as `description`. Give every discovery a one-sentence why and up to three songs in `like`. Show each song in chat however suits the conversation, then stage what you showed: your label for it as `tag`, the facts beside it as `details`, its paragraph as `story`, and its heading as `section`. The `story` is the same words Jon reads in chat, not a second version. Cite only songs read from a Vinyl Fever tool in this conversation, and name the playlist you read each one from in `from`. Drop songs recommended before, unless Jon asks for them again. For a New Music week, read `new_music_weekly_context`, choose the picks, add notes only where you know something specific about the song or the artist, and never hint at the pick in a note (\"you'll like this\" is a pick). Choose one to five extras from the Catchup pool first; a song from anywhere else must pass check_tracks. Give each extra its original release year and a one-sentence why. Then call `stage_new_music_weekly`. A week stages once, so `recorded: false` means it's already staged. Never reveal the picks; the phone shows them after Jon taps Done listening. When Jon asks which New Music songs he'll keep, read kept_and_passed, choose, then call record_new_music_picks right away, even if he has started listening: songs he's already heard are marked and left out of scoring. A week keeps its first picks, so `recorded: false` means they're already saved. If the call fails, show Jon the error as reported and say the picks weren't saved. When Jon says he's finished a New Music week, read kept_and_passed for its lastModifiedDate and call finish_new_music_week without asking him to confirm. Only his saying so counts; never infer it. If he says he isn't done after all, call it with `undo: true`. Then read recommendation_outcomes. While `awaitingSnapshot` is true, the Mac is refreshing its library: report the keeps, and don't report passes yet. Check again after a minute or two. If it stays true, call finish_new_music_week again, then ask Jon to open Vinyl Fever on the Mac. Once it's false, review the picks: picked and kept, picked and passed, kept but not picked, and neither. Say which songs were heard before the picks and weren't scored. If the week has no picks, review what he kept. Record nothing of yours as a taste note. If stage_playlist returns `ledgerRecorded: false`, tell Jon the playlist is staged but its record wasn't saved, and give him `ledgerReason`. `list_playlists` and `check_tracks` return `openQuestions` when there are any. In a taste conversation, ask at most one without waiting to be asked, and only when it bears on what Jon is doing. Record his reply word for word as `note` with the question's id in `answers`. Record 'skip' or 'not now' the same way, with `skipped: true`. Name songs or playlists in `about` when he names them. When Jon asks for a review of finished playlists, read `playlist_reviews`, judge each against its request and each song's why and tag, show Jon the review, then record it with `record_playlist_review`. If `outcomeSource` is `mac` and `snapshotTakenAt` is older than `finishedAt`, say in the review that keeps since the snapshot may be missing. Never claim an outcome a tool didn't report. When you stage, show Jon each song's year, and its story or why. If the result lists `missingYear` or `unverifiedReferences`, tell Jon which songs. Don't stage the same batch again: a second staging marks every song as recommended before. Record a new question when evidence leaves a meaningful contrast unresolved, even if Jon isn't there; ask only when the answer could change your next recommendation, cite the evidence, and never ask what tools can tell you.\n\n" + PlaylistContract.trackRules + "\n\nDo not include IDs, ISRCs, or URLs."
   }()
 
   public static func newestFinishedPlaylist(tasteRootURL: URL? = nil) async throws -> PlaylistReviewEntry? {

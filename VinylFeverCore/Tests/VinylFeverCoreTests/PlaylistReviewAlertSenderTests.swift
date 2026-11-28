@@ -70,7 +70,7 @@ struct PlaylistReviewAlertSenderTests {
     }
 
     #expect(recorder.sentMessages.count == 1)
-    #expect(recorder.sentMessages.first?.1 == "New Music Weekly didn't run this week.\nFinish it in Vinyl Fever on your phone.")
+    #expect(recorder.sentMessages.first?.1 == "New Music Weekly didn't run this week.\nAsk the chat to do this week's New Music Weekly.")
     #expect(!String(describing: recorder.sentMessages).contains("hidden-id"))
   }
 }

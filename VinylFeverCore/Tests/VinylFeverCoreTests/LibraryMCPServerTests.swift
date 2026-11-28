@@ -1179,7 +1179,8 @@ struct LibraryMCPServerTests {
     try FileManager.default.createDirectory(at: recommendations, withIntermediateDirectories: true)
     let priorPicks = RecommendationBatch(kind: "new-music-picks", recordedAt: now.addingTimeInterval(-60), host: "Mini",
       tracks: [
-        RecommendationTrack(artist: "Apple Artist", title: "Apple Song", familiar: false, reasons: [], artistKnown: false, picked: false),
+        RecommendationTrack(artist: "Apple Artist", title: "Apple Song", familiar: false, reasons: [], artistKnown: false,
+          heardBeforePick: true, picked: false),
         RecommendationTrack(artist: "Other Artist", title: "Another Song", familiar: false, reasons: [], artistKnown: false, picked: true),
       ], batchDate: weekDate)
     try RecommendationLedgerCodec.encode(priorPicks).write(to: recommendations.appending(path: "picks.jsonl"))
@@ -1219,10 +1220,15 @@ struct LibraryMCPServerTests {
     #expect(batch.tracks[0].picked == false)
     #expect(batch.tracks[0].note == "A crisp bass line anchors the chorus.")
     #expect(batch.tracks[1].picked == true)
+    #expect(batch.tracks.map { $0.heardBeforePick } == [true, false, nil])
+    #expect(batch.description == "Apple's New Music, and 1 more from the chat")
     #expect(batch.tracks[2].why == "The bright harmony answers the week’s opener.")
     #expect(batch.tracks[2].like?.first?.found == "none")
     let inboxFiles = try FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil)
     #expect(inboxFiles.count == 1)
+    let staged = try PlaylistContract.decode(String(decoding: try Data(contentsOf: try #require(inboxFiles.first)), as: UTF8.self))
+    #expect(staged.request.name == "New Music Weekly — 2026-11-27")
+    #expect(staged.request.tracks.map(\.title) == ["Apple Song", "Another Song", "Extra Song"])
     let second = try #require(await resultJSON(server, id: 103, name: "stage_new_music_weekly", arguments: args) as? [String: Any])
     #expect(second["recorded"] as? Bool == false)
     #expect(try FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil).count == 1)

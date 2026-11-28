@@ -285,7 +285,7 @@ public enum TasteIntelligence {
       let scored = batch.coverage?.listening != false
       var rows: [RecommendationOutcomeSong] = []
       let heardBeforePick: [String]?
-      if batch.kind == "new-music-picks" {
+      if batch.kind == "new-music-picks" || batch.kind == "new-music-weekly" {
         let heard = batch.tracks.filter { !$0.familiar && $0.heardBeforePick == true }
           .map { "\($0.artist) — \($0.title)" }
         heardBeforePick = heard.isEmpty ? nil : heard

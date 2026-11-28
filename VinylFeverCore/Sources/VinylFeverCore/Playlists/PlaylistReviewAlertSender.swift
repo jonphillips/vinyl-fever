@@ -62,7 +62,7 @@ public struct PlaylistReviewAlertSender {
     let formatter = ISO8601DateFormatter(); formatter.formatOptions = [.withInternetDateTime]
     let key = "new-music-weekly-missed|\(formatter.string(from: latest.lastModifiedDate))"
     guard !alerts.hasAttempted(key) else { return }
-    let message = "New Music Weekly didn't run this week.\nFinish it in Vinyl Fever on your phone."
+    let message = "New Music Weekly didn't run this week.\nAsk the chat to do this week's New Music Weekly."
     let phoneNumber = alerts.phoneNumber().trimmingCharacters(in: .whitespacesAndNewlines)
     alerts.markAttempted(key)
     guard !phoneNumber.isEmpty else {
