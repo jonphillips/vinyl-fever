@@ -91,6 +91,30 @@ struct RecommendationLedgerTests {
     #expect(shelf.songs.map(\.sectionHeading) == [nil, "A", nil, "B", "A"])
   }
 
+  @Test("weekly shelf rows preserve Apple order, hide neither note nor extra label, and use the week identity")
+  func newMusicWeeklyShelfRows() throws {
+    let stagedAt = Date(timeIntervalSince1970: 1_801_000_000)
+    let weekDate = Date(timeIntervalSince1970: 1_800_000_000)
+    let weekly = RecommendationBatch(kind: "new-music-weekly", recordedAt: stagedAt, host: "Mini",
+      playlist: "New Music Weekly — 2027-01-15", tracks: [
+        RecommendationTrack(artist: "Apple Artist", title: "First", familiar: false, reasons: [], artistKnown: false,
+          picked: true, source: "apple-new-music", note: "A brittle snare opens the song."),
+        RecommendationTrack(artist: "Apple Artist", title: "Second", familiar: false, reasons: [], artistKnown: false,
+          picked: false, source: "apple-new-music"),
+        RecommendationTrack(artist: "Chat Artist", title: "Extra", familiar: false, reasons: [], artistKnown: false,
+          why: "The clipped vocal suits the week.", source: "chat"),
+      ], batchDate: weekDate)
+    let shelf = try #require(PlaylistShelf.make(from: RecommendationLedgerReadResult(
+      batches: [weekly], skippedLines: 0), now: stagedAt, calendar: .current, timeZone: .current).first)
+    #expect(shelf.id == PlaylistReviewsCodec.newMusicWeekID(weekDate))
+    #expect(shelf.songs.map(\.title) == ["First", "Second", "Extra"])
+    #expect(shelf.songs.map(\.tag) == [nil, nil, "Chat's pick"])
+    #expect(shelf.songs[0].note == "A brittle snare opens the song.")
+    #expect(shelf.songs[0].picked == true)
+    #expect(shelf.songs[1].picked == false)
+    #expect(shelf.songs[2].why == "The clipped vocal suits the week.")
+  }
+
   @Test("playlist paragraphs prefer the chat story for familiar songs and fall back to why")
   func playlistParagraph() throws {
     let date = Date(timeIntervalSince1970: 1_800_000_000)

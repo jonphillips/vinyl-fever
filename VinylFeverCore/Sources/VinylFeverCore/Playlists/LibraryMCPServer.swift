@@ -19,6 +19,13 @@ private struct PlaylistToolPayload: Decodable, Sendable {
     var hasYear: Bool
     enum CodingKeys: String, CodingKey { case artist, title, album, year, why, like, tag, details, story, section }
 
+    init(artist: String, title: String, album: String?, year: Int?, why: String?, like: [RecommendationLikeInput]?,
+      tag: String?, details: [String]?, story: String?, section: String?, hasYear: Bool) {
+      self.artist = artist; self.title = title; self.album = album; self.year = year; self.why = why
+      self.like = like; self.tag = tag; self.details = details; self.story = story; self.section = section
+      self.hasYear = hasYear
+    }
+
     init(from decoder: Decoder) throws {
       let values = try decoder.container(keyedBy: CodingKeys.self)
       artist = try values.decode(String.self, forKey: .artist)
@@ -44,6 +51,22 @@ private struct RecordNewMusicPicksPayload: Decodable, Sendable {
   var songs: [Song]
 }
 private struct FinishNewMusicWeekPayload: Decodable, Sendable { var week: String; var undo: Bool? }
+private struct StageNewMusicWeeklyPayload: Decodable, Sendable {
+  struct Song: Decodable, Sendable { var artist: String; var title: String }
+  struct Note: Decodable, Sendable { var artist: String; var title: String; var note: String }
+  struct Extra: Decodable, Sendable {
+    var artist: String; var title: String; var year: Int?; var why: String; var like: [RecommendationLikeInput]?
+    var hasYear: Bool
+    enum CodingKeys: String, CodingKey { case artist, title, year, why, like }
+    init(from decoder: Decoder) throws {
+      let values = try decoder.container(keyedBy: CodingKeys.self)
+      artist = try values.decode(String.self, forKey: .artist); title = try values.decode(String.self, forKey: .title)
+      year = try values.decodeIfPresent(Int.self, forKey: .year); why = try values.decode(String.self, forKey: .why)
+      like = try values.decodeIfPresent([RecommendationLikeInput].self, forKey: .like); hasYear = values.contains(.year)
+    }
+  }
+  var picks: [Song]; var notes: [Note]?; var extras: [Extra]
+}
 
 private struct RecommendationLikeInput: Codable, Sendable {
   var artist: String
@@ -130,6 +153,21 @@ private struct MCPKeptAndPassed: Encodable { var weeks: [NewMusicWeekResult]; va
 private struct MCPBaselines: Encodable { var baselines: TasteBaselines; var coverage: MCPTasteCoverage }
 private struct MCPRecommendationOutcomes: Encodable { var outcomes: RecommendationOutcomes; var coverage: MCPTasteCoverage }
 private struct MCPRecordPicks: Encodable { var recorded: Bool; var recordedAt: Date; var songCount: Int }
+private struct MCPWeeklyTrack: Encodable {
+  var artist: String; var title: String; var album: String?; var releaseDate: String?
+  var familiar: Bool; var band: ReleaseAgeBand
+}
+private struct MCPWeeklyExtraCandidate: Encodable {
+  var artist: String; var title: String; var album: String?; var year: Int?; var releaseDate: String?; var sources: [String]
+}
+private struct MCPNewMusicWeeklyContext: Encodable {
+  var lastModifiedDate: Date; var fetchedAt: Date; var tracks: [MCPWeeklyTrack]
+  var catchupPool: [MCPWeeklyExtraCandidate]; var alreadyStaged: Bool
+}
+private struct MCPStageNewMusicWeekly: Encodable {
+  var recorded: Bool; var playlist: String; var trackCount: Int; var ledgerRecorded: Bool; var ledgerReason: String?
+  var missingYear: [String]; var unverifiedReferences: [String]; var truncated: Bool
+}
 private struct MCPFinishedNewMusicWeek: Encodable {
   var recorded: Bool; var finishedAt: Date?; var awaitingSnapshot: Bool
   var snapshotTakenAt: Date; var counts: [String: Int]
@@ -738,6 +776,209 @@ private actor LibraryMCPContext {
     return MCPRecordPicks(recorded: true, recordedAt: recordedAt, songCount: songs.count)
   }
 
+  func newMusicWeeklyContext(now: Date) throws -> MCPNewMusicWeeklyContext {
+    let exposure = try newMusicExposure()
+    let weeks = exposure.records.compactMap { record -> NewMusicWeek? in
+      if case let .week(week) = record { week } else { nil }
+    }
+    guard let week = weeks.max(by: { $0.lastModifiedDate < $1.lastModifiedDate }) else {
+      throw ArgumentError.invalidShape("there is no saved New Music week")
+    }
+    let (snapshot, roles, playlistIndex, _, identity) = try playlistData()
+    let ledger = try recommendationLedger()
+    let evidence = RecommendationLedgerEvidenceIndex(ledger: ledger, identity: identity)
+    let heardKeys = Set((try? listeningLog(now: now).plays.map {
+      ListeningTextNormalizer.trackKey(artist: $0.item.artist, title: $0.item.title)
+    }) ?? [])
+    let trackByID = Dictionary(snapshot.tracks.map { ($0.persistentID, $0) }, uniquingKeysWith: { first, _ in first })
+    let keeperKeys = Set(PlaylistRoleMatcher.resolve(snapshot: snapshot, roles: roles)
+      .filter { $0.role == .keepers }.flatMap { row in
+        row.playlist.members.compactMap { id -> String? in
+          guard let track = trackByID[id] ?? snapshot.outsideTracks[id].map({ LibraryTrack(persistentID: id, name: $0.name, artist: $0.artist) })
+          else { return nil }
+          return ListeningTextNormalizer.trackKey(artist: track.artist, title: track.name)
+        }
+      })
+    let trackedFolder = tasteRootURL.appending(path: "tracked", directoryHint: .isDirectory)
+    let trackedFiles = (try? FileManager.default.contentsOfDirectory(at: trackedFolder, includingPropertiesForKeys: nil))?
+      .filter { $0.pathExtension == "jsonl" }.sorted { $0.lastPathComponent < $1.lastPathComponent } ?? []
+    let trackedData = try trackedFiles.compactMap { try Self.readCoordinated($0) }
+    let snapshots = TrackedPlaylistExposureCodec.readFiles(trackedData).compactMap { record -> TrackedPlaylistSnapshot? in
+      if case let .snapshot(value) = record { value } else { nil }
+    }
+    let catchup = PlaylistCatchup.make(snapshots: snapshots, heardTrackKeys: heardKeys,
+      keeperTrackKeys: keeperKeys, identity: identity)
+    let weekKeys = Set(week.tracks.map { TasteIntelligence.songKey(artist: $0.artist, title: $0.title, identity: identity) })
+    let ownedKeys = Set(snapshot.tracks.map { TasteIntelligence.songKey(artist: $0.artist, title: $0.name, identity: identity) })
+    let start = now.addingTimeInterval(-90 * 86_400)
+    let pool = catchup.compactMap { song -> MCPWeeklyExtraCandidate? in
+      guard let releaseDate = song.releaseDate, let releasedAt = Self.releaseDate(releaseDate), releasedAt >= start, releasedAt <= now,
+        !weekKeys.contains(TasteIntelligence.songKey(artist: song.artist, title: song.title, identity: identity)),
+        !ownedKeys.contains(TasteIntelligence.songKey(artist: song.artist, title: song.title, identity: identity)),
+        evidence.forSong(artist: song.artist, title: song.title) == nil else { return nil }
+      return MCPWeeklyExtraCandidate(artist: song.artist, title: song.title, album: song.album,
+        year: Int(releaseDate.prefix(4)), releaseDate: releaseDate, sources: song.sources)
+    }
+    let noteKeys = Set((try? tasteNotesBySong(identity: identity).keys) ?? Dictionary<String, [TasteNote]>().keys)
+    let familiarity = RecommendationFamiliarityIndex(snapshot: snapshot, index: try self.index().0,
+      playlistIndex: playlistIndex, listeningLog: try? listeningLog(now: now), tasteNoteKeys: noteKeys,
+      recommendationEvidence: evidence, recordedAt: now)
+    let year = Calendar(identifier: .gregorian).component(.year, from: week.lastModifiedDate)
+    let weeklyTracks = week.tracks.map { track in
+      let evaluated = familiarity.evaluate(artist: track.artist, title: track.title, album: track.album,
+        year: track.releaseDate.flatMap { Int($0.prefix(4)) })
+      return MCPWeeklyTrack(artist: track.artist, title: track.title, album: track.album,
+        releaseDate: track.releaseDate, familiar: evaluated.familiar,
+        band: TasteIntelligence.band(releaseYear: track.releaseDate.flatMap { Int($0.prefix(4)) }, batchYear: year))
+    }
+    let alreadyStaged = ledger.batches.contains { $0.kind == "new-music-weekly" && $0.batchDate == week.lastModifiedDate }
+    return MCPNewMusicWeeklyContext(lastModifiedDate: week.lastModifiedDate, fetchedAt: week.fetchedAt,
+      tracks: weeklyTracks, catchupPool: pool, alreadyStaged: alreadyStaged)
+  }
+
+  func stageNewMusicWeekly(_ payload: StageNewMusicWeeklyPayload, recordedAt: Date) throws -> MCPStageNewMusicWeekly {
+    guard (1...5).contains(payload.extras.count) else {
+      throw ArgumentError.invalidShape("extras must contain one to five songs")
+    }
+    let exposure = try newMusicExposure()
+    let weeks = exposure.records.compactMap { record -> NewMusicWeek? in
+      if case let .week(week) = record { week } else { nil }
+    }
+    guard let week = weeks.max(by: { $0.lastModifiedDate < $1.lastModifiedDate }) else {
+      throw ArgumentError.invalidShape("there is no saved New Music week")
+    }
+    guard recordedAt.timeIntervalSince(week.fetchedAt) <= 6 * 86_400 else {
+      throw ArgumentError.invalidShape("the latest saved New Music week is more than six days old")
+    }
+    let ledger = try recommendationLedger()
+    if let previous = ledger.batches.first(where: { $0.kind == "new-music-weekly" && $0.batchDate == week.lastModifiedDate }) {
+      return MCPStageNewMusicWeekly(recorded: false, playlist: previous.playlist ?? "New Music Weekly",
+        trackCount: previous.tracks.count, ledgerRecorded: true, ledgerReason: nil, missingYear: [],
+        unverifiedReferences: [], truncated: false)
+    }
+    let (snapshot, _, playlistIndex, _, identity) = try playlistData()
+    let (trackIndex, _) = try self.index()
+    let weekByKey = Dictionary(uniqueKeysWithValues: week.tracks.map {
+      (TasteIntelligence.songKey(artist: $0.artist, title: $0.title, identity: identity), $0)
+    })
+    let priorPicks = ledger.batches.first { $0.kind == "new-music-picks" && $0.batchDate == week.lastModifiedDate }
+    let selectedPicks: Set<String>
+    if let priorPicks {
+      selectedPicks = Set(priorPicks.tracks.filter { $0.picked == true }.map {
+        TasteIntelligence.songKey(artist: $0.artist, title: $0.title, identity: identity)
+      })
+    } else {
+      selectedPicks = Set(payload.picks.map { TasteIntelligence.songKey(artist: $0.artist, title: $0.title, identity: identity) })
+      guard !selectedPicks.isEmpty else { throw ArgumentError.invalidShape("picks must contain at least one song") }
+      guard selectedPicks.count == payload.picks.count else { throw ArgumentError.invalidShape("picks must not contain duplicates") }
+      guard selectedPicks.allSatisfy({ weekByKey[$0] != nil }) else {
+        throw ArgumentError.invalidShape("every pick must be from the latest saved New Music week")
+      }
+    }
+    let weeklyNotes = payload.notes ?? []
+    let notesByKey = Dictionary(weeklyNotes.map {
+      (TasteIntelligence.songKey(artist: $0.artist, title: $0.title, identity: identity), $0.note)
+    }, uniquingKeysWith: { first, _ in first })
+    guard weeklyNotes.allSatisfy({ $0.note.count <= 300 && weekByKey[TasteIntelligence.songKey(artist: $0.artist, title: $0.title, identity: identity)] != nil }) else {
+      throw ArgumentError.invalidShape("notes must be at most 300 characters and name songs from this week's New Music")
+    }
+    let weekKeys = Set(weekByKey.keys)
+    let extrasByKey = payload.extras.map { TasteIntelligence.songKey(artist: $0.artist, title: $0.title, identity: identity) }
+    guard Set(extrasByKey).count == extrasByKey.count, extrasByKey.allSatisfy({ !weekKeys.contains($0) }) else {
+      throw ArgumentError.invalidShape("extras must be unique songs outside this week's New Music")
+    }
+    guard payload.extras.allSatisfy({ $0.hasYear && $0.year != nil && !$0.why.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+      throw ArgumentError.invalidShape("every extra needs a verified year and a one-sentence why")
+    }
+    let names = Self.newMusicWeeklyName(week.lastModifiedDate)
+    let allTracks = week.tracks.map { track in
+      PlaylistToolPayload.Track(artist: track.artist, title: track.title, album: track.album,
+        year: track.releaseDate.flatMap { Int($0.prefix(4)) }, why: nil, like: nil, tag: nil,
+        details: nil, story: nil, section: nil, hasYear: true)
+    } + payload.extras.map { extra in
+      PlaylistToolPayload.Track(artist: extra.artist, title: extra.title, album: nil, year: extra.year,
+        why: extra.why, like: extra.like, tag: nil, details: nil, story: nil, section: nil, hasYear: true)
+    }
+    let contractTracks = allTracks.map { track in
+      "{\"artist\":\(Self.json(track.artist)),\"title\":\(Self.json(track.title)),\"year\":\(track.year.map(String.init) ?? "null")}"
+    }.joined(separator: ",")
+    let contract = "VF-PLAYLIST: v1\n{\"name\":\(Self.json(names)),\"description\":\"Apple's New Music with five chat picks\",\"tracks\":[\(contractTracks)]}"
+    _ = try inbox.stage(contract, slug: names, now: recordedAt)
+    let noteKeys = Set((try? tasteNotesBySong(identity: identity).keys) ?? Dictionary<String, [TasteNote]>().keys)
+    let familiar = RecommendationFamiliarityIndex(snapshot: snapshot, index: try self.index().0,
+      playlistIndex: playlistIndex, listeningLog: try? listeningLog(now: recordedAt), tasteNoteKeys: noteKeys,
+      recommendationEvidence: RecommendationLedgerEvidenceIndex(ledger: ledger, identity: identity), recordedAt: recordedAt)
+    var records = week.tracks.map { track -> RecommendationTrack in
+      let key = TasteIntelligence.songKey(artist: track.artist, title: track.title, identity: identity)
+      return RecommendationTrack(artist: track.artist, title: track.title, album: track.album,
+        year: track.releaseDate.flatMap { Int($0.prefix(4)) }, familiar: false,
+        reasons: [], artistKnown: false,
+        heardBeforePick: false, picked: selectedPicks.contains(key), source: "apple-new-music", note: notesByKey[key])
+    }
+    var truncated = false
+    records += payload.extras.map { extra in
+      let evaluated = familiar.evaluate(artist: extra.artist, title: extra.title, year: extra.year)
+      let likes = (extra.like ?? []).prefix(3).map { like -> RecommendationLike in
+        let citedPlaylist = like.from.flatMap { name in
+          snapshot.playlists.first { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }
+        }
+        let matchingTracks = trackIndex.matchingTracks(artist: like.artist, title: like.title)
+        var matchingIDs = Set(matchingTracks.map(\.persistentID))
+        let likeKey = TasteIntelligence.songKey(artist: like.artist, title: like.title, identity: identity)
+        for (persistentID, outsideTrack) in snapshot.outsideTracks where
+          TasteIntelligence.songKey(artist: outsideTrack.artist, title: outsideTrack.name,
+            identity: identity) == likeKey {
+          matchingIDs.insert(persistentID)
+        }
+        let found: String
+        if citedPlaylist?.members.contains(where: { matchingIDs.contains($0) }) == true {
+          found = "playlist"
+        } else if !matchingIDs.isEmpty {
+          found = "library"
+        } else {
+          found = "none"
+        }
+        return RecommendationLike(artist: like.artist, title: like.title, from: like.from, found: found)
+      }
+      if (extra.like?.count ?? 0) > 3 || extra.why.count > 300 { truncated = true }
+      return RecommendationTrack(artist: extra.artist, title: extra.title, year: extra.year,
+        familiar: evaluated.familiar, reasons: evaluated.reasons, artistKnown: evaluated.artistKnown,
+        why: String(extra.why.prefix(300)), like: likes,
+        source: "chat")
+    }
+    let batch = RecommendationBatch(kind: "new-music-weekly", recordedAt: recordedAt, host: hostName(),
+      playlist: names, tracks: records, description: "Apple's New Music with five chat picks", batchDate: week.lastModifiedDate)
+    let folder = tasteRootURL.appending(path: "recommendations", directoryHint: .isDirectory)
+    try RecommendationLedgerCodec.append(batch, host: hostName(), folder: folder)
+    cachedRecommendationLedger = nil; cachedRecommendationFiles = [:]; cachedRecommendationEvidence = nil
+    invalidateLatestRecommendationOutcomes()
+    let missingYear = week.tracks.filter { $0.releaseDate.flatMap { Int($0.prefix(4)) } == nil }
+      .map { "\($0.artist) — \($0.title)" }
+    let unverifiedReferences = records.flatMap { track -> [String] in
+      (track.like ?? []).filter { ($0.found != "playlist" && $0.from != nil) || $0.found == "none" }
+        .map { "\(track.artist) — \(track.title): \($0.artist) — \($0.title)" }
+    }
+    return MCPStageNewMusicWeekly(recorded: true, playlist: names, trackCount: records.count,
+      ledgerRecorded: true, ledgerReason: nil, missingYear: missingYear,
+      unverifiedReferences: unverifiedReferences, truncated: truncated)
+  }
+
+  private static func newMusicWeeklyName(_ date: Date) -> String {
+    let formatter = DateFormatter(); formatter.calendar = Calendar(identifier: .gregorian)
+    formatter.timeZone = TimeZone(secondsFromGMT: 0); formatter.dateFormat = "yyyy-MM-dd"
+    return "New Music Weekly — \(formatter.string(from: date))"
+  }
+  private static func json(_ value: String) -> String {
+    let data = try! JSONSerialization.data(withJSONObject: [value], options: [.fragmentsAllowed, .withoutEscapingSlashes])
+    return String(decoding: data.dropFirst().dropLast(), as: UTF8.self)
+  }
+  private static func releaseDate(_ value: String) -> Date? {
+    let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.calendar = Calendar(identifier: .gregorian); formatter.timeZone = TimeZone(secondsFromGMT: 0)
+    formatter.dateFormat = value.count == 4 ? "yyyy" : "yyyy-MM-dd"
+    return formatter.date(from: value)
+  }
+
   func recommendationEvidenceIndex(identity: ArtistIdentity) throws -> RecommendationLedgerEvidenceIndex {
     let ledger = try recommendationLedger()
     if let cachedRecommendationEvidence, cachedRecommendationEvidence.identity == identity {
@@ -991,7 +1232,7 @@ public enum LibraryMCPServer {
   Vinyl Fever exposes Jon's Apple Music library and listening stats. Whenever Jon reacts to a song, artist, or playlist, states a preference, or explains a keep or a pass, call `record_taste_note` with his words word for word before you reply, then say briefly that it's saved so he can say 'don't'. Do not record the chat's own words or a paraphrase, playlist requests, small talk without a taste statement, or the same words twice in one conversation.
   """
   public static let instructions: String = {
-    instructionHead + "\n\nUse these tools for any claim about what Jon owns, has played, or has loved — never guess. Before proposing a final list, call check_tracks on it. For Jon's uploads, use an exact album from uploadedAlbums as the album hint. When Jon asks for the playlist, call stage_playlist with the final list instead of printing it; Jon creates it in Vinyl Fever on the Mac or iPhone. Snapshot age is in library_overview. For taste questions, start with list_playlists. Before choosing songs for a new playlist, read `recommendation_outcomes` and `taste_notes`, and learn from what Jon passed as well as what he kept, and from his notes on both. keepers are the strongest evidence and replay positions are ranks. Report evidence by role, not by counting playlists; don't infer taste from genre. sharedAccountEra play counts aren't Jon's alone. Stage discoveries with stage_playlist, because Vinyl Fever records which songs were new to Jon. Give every discovery its original release year, Jon's request word for word as `request`, including how he said it; never summarize it or substitute your plan. Include the chat's own one-sentence description of the music as `description`. Give every discovery a one-sentence why and up to three songs in `like`. Show each song in chat however suits the conversation, then stage what you showed: your label for it as `tag`, the facts beside it as `details`, its paragraph as `story`, and its heading as `section`. The `story` is the same words Jon reads in chat, not a second version. Cite only songs read from a Vinyl Fever tool in this conversation, and name the playlist you read each one from in `from`. Drop songs recommended before, unless Jon asks for them again. When Jon asks which New Music songs he'll keep, read kept_and_passed, choose, then call record_new_music_picks right away, even if he has started listening: songs he's already heard are marked and left out of scoring. A week keeps its first picks, so `recorded: false` means they're already saved. If the call fails, show Jon the error as reported and say the picks weren't saved. When Jon says he's finished a New Music week, read kept_and_passed for its lastModifiedDate and call finish_new_music_week without asking him to confirm. Only his saying so counts; never infer it. If he says he isn't done after all, call it with `undo: true`. Then read recommendation_outcomes. While `awaitingSnapshot` is true, the Mac is refreshing its library: report the keeps, and don't report passes yet. Check again after a minute or two. If it stays true, call finish_new_music_week again, then ask Jon to open Vinyl Fever on the Mac. Once it's false, review the picks: picked and kept, picked and passed, kept but not picked, and neither. Say which songs were heard before the picks and weren't scored. If the week has no picks, review what he kept. Record nothing of yours as a taste note. If stage_playlist returns `ledgerRecorded: false`, tell Jon the playlist is staged but its record wasn't saved, and give him `ledgerReason`. `list_playlists` and `check_tracks` return `openQuestions` when there are any. In a taste conversation, ask at most one without waiting to be asked, and only when it bears on what Jon is doing. Record his reply word for word as `note` with the question's id in `answers`. Record 'skip' or 'not now' the same way, with `skipped: true`. Name songs or playlists in `about` when he names them. When Jon asks for a review of finished playlists, read `playlist_reviews`, judge each against its request and each song's why and tag, show Jon the review, then record it with `record_playlist_review`. If `outcomeSource` is `mac` and `snapshotTakenAt` is older than `finishedAt`, say in the review that keeps since the snapshot may be missing. Never claim an outcome a tool didn't report. When you stage, show Jon each song's year, and its story or why. If the result lists `missingYear` or `unverifiedReferences`, tell Jon which songs. Don't stage the same batch again: a second staging marks every song as recommended before. Record a new question when evidence leaves a meaningful contrast unresolved, even if Jon isn't there; ask only when the answer could change your next recommendation, cite the evidence, and never ask what tools can tell you.\n\n" + PlaylistContract.trackRules + "\n\nDo not include IDs, ISRCs, or URLs."
+    instructionHead + "\n\nUse these tools for any claim about what Jon owns, has played, or has loved — never guess. Before proposing a final list, call check_tracks on it. For taste questions, start with list_playlists. Before choosing songs for a new playlist, read `recommendation_outcomes` and `taste_notes`; learn from what Jon passed, kept, and noted. Keepers are the strongest evidence, replay positions are ranks, report evidence by role, and don't infer taste from genre. sharedAccountEra play counts aren't Jon's alone. When Jon asks for a playlist, call stage_playlist with the final list; Jon creates it in Vinyl Fever on the Mac or iPhone. Stage discoveries with stage_playlist and give every discovery its original release year, Jon's request word for word as `request`, and a one-sentence description of the music as `description`. Give every discovery a one-sentence why and up to three songs in `like`. Show each song, then stage what you showed: your label for it as `tag`, the facts beside it as `details`, its paragraph as `story`, and its heading as `section`; the `story` is the same words Jon reads in chat. Cite only songs read from a Vinyl Fever tool in this conversation and name the playlist. Drop songs recommended before, unless Jon asks for them again. For a New Music week, read `new_music_weekly_context`, choose the picks, add notes only for specific facts about a song or artist (never hint at the pick), then call `stage_new_music_weekly`. Choose extras from the Catchup pool first; any outside pick must pass `check_tracks`. Include one to five extras, each with a verified year and one-sentence why. The weekly stage is one per week and a repeated call is a no-op. Keep picks hidden until Jon taps Done listening. When Jon asks which New Music songs he'll keep, read kept_and_passed, choose, then call record_new_music_picks right away, even if he has started listening. A week keeps its first picks, so `recorded: false` means they're already saved. If the call fails, show Jon the error as reported and say the picks weren't saved. When Jon says he's finished a New Music week, read kept_and_passed for its lastModifiedDate and call finish_new_music_week without asking him to confirm. Only his saying so counts; never infer it. Read recommendation_outcomes afterward. While `awaitingSnapshot` is true, report keeps and don't report passes yet. Once it's false, review the picks. Never claim an outcome a tool didn't report. If stage_playlist returns `ledgerRecorded: false`, tell Jon the playlist is staged but its record wasn't saved, and give him `ledgerReason`. `list_playlists` and `check_tracks` return `openQuestions` when there are any. In a taste conversation, ask at most one without waiting to be asked, and only when it bears on what Jon is doing. Record his reply word for word as `note`; never ask what tools can tell you. When Jon asks for a review of finished playlists, read `playlist_reviews`. If `outcomeSource` is `mac` and `snapshotTakenAt` is older than `finishedAt`, say that keeps since the snapshot may be missing. When you stage, show Jon each song's year, and its story or why. If the result lists `missingYear` or `unverifiedReferences`, tell Jon which songs. Don't stage the same batch again.\n\n" + PlaylistContract.trackRules + "\n\nDo not include IDs, ISRCs, or URLs."
   }()
 
   public static func newestFinishedPlaylist(tasteRootURL: URL? = nil) async throws -> PlaylistReviewEntry? {
@@ -1022,6 +1263,18 @@ public enum LibraryMCPServer {
     let playlistListSchema = schema(["role": enumField(PlaylistRole.allCases.map(\.rawValue) + ["unlabeled"]), "limit": integerField])
     let playlistTracksSchema = schema(["name": stringField, "limit": integerField], required: ["name"])
     let keptPassedSchema = schema(["weeks": integerField])
+    let weeklyContextSchema = schema([:])
+    let weeklySongSchema = MCPValue.object(["type": .string("object"), "properties": .object([
+      "artist": stringField, "title": stringField]), "required": .array([.string("artist"), .string("title")]), "additionalProperties": .bool(false)])
+    let weeklyNoteSchema = MCPValue.object(["type": .string("object"), "properties": .object([
+      "artist": stringField, "title": stringField, "note": stringField]), "required": .array([.string("artist"), .string("title"), .string("note")]), "additionalProperties": .bool(false)])
+    let weeklyExtraSchema = MCPValue.object(["type": .string("object"), "properties": .object([
+      "artist": stringField, "title": stringField, "year": integerField, "why": stringField,
+      "like": .object(["type": .string("array"), "items": .object(["type": .string("object"), "properties": .object(["artist": stringField, "title": stringField, "from": stringField]), "required": .array([.string("artist"), .string("title")]), "additionalProperties": .bool(false)])])]),
+      "required": .array([.string("artist"), .string("title"), .string("year"), .string("why")]), "additionalProperties": .bool(false)])
+    let stageWeeklySchema = schema(["picks": .object(["type": .string("array"), "items": weeklySongSchema]),
+      "notes": .object(["type": .string("array"), "items": weeklyNoteSchema]),
+      "extras": .object(["type": .string("array"), "items": weeklyExtraSchema])], required: ["picks", "extras"])
     let recommendationOutcomesSchema = schema(["batches": integerField])
     let recordPicksSchema = schema(["songs": .object(["type": .string("array"), "items": .object(["type": .string("object"), "properties": .object(["artist": stringField, "title": stringField]), "required": .array([.string("artist"), .string("title")])])])], required: ["songs"])
     let finishWeekSchema = schema(["week": .object(["type": .string("string"), "description": .string("The lastModifiedDate copied from kept_and_passed, in ISO 8601 format.")]), "undo": boolField], required: ["week"])
@@ -1229,6 +1482,13 @@ public enum LibraryMCPServer {
         let results = TasteIntelligence.keptAndPassed(weeks: weeks, snapshot: snapshot,
           roles: roles, log: log, now: instant, limit: payload.weeks ?? 8, finishedAtByWeek: finished)
         return .json(MCPKeptAndPassed(weeks: results, coverage: coverage))
+      },
+      MCPTool(name: "new_music_weekly_context", description: "Read the latest New Music week, its familiarity and release bands, eligible unheard Catchup extras, and whether the week is already staged.", inputSchema: weeklyContextSchema, annotations: readOnly) { _ in
+        return .json(try await context.newMusicWeeklyContext(now: now()))
+      },
+      MCPTool(name: "stage_new_music_weekly", description: "Stage one New Music Weekly batch with picks, optional song notes, and one to five extras.", inputSchema: stageWeeklySchema, annotations: MCPToolAnnotations(destructive: false, openWorld: false)) { input in
+        let payload = try decode(StageNewMusicWeeklyPayload.self, from: input, schema: stageWeeklySchema)
+        return .json(try await context.stageNewMusicWeekly(payload, recordedAt: now()))
       },
       tasteBaselinesTool(context: context, now: now, schema: schema([:]), annotations: readOnly),
       recommendationOutcomesTool(context: context, now: now, schema: recommendationOutcomesSchema, annotations: readOnly),

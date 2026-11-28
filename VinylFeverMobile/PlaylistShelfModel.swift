@@ -86,7 +86,14 @@ final class PlaylistShelfModel {
   }
 
   var displayedPlaylists: [PlaylistShelfPlaylist] {
-    playlists(in: selectedSegment)
+    playlists(in: selectedSegment).filter { $0.id != weeklyPlaylist?.id }
+  }
+
+  var weeklyPlaylist: PlaylistShelfPlaylist? {
+    playlists.filter { playlist in
+      guard playlist.batch.kind == "new-music-weekly", let date = playlist.batch.batchDate else { return false }
+      return now.timeIntervalSince(date) <= 6 * 86_400 && now >= date
+    }.max { ($0.batch.batchDate ?? .distantPast) < ($1.batch.batchDate ?? .distantPast) }
   }
 
   /// The empty segment's message, only once the ledger has been read with folder access.
@@ -137,14 +144,16 @@ final class PlaylistShelfModel {
   func selectSegment(_ segment: PlaylistShelfSegment) {
     let playlistIDs = Set(playlists(in: segment).map(\.id))
     selectedSegment = segment
-    if case let .playlist(playlistID)? = selection, !playlistIDs.contains(playlistID) {
+    if case let .playlist(playlistID)? = selection,
+      playlistID != weeklyPlaylist?.id, !playlistIDs.contains(playlistID) {
       selection = nil
     }
   }
 
   func selectFirstPlaylistIfNeeded() {
     guard selection == nil else { return }
-    if let first = displayedPlaylists.first { selection = .playlist(first.id) }
+    if let weeklyPlaylist { selection = .playlist(weeklyPlaylist.id) }
+    else if let first = displayedPlaylists.first { selection = .playlist(first.id) }
   }
 
   func refresh() async {
@@ -182,7 +191,7 @@ final class PlaylistShelfModel {
       hasUnreadableFiles = (result.totalFileCount > 0 && result.unreadableFileCount > 0)
         || result.creations.unreadableFileCount > 0 || result.creations.skippedLines > 0
       if case let .playlist(playlistID)? = selection,
-        !displayedPlaylists.contains(where: { $0.id == playlistID }) {
+        !playlists.contains(where: { $0.id == playlistID }) {
         selection = nil
       }
     } catch ProbeBookmarkError.folderNotSelected, ProbeBookmarkError.accessRefused {

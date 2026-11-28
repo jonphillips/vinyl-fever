@@ -1,13 +1,15 @@
 import Dependencies
 import Foundation
 import VinylFeverNotes
+import VinylFeverListening
 
 public struct PlaylistReviewAlertSender {
   @Dependency(\.playlistInboxClient) private var inbox
   @Dependency(\.playlistCreationClient) private var creations
   @Dependency(\.playlistAlertClient) private var alerts
+  private let tasteRootURL: URL
 
-  public init() {}
+  public init(tasteRootURL: URL = LibraryMCPServer.defaultTasteRootURL) { self.tasteRootURL = tasteRootURL }
 
   public func sendPendingAlerts() async {
     let log: PlaylistCreationsReadResult
@@ -37,6 +39,53 @@ public struct PlaylistReviewAlertSender {
       alerts.markAttempted(eventKey)
       do { try await alerts.send(phoneNumber, message) }
       catch { NSLog("Vinyl Fever could not send a playlist alert: %@", error.localizedDescription) }
+    }
+  }
+
+  public func sendMissedWeeklyAlertIfNeeded(now: Date = .now, calendar: Calendar = .current) async {
+    let exposureFolder = tasteRootURL.appending(path: "exposure", directoryHint: .isDirectory)
+    guard let exposureFiles = try? Self.readJSONL(in: exposureFolder) else { return }
+    let latest = NewMusicExposureCodec.readFiles(exposureFiles).records.compactMap { record -> NewMusicWeek? in
+      if case let .week(week) = record { week } else { nil }
+    }.max { $0.lastModifiedDate < $1.lastModifiedDate }
+    guard let latest else { return }
+    let calendar = calendar
+    let startOfFetchedDay = calendar.startOfDay(for: latest.fetchedAt)
+    guard let deadline = calendar.nextDate(after: startOfFetchedDay,
+      matching: DateComponents(hour: 12, weekday: 7), matchingPolicy: .nextTime), now >= deadline else { return }
+    let ledgerFolder = tasteRootURL.appending(path: "recommendations", directoryHint: .isDirectory)
+    guard let ledgerFiles = try? Self.readJSONL(in: ledgerFolder) else { return }
+    let hasBatch = RecommendationLedgerCodec.readFiles(ledgerFiles).batches.contains {
+      $0.kind == "new-music-weekly" && $0.batchDate == latest.lastModifiedDate
+    }
+    guard !hasBatch else { return }
+    let formatter = ISO8601DateFormatter(); formatter.formatOptions = [.withInternetDateTime]
+    let key = "new-music-weekly-missed|\(formatter.string(from: latest.lastModifiedDate))"
+    guard !alerts.hasAttempted(key) else { return }
+    let message = "New Music Weekly didn't run this week.\nFinish it in Vinyl Fever on your phone."
+    let phoneNumber = alerts.phoneNumber().trimmingCharacters(in: .whitespacesAndNewlines)
+    alerts.markAttempted(key)
+    guard !phoneNumber.isEmpty else {
+      NSLog("Vinyl Fever alert: %@", message)
+      return
+    }
+    do { try await alerts.send(phoneNumber, message) }
+    catch { NSLog("Vinyl Fever could not send the New Music Weekly alert: %@", error.localizedDescription) }
+  }
+
+  private static func readJSONL(in folder: URL) throws -> [Data] {
+    guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
+    let urls = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+      .filter { $0.pathExtension == "jsonl" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    return try urls.map { url in
+      let coordinator = NSFileCoordinator(filePresenter: nil)
+      var coordinationError: NSError?
+      var result: Result<Data, Error>?
+      coordinator.coordinate(readingItemAt: url, options: [], error: &coordinationError) { coordinatedURL in
+        result = Result { try Data(contentsOf: coordinatedURL) }
+      }
+      if let coordinationError { throw coordinationError }
+      return try result?.get() ?? Data()
     }
   }
 

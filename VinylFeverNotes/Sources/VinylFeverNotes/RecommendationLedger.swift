@@ -16,19 +16,24 @@ public struct RecommendationTrack: Codable, Equatable, Sendable {
   public var section: String?
   public var heardBeforePick: Bool?
   public var picked: Bool?
+  /// Identifies rows in a New Music Weekly batch without changing older ledger lines.
+  public var source: String?
+  public var note: String?
   /// True when the Mac snapshot said this staged song needs the upload matcher.
   public var upload: Bool?
 
   public init(artist: String, title: String, album: String? = nil, year: Int? = nil,
     familiar: Bool, reasons: [String], artistKnown: Bool, why: String? = nil,
     like: [RecommendationLike]? = nil, heardBeforePick: Bool? = nil, picked: Bool? = nil,
-    upload: Bool? = nil, tag: String? = nil, details: [String]? = nil, story: String? = nil,
+    upload: Bool? = nil, source: String? = nil, note: String? = nil, tag: String? = nil, details: [String]? = nil, story: String? = nil,
     section: String? = nil) {
     self.artist = artist; self.title = title; self.album = album; self.year = year
     self.familiar = familiar; self.reasons = reasons; self.artistKnown = artistKnown
     self.why = why; self.like = like; self.heardBeforePick = heardBeforePick
     self.picked = picked
     self.upload = upload
+    self.source = source
+    self.note = note
     self.tag = tag; self.details = details; self.story = story; self.section = section
   }
 }
@@ -112,14 +117,19 @@ public struct PlaylistShelfSong: Equatable, Sendable, Identifiable {
   public var details: [String]
   public var story: String?
   public var sectionHeading: String?
+  public var source: String?
+  public var note: String?
+  public var picked: Bool?
   public var paragraph: String? { story ?? why }
 
   public init(id: String, title: String, artist: String, album: String?, year: Int?, familiarity: String,
     why: String?, like: [RecommendationLike], tag: String? = nil, details: [String] = [],
-    story: String? = nil, sectionHeading: String? = nil) {
+    story: String? = nil, sectionHeading: String? = nil, source: String? = nil,
+    note: String? = nil, picked: Bool? = nil) {
     self.id = id; self.title = title; self.artist = artist; self.album = album; self.year = year
     self.familiarity = familiarity; self.why = why; self.like = like
     self.tag = tag; self.details = details; self.story = story; self.sectionHeading = sectionHeading
+    self.source = source; self.note = note; self.picked = picked
   }
 }
 
@@ -147,11 +157,13 @@ public enum PlaylistShelf {
     timeZone: TimeZone
   ) -> [PlaylistShelfPlaylist] {
     let batches = ledger.batches
-      .filter { $0.kind == "staged-playlist" }
+      .filter { $0.kind == "staged-playlist" || $0.kind == "new-music-weekly" }
       .sorted { $0.recordedAt > $1.recordedAt }
 
     return batches.map { batch in
-      let playlistID = "\(batch.host)|\(batch.recordedAt.timeIntervalSince1970)"
+      let playlistID = batch.kind == "new-music-weekly"
+        ? PlaylistReviewsCodec.newMusicWeekID(batch.batchDate ?? batch.recordedAt)
+        : "\(batch.host)|\(batch.recordedAt.timeIntervalSince1970)"
       var previousSection: String?
       let songs = batch.tracks.enumerated().map { songIndex, track in
         let section = nonempty(track.section)
@@ -166,10 +178,11 @@ public enum PlaylistShelf {
           familiarity: familiarity(for: track),
           why: nonempty(track.why),
           like: track.like ?? [],
-          tag: nonempty(track.tag),
+          tag: nonempty(track.tag) ?? (batch.kind == "new-music-weekly" && track.source == "chat" ? "Chat's pick" : nil),
           details: (track.details ?? []).compactMap(nonempty),
           story: nonempty(track.story),
-          sectionHeading: sectionHeading
+          sectionHeading: sectionHeading,
+          source: track.source, note: nonempty(track.note), picked: track.picked
         )
       }
       return PlaylistShelfPlaylist(

@@ -6,6 +6,35 @@ import VinylFeverNotes
 
 struct PlaylistShelfModelTests {
   @Test @MainActor
+  func currentWeeklyPlaylistIsPinnedAndRemovedFromTheOrdinarySegments() async {
+    let now = ISO8601DateFormatter().date(from: "2026-11-28T12:00:00Z")!
+    let weekDate = ISO8601DateFormatter().date(from: "2026-11-27T00:00:00Z")!
+    let weekly = RecommendationBatch(kind: "new-music-weekly", recordedAt: now, host: "Mini",
+      playlist: "New Music Weekly — 2026-11-27", tracks: [
+        RecommendationTrack(artist: "Apple Artist", title: "Song", familiar: false, reasons: [], artistKnown: false,
+          picked: true, source: "apple-new-music"),
+      ], batchDate: weekDate)
+    let ordinary = RecommendationBatch(recordedAt: now.addingTimeInterval(-60), host: "Mini",
+      playlist: "Other", tracks: [])
+    let model = await withDependencies({ dependencies in
+      dependencies.date.now = now
+      dependencies.keepLibraryClient.isAuthorized = { false }
+      dependencies.playlistShelfClient.read = {
+        RecommendationLedgerFolderRead(ledger: RecommendationLedgerReadResult(
+          batches: [weekly, ordinary], skippedLines: 0), filesRead: 1, unreadableFileCount: 0, totalFileCount: 1)
+      }
+    }) {
+      let model = PlaylistShelfModel()
+      await model.refresh()
+      return model
+    }
+
+    #expect(model.weeklyPlaylist?.batch == weekly)
+    #expect(model.weeklyPlaylist?.id == PlaylistReviewsCodec.newMusicWeekID(weekDate))
+    #expect(model.displayedPlaylists.map(\.batch.playlist) == ["Other"])
+  }
+
+  @Test @MainActor
   func loadedAndPartlyUnreadable() async {
     let batch = RecommendationBatch(recordedAt: .now, host: "Test", playlist: "Power Pop", tracks: [
       RecommendationTrack(artist: "Band", title: "Song", familiar: false, reasons: [], artistKnown: true),

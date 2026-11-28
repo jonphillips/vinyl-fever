@@ -3,6 +3,7 @@ import Foundation
 import Testing
 import VinylFeverCore
 import VinylFeverNotes
+import VinylFeverListening
 
 struct PlaylistReviewAlertSenderTests {
   @Test func sendsOneMessageForANeedsReviewEventAndDoesNotRepeat() async {
@@ -44,6 +45,33 @@ struct PlaylistReviewAlertSenderTests {
     #expect(recorder.attemptedKeys.count == 1)
     #expect(PlaylistReviewAlertSender.message(for: event, totalSongs: 0)
       == "Power Pop: Apple Music unavailable.\nFinish it in Vinyl Fever on your phone.")
+  }
+
+  @Test func sendsTheMissedWeeklyAlertOnceAfterSaturdayNoon() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    let exposureFolder = root.appending(path: "exposure", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: exposureFolder, withIntermediateDirectories: true)
+    let fetchedAt = ISO8601DateFormatter().date(from: "2026-11-27T10:00:00Z")!
+    let week = NewMusicWeek(lastModifiedDate: fetchedAt, fetchedAt: fetchedAt, host: "Mini", tracks: [
+      NewMusicTrack(catalogID: "hidden-id", title: "Song", artist: "Artist")
+    ])
+    try NewMusicExposureCodec.encode(week).write(to: exposureFolder.appending(path: "mini.jsonl"))
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+    let now = ISO8601DateFormatter().date(from: "2026-11-28T12:00:00Z")!
+    let recorder = AlertRecorder(phoneNumber: "+15551234567")
+
+    await withDependencies({ dependencies in
+      dependencies.playlistAlertClient = recorder.client
+    }) {
+      let sender = PlaylistReviewAlertSender(tasteRootURL: root)
+      await sender.sendMissedWeeklyAlertIfNeeded(now: now, calendar: calendar)
+      await sender.sendMissedWeeklyAlertIfNeeded(now: now, calendar: calendar)
+    }
+
+    #expect(recorder.sentMessages.count == 1)
+    #expect(recorder.sentMessages.first?.1 == "New Music Weekly didn't run this week.\nFinish it in Vinyl Fever on your phone.")
+    #expect(!String(describing: recorder.sentMessages).contains("hidden-id"))
   }
 }
 

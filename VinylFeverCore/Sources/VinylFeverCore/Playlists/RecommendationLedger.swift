@@ -28,19 +28,19 @@ public struct RecommendationLedgerEvidenceIndex: Sendable {
   public init(ledger: RecommendationLedgerReadResult, identity: ArtistIdentity) {
     self.identity = identity
     var evidence: [String: RecommendationEvidence] = [:]
-    for batch in ledger.batches where batch.kind == "staged-playlist" {
+    for batch in ledger.batches where batch.kind == "staged-playlist" || batch.kind == "new-music-weekly" {
       // A batch contributes at most once per song, even if its input repeats a row.
-      let keys = Set(batch.tracks.lazy.filter { !$0.familiar }.map {
+      let keys = Set(batch.tracks.lazy.filter { !$0.familiar && (batch.kind != "new-music-weekly" || $0.source == "chat") }.map {
         TasteIntelligence.songKey(artist: $0.artist, title: $0.title, identity: identity)
       })
       for key in keys {
         if let current = evidence[key] {
           let latest = batch.recordedAt >= current.latestRecordedAt
-          let why = batch.tracks.first(where: { !$0.familiar && TasteIntelligence.songKey(artist: $0.artist, title: $0.title, identity: identity) == key })?.why
+          let why = batch.tracks.first(where: { !$0.familiar && (batch.kind != "new-music-weekly" || $0.source == "chat") && TasteIntelligence.songKey(artist: $0.artist, title: $0.title, identity: identity) == key })?.why
           evidence[key] = RecommendationEvidence(count: current.count + 1,
             latestRecordedAt: max(current.latestRecordedAt, batch.recordedAt), latestWhy: latest ? why : current.latestWhy)
         } else {
-          let why = batch.tracks.first(where: { !$0.familiar && TasteIntelligence.songKey(artist: $0.artist, title: $0.title, identity: identity) == key })?.why
+          let why = batch.tracks.first(where: { !$0.familiar && (batch.kind != "new-music-weekly" || $0.source == "chat") && TasteIntelligence.songKey(artist: $0.artist, title: $0.title, identity: identity) == key })?.why
           evidence[key] = RecommendationEvidence(count: 1, latestRecordedAt: batch.recordedAt, latestWhy: why)
         }
       }
