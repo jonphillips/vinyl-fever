@@ -16,7 +16,6 @@ extension PlaylistShelfSong {
 @MainActor
 @Observable
 final class PlaylistCatchupModel {
-  static let routeID = "__playlist-catchup__"
   static let earliestListeningDate = Calendar(identifier: .gregorian).date(from: DateComponents(year: 2018, month: 1, day: 1))!
 
   private(set) var songs: [PlaylistCatchupSong] = []

@@ -142,7 +142,7 @@ struct MobileShelfCacheTests {
     let refresh = Task { await models.0.refresh() }
     await gate.waitUntilRead()
 
-    models.0.selectedPlaylistID = cachedPlaylist.id
+    models.0.selection = .playlist(cachedPlaylist.id)
     #expect(models.0.playlists.first?.id == cachedPlaylist.id)
     #expect(models.1.results[cachedPlaylist.id]?.counts.kept == 1)
 
@@ -150,7 +150,7 @@ struct MobileShelfCacheTests {
     await refresh.value
 
     #expect(models.0.playlists.first?.id == cachedPlaylist.id)
-    #expect(models.0.selectedPlaylistID == cachedPlaylist.id)
+    #expect(models.0.selection == .playlist(cachedPlaylist.id))
     #expect(models.1.results[cachedPlaylist.id]?.counts.kept == 1)
   }
 

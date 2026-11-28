@@ -21,7 +21,11 @@ public enum TrackedPlaylistCatalogResolution: Equatable, Sendable {
 }
 
 public enum TrackedPlaylistCatalogResolver {
-  public static func resolve(name: String, library: [TrackedPlaylistLibraryEntry], cachedID: String? = nil) -> TrackedPlaylistCatalogResolution {
+  public static func resolve(
+    name: String,
+    library: [TrackedPlaylistLibraryEntry],
+    cachedID: String? = nil
+  ) -> TrackedPlaylistCatalogResolution {
     let matches = library.filter { $0.name == name }
     guard matches.count == 1 else {
       return .gap(matches.isEmpty
@@ -45,9 +49,27 @@ public enum TrackedPlaylistSnapshotPolicy {
   }
 }
 
+public enum TrackedPlaylistCatalogError: Error, Equatable, LocalizedError, Sendable {
+  case invalidEndpoint
+  case storefrontUnresolved
+  case unreadablePlaylist
+  case request(detail: String)
+
+  public var errorDescription: String? {
+    switch self {
+    case .invalidEndpoint: "Apple Music returned an invalid tracked playlist endpoint."
+    case .storefrontUnresolved: "Apple Music did not return a storefront for tracked playlists."
+    case .unreadablePlaylist: "Apple Music returned an unreadable tracked playlist."
+    case let .request(detail): "Apple Music could not load a tracked playlist: \(detail)"
+    }
+  }
+}
+
 @DependencyClient
 public struct TrackedPlaylistCatalogClient: Sendable {
-  public var fetch: @Sendable (_ playlists: [PlaylistRoleEntry], _ host: String, _ fetchedAt: Date) async -> [TrackedPlaylistCatalogResult] = { _, _, _ in [] }
+  public var fetch: @Sendable (
+    _ playlists: [PlaylistRoleEntry], _ host: String, _ fetchedAt: Date
+  ) async -> [TrackedPlaylistCatalogResult] = { _, _, _ in [] }
 }
 
 extension TrackedPlaylistCatalogClient: TestDependencyKey {
@@ -67,93 +89,105 @@ extension TrackedPlaylistCatalogClient: DependencyKey {
       guard !playlists.isEmpty else { return [] }
       do {
         let library = try await Self.libraryPlaylists()
+        let storefront = try await Self.storefront()
         var results: [TrackedPlaylistCatalogResult] = []
         for playlist in playlists {
-          let cached = Self.readCache()[playlist.name]
-          switch TrackedPlaylistCatalogResolver.resolve(name: playlist.name, library: library, cachedID: cached) {
+          let cachedID = Self.readCache()[playlist.name]
+          let entries = library.map { TrackedPlaylistLibraryEntry(name: $0.name, catalogID: $0.catalogID) }
+          switch TrackedPlaylistCatalogResolver.resolve(
+            name: playlist.name, library: entries, cachedID: cachedID
+          ) {
           case let .gap(detail):
-            results.append(.gap(TrackedPlaylistGap(name: playlist.name, fetchedAt: fetchedAt, host: host, detail: detail)))
-            continue
+            let gap = TrackedPlaylistGap(name: playlist.name, fetchedAt: fetchedAt, host: host, detail: detail)
+            results.append(.gap(gap))
           case let .found(catalogID):
             var cache = Self.readCache()
             cache[playlist.name] = catalogID
             Self.writeCache(cache)
             do {
-              let value = try await Self.fetch(catalogID: catalogID)
+              let value = try await Self.fetch(catalogID: catalogID, storefront: storefront)
               results.append(.snapshot(TrackedPlaylistSnapshot(name: playlist.name, catalogID: catalogID,
-                lastModifiedDate: value.modified, fetchedAt: fetchedAt, host: host, tracks: value.tracks)))
+                lastModifiedDate: value.lastModifiedDate, fetchedAt: fetchedAt, host: host, tracks: value.tracks)))
             } catch {
               results.append(.gap(TrackedPlaylistGap(name: playlist.name, fetchedAt: fetchedAt, host: host,
-                detail: error.localizedDescription)))
+                detail: ListeningErrorDescription.describe(error))))
             }
           }
         }
         return results
       } catch {
-        return playlists.map { .gap(TrackedPlaylistGap(name: $0.name, fetchedAt: fetchedAt, host: host,
-          detail: error.localizedDescription)) }
+        let detail = ListeningErrorDescription.describe(Self.trackedError(error))
+        return playlists.map {
+          .gap(TrackedPlaylistGap(name: $0.name, fetchedAt: fetchedAt, host: host, detail: detail))
+        }
       }
     })
   }
 
-  private static func libraryPlaylists() async throws -> [TrackedPlaylistLibraryEntry] {
-    var next: String? = "https://api.music.apple.com/v1/me/library/playlists?limit=100"
-    var playlists: [TrackedPlaylistLibraryEntry] = []
-    while let urlString = next {
-      guard let url = URL(string: urlString), url.host == "api.music.apple.com" else {
-        throw NewMusicExposureError.invalidEndpoint
-      }
-      let response = try await MusicDataRequest(urlRequest: URLRequest(url: url)).response()
-      let page = try JSONDecoder().decode(LibraryPlaylistsEnvelope.self, from: response.data)
-      playlists += page.data.map { TrackedPlaylistLibraryEntry(name: $0.attributes.name,
-        catalogID: $0.attributes.playParams?.globalId ?? $0.relationships?.catalog?.data?.first?.id) }
-      if let path = page.next {
-        guard let nextURL = URL(string: path, relativeTo: URL(string: "https://api.music.apple.com")!)?.absoluteURL,
-          nextURL.host == "api.music.apple.com" else { throw NewMusicExposureError.invalidEndpoint }
-        next = nextURL.absoluteString
-      } else { next = nil }
+  private static func libraryPlaylists() async throws -> [NewMusicLibraryPlaylist] {
+    let firstRequest = try NewMusicCatalogClient.libraryPlaylistsRequest()
+    var next: String? = firstRequest.url?.absoluteString
+    var playlists: [NewMusicLibraryPlaylist] = []
+    while let url = next {
+      let response = try await MusicDataRequest(urlRequest: NewMusicCatalogClient.request(absoluteURL: url)).response()
+      let page = try NewMusicCatalogParser.libraryPlaylists(response.data)
+      playlists.append(contentsOf: page.playlists)
+      next = page.next
     }
     return playlists
   }
 
-  private static func fetch(catalogID: String) async throws -> (modified: Date, tracks: [TrackedPlaylistTrack]) {
-    let storefrontResponse = try await MusicDataRequest(urlRequest: URLRequest(url: URL(string: "https://api.music.apple.com/v1/me/storefront")!)).response()
-    let storefront = try JSONDecoder().decode(StorefrontEnvelope.self, from: storefrontResponse.data).data.first?.id
-    guard let storefront else { throw NewMusicExposureError.storefrontUnresolved }
-    let firstURL = URL(string: "https://api.music.apple.com/v1/catalog/\(storefront)/playlists/\(catalogID)?include=tracks")!
-    let firstResponse = try await MusicDataRequest(urlRequest: URLRequest(url: firstURL)).response()
-    let firstPage = try JSONDecoder().decode(CatalogPlaylistPage.self, from: firstResponse.data)
-    guard let playlist = firstPage.data.first,
-      let modified = playlist.attributes.lastModifiedDate.flatMap(Self.parseDate) else {
-      throw NewMusicExposureError.invalidPlaylist
-    }
-    var tracks = playlist.relationships?.tracks?.data.compactMap(Self.track) ?? []
-    var next = playlist.relationships?.tracks?.next
-    while let upcoming = next, tracks.count < 1_000 {
-      guard let url = URL(string: upcoming, relativeTo: firstURL)?.absoluteURL,
-        url.host == "api.music.apple.com" else { throw NewMusicExposureError.invalidEndpoint }
-      let response = try await MusicDataRequest(urlRequest: URLRequest(url: url)).response()
-      let page = try JSONDecoder().decode(CatalogTracksPage.self, from: response.data)
-      tracks += page.data.compactMap(Self.track)
-      next = page.next
-    }
-    return (modified, Array(tracks.prefix(1_000)))
+  private static func storefront() async throws -> String {
+    do {
+      let request = try NewMusicCatalogClient.request(path: "/v1/me/storefront")
+      let response = try await MusicDataRequest(urlRequest: request).response()
+      guard let storefront = try NewMusicCatalogParser.storefront(response.data) else {
+        throw TrackedPlaylistCatalogError.storefrontUnresolved
+      }
+      return storefront
+    } catch { throw Self.trackedError(error) }
   }
 
-  private static func track(_ track: CatalogPlaylistPage.Track) -> TrackedPlaylistTrack? {
-    guard track.type == "songs" else { return nil }
-    return TrackedPlaylistTrack(catalogID: track.id, title: track.attributes.name,
-      artist: track.attributes.artistName, album: track.attributes.albumName,
-      releaseDate: track.attributes.releaseDate, dateAdded: parseDate(track.attributes.dateAdded))
+  private static func fetch(
+    catalogID: String,
+    storefront: String
+  ) async throws -> (lastModifiedDate: Date, tracks: [TrackedPlaylistTrack]) {
+    do {
+      let request = try NewMusicCatalogClient.catalogPlaylistRequest(storefront: storefront, catalogID: catalogID)
+      let response = try await MusicDataRequest(urlRequest: request).response()
+      let firstPage = try NewMusicCatalogParser.catalogPlaylist(response.data)
+      var tracks = firstPage.tracks.map(Self.track)
+      var next = firstPage.next
+      while let nextURL = next, tracks.count < 1_000 {
+        let nextRequest = try NewMusicCatalogClient.request(absoluteURL: nextURL)
+        let pageResponse = try await MusicDataRequest(urlRequest: nextRequest).response()
+        let page = try NewMusicCatalogParser.catalogTracks(pageResponse.data)
+        tracks.append(contentsOf: page.tracks.map(Self.track))
+        next = page.next
+      }
+      return (firstPage.lastModifiedDate, Array(tracks.prefix(1_000)))
+    } catch {
+      throw Self.trackedError(error)
+    }
   }
 
-  private static func parseDate(_ value: String?) -> Date? {
-    guard let value else { return nil }
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let date = formatter.date(from: value) { return date }
-    formatter.formatOptions = [.withInternetDateTime]
-    return formatter.date(from: value)
+  private static func trackedError(_ error: Error) -> TrackedPlaylistCatalogError {
+    if let error = error as? TrackedPlaylistCatalogError { return error }
+    if let error = error as? NewMusicExposureError {
+      switch error {
+      case .invalidEndpoint: return .invalidEndpoint
+      case .invalidPlaylist: return .unreadablePlaylist
+      case .storefrontUnresolved: return .storefrontUnresolved
+      case .playlistUnresolved, .staleCatalogID, .notConfigured:
+        return .request(detail: "Apple Music returned an unexpected response for a tracked playlist.")
+      }
+    }
+    return .request(detail: ListeningErrorDescription.describe(error))
+  }
+
+  private static func track(_ value: NewMusicTrack) -> TrackedPlaylistTrack {
+    TrackedPlaylistTrack(catalogID: value.catalogID, title: value.title, artist: value.artist,
+      album: value.album, releaseDate: value.releaseDate, dateAdded: value.dateAdded)
   }
 
   private static var cacheURL: URL {
@@ -169,35 +203,9 @@ extension TrackedPlaylistCatalogClient: DependencyKey {
 
   private static func writeCache(_ value: [String: String]) {
     guard let data = try? JSONEncoder().encode(value) else { return }
-    try? FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try? FileManager.default.createDirectory(
+      at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true
+    )
     try? data.write(to: cacheURL, options: .atomic)
   }
-}
-
-private struct LibraryPlaylistsEnvelope: Decodable {
-  var data: [Resource]
-  var next: String?
-  struct Resource: Decodable { var attributes: Attributes; var relationships: Relationships? }
-  struct Attributes: Decodable { var name: String; var playParams: PlayParams? }
-  struct PlayParams: Decodable { var globalId: String? }
-  struct Relationships: Decodable { var catalog: Catalog? }
-  struct Catalog: Decodable { var data: [Reference]? }
-  struct Reference: Decodable { var id: String }
-}
-private struct StorefrontEnvelope: Decodable { var data: [Resource]; struct Resource: Decodable { var id: String } }
-private struct CatalogPlaylistPage: Decodable {
-  var data: [Resource]
-  struct Resource: Decodable { var attributes: Attributes; var relationships: Relationships? }
-  struct Attributes: Decodable { var lastModifiedDate: String? }
-  struct Relationships: Decodable { var tracks: TrackRelation? }
-  struct TrackRelation: Decodable { var data: [Track]; var next: String? }
-  struct Track: Decodable { var id: String; var type: String; var attributes: TrackAttributes }
-  struct TrackAttributes: Decodable {
-    var name: String; var artistName: String; var albumName: String?
-    var releaseDate: String?; var dateAdded: String?
-  }
-}
-private struct CatalogTracksPage: Decodable {
-  var data: [CatalogPlaylistPage.Track]
-  var next: String?
 }

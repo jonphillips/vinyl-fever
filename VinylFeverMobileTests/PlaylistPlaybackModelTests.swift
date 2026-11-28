@@ -7,6 +7,36 @@ import VinylFeverNotes
 
 struct PlaylistPlaybackModelTests {
   @Test @MainActor
+  func catchupResolvesCatalogIDsInOneBatchAndQueuesOnlyPreparedSongs() async throws {
+    var requestedBatches: [[String]] = []
+    var queuedIDs: [String] = []
+    let first = PlaylistCatchupSong(id: "catalog-a", title: "A", artist: "Artist",
+      album: nil, releaseDate: nil, dateAdded: nil, sources: ["One"])
+    let filtered = PlaylistCatchupSong(id: "catalog-b", title: "B", artist: "Artist",
+      album: nil, releaseDate: nil, dateAdded: nil, sources: ["Two"])
+    let displayed = PlaylistCatchup.filtered([first, filtered], source: "One")
+
+    let model = await withDependencies({ dependencies in
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.playlistMusicClient.catalogSongsByIDs = { ids in
+        requestedBatches.append(ids)
+        return [try song("A", "Artist", id: "catalog-a"), try song("B", "Artist", id: "catalog-b")]
+      }
+      dependencies.playlistMusicClient.playSongs = { songs, _ in queuedIDs = songs.map { $0.id.rawValue } }
+    }) {
+      let model = PlaylistPlaybackModel()
+      await model.prepareCatchup(displayed)
+      return model
+    }
+
+    await model.play(first.id)
+
+    #expect(requestedBatches == [["catalog-a"]])
+    #expect(model.resolvedSongs.keys.sorted() == ["catalog-a"])
+    #expect(queuedIDs == ["catalog-a"])
+  }
+
+  @Test @MainActor
   func libraryResolutionPrecedesCatalogAndMatchesCaseAndDiacritics() async throws {
     var catalogSearches = 0
     let model = await withDependencies({ dependencies in

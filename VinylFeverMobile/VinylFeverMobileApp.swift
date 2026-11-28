@@ -62,12 +62,13 @@ private struct PlaylistHomeView: View {
   @Bindable var catchupModel: PlaylistCatchupModel
 
   private var selectedPlaylist: PlaylistShelfPlaylist? {
-    model.playlists.first { $0.id == model.selectedPlaylistID }
+    guard case let .playlist(id) = model.selection else { return nil }
+    return model.playlists.first { $0.id == id }
   }
 
   var body: some View {
     NavigationSplitView {
-      List(selection: $model.selectedPlaylistID) {
+      List(selection: $model.selection) {
         Picker("Playlist status", selection: Binding(
           get: { model.selectedSegment },
           set: { model.selectSegment($0) }
@@ -78,14 +79,14 @@ private struct PlaylistHomeView: View {
         .pickerStyle(.segmented)
 
         Section {
-          NavigationLink(value: PlaylistCatchupModel.routeID) {
+          NavigationLink(value: PlaylistShelfSelection.catchup) {
             HStack {
               Label("Playlist Catchup", systemImage: "arrow.uturn.forward")
               Spacer()
               Text("\(catchupModel.songs.count)").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
             }
           }
-          .tag(PlaylistCatchupModel.routeID)
+          .tag(PlaylistShelfSelection.catchup)
         }
 
         Section {
@@ -104,12 +105,12 @@ private struct PlaylistHomeView: View {
             PlaylistShelfEmptyView(segment: model.selectedSegment, message: message)
           }
           ForEach(model.displayedPlaylists) { playlist in
-            NavigationLink(value: playlist.id) {
+            NavigationLink(value: PlaylistShelfSelection.playlist(playlist.id)) {
               PlaylistRow(playlist: playlist, progress: progressModel.results[playlist.id],
                 isFinished: reviewsModel.finishedEntries[playlist.id] != nil,
                 creationStatusText: model.creationStatusText(for: playlist))
             }
-            .tag(playlist.id)
+            .tag(PlaylistShelfSelection.playlist(playlist.id))
           }
         } header: {
           Text("Playlists")
@@ -130,7 +131,7 @@ private struct PlaylistHomeView: View {
       }
     } detail: {
       Group {
-        if model.selectedPlaylistID == PlaylistCatchupModel.routeID {
+        if model.selection == .catchup {
           PlaylistCatchupDetailView(model: catchupModel, playbackModel: playbackModel,
             keepModel: keepModel, notesModel: notesModel)
         } else if let playlist = selectedPlaylist {
@@ -205,7 +206,7 @@ private struct PlaylistHomeView: View {
       await progressModel.refresh(model.playlists, libraryPlaylists: model.libraryPlaylists)
       guard !didApplyInitialSelection else { return }
       didApplyInitialSelection = true
-      if horizontalSizeClass == .regular, model.selectedPlaylistID == nil {
+      if horizontalSizeClass == .regular, model.selection == nil {
         model.selectFirstPlaylistIfNeeded()
       }
     }
@@ -223,14 +224,19 @@ private struct PlaylistHomeView: View {
     .onChange(of: notesModel.notes) { _, notes in progressModel.updateSavedNotes(notes) }
     .onChange(of: keepModel.keptPlaylistsBySong) { _, keeps in progressModel.updateSavedKeeps(keeps) }
     .task { await reviewsModel.refresh() }
-    .onChange(of: model.selectedPlaylistID) { _, selectedID in
-      if selectedID == PlaylistCatchupModel.routeID {
-        Task { await playbackModel.prepareCatchup(catchupModel.songs) }
+    .onChange(of: model.selection) { _, selection in
+      if selection == .catchup {
+        Task { await playbackModel.prepareCatchup(catchupModel.displayedSongs) }
       }
     }
-    .onChange(of: catchupModel.songs.map(\.id)) { _, _ in
-      if model.selectedPlaylistID == PlaylistCatchupModel.routeID {
-        Task { await playbackModel.prepareCatchup(catchupModel.songs) }
+    .onChange(of: catchupModel.displayedSongs.map(\.id)) { _, _ in
+      if model.selection == .catchup {
+        Task { await playbackModel.prepareCatchup(catchupModel.displayedSongs) }
+      }
+    }
+    .onChange(of: catchupModel.sourceFilter) { _, _ in
+      if model.selection == .catchup {
+        Task { await playbackModel.prepareCatchup(catchupModel.displayedSongs) }
       }
     }
   }
@@ -290,7 +296,7 @@ private struct PlaylistCatchupDetailView: View {
       .padding()
     }
     .refreshable { await model.refresh() }
-    .task { await playbackModel.prepareCatchup(model.songs) }
+    .task { await playbackModel.prepareCatchup(model.displayedSongs) }
   }
 }
 

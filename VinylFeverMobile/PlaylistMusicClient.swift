@@ -26,6 +26,7 @@ struct PlaylistMusicClient {
   var playlistDetails: @MainActor @Sendable (Playlist) async throws -> Playlist
   var librarySongs: @MainActor @Sendable (String) async throws -> [Song]
   var catalogSongs: @MainActor @Sendable (String, Int) async throws -> [Song]
+  var catalogSongsByIDs: @MainActor @Sendable ([String]) async throws -> [Song]
   var playPlaylist: @MainActor @Sendable (Playlist, Playlist.Entry) async throws -> Void
   var playSongs: @MainActor @Sendable ([Song], Song) async throws -> Void
   var insertSong: @MainActor @Sendable (Song, Bool) async throws -> Void
@@ -116,6 +117,13 @@ private enum PlaylistMusicClientKey: DependencyKey {
       var request = MusicCatalogSearchRequest(term: term, types: [Song.self])
       request.limit = limit
       return Array(try await request.response().songs)
+    },
+    catalogSongsByIDs: { rawIDs in
+      let ids = rawIDs.map(MusicItemID.init(rawValue:))
+      guard !ids.isEmpty else { return [] }
+      var request = MusicCatalogResourceRequest<Song>(matching: \.id, memberOf: ids)
+      request.limit = ids.count
+      return Array(try await request.response().items)
     },
     playPlaylist: { playlist, entry in
       let player = SystemMusicPlayer.shared

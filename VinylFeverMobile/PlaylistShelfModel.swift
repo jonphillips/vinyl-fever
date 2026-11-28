@@ -13,6 +13,11 @@ enum PlaylistShelfSegment: String, CaseIterable, Equatable, Identifiable {
   var id: Self { self }
 }
 
+enum PlaylistShelfSelection: Hashable {
+  case catchup
+  case playlist(String)
+}
+
 @DependencyClient
 struct PlaylistShelfClient {
   var read: @Sendable () async throws -> RecommendationLedgerFolderRead
@@ -54,7 +59,7 @@ final class PlaylistShelfModel {
   private(set) var requiresFolderAccess = false
   private(set) var libraryPlaylists: [KeepLibraryPlaylist]?
   private(set) var selectedSegment: PlaylistShelfSegment = .active
-  var selectedPlaylistID: String?
+  var selection: PlaylistShelfSelection?
   var destination: Destination?
 
   @ObservationIgnored
@@ -132,14 +137,14 @@ final class PlaylistShelfModel {
   func selectSegment(_ segment: PlaylistShelfSegment) {
     let playlistIDs = Set(playlists(in: segment).map(\.id))
     selectedSegment = segment
-    if let selectedPlaylistID, !playlistIDs.contains(selectedPlaylistID) {
-      self.selectedPlaylistID = nil
+    if case let .playlist(playlistID)? = selection, !playlistIDs.contains(playlistID) {
+      selection = nil
     }
   }
 
   func selectFirstPlaylistIfNeeded() {
-    guard selectedPlaylistID == nil else { return }
-    selectedPlaylistID = displayedPlaylists.first?.id
+    guard selection == nil else { return }
+    if let first = displayedPlaylists.first { selection = .playlist(first.id) }
   }
 
   func refresh() async {
@@ -176,14 +181,15 @@ final class PlaylistShelfModel {
       }
       hasUnreadableFiles = (result.totalFileCount > 0 && result.unreadableFileCount > 0)
         || result.creations.unreadableFileCount > 0 || result.creations.skippedLines > 0
-      if let selectedPlaylistID, !displayedPlaylists.contains(where: { $0.id == selectedPlaylistID }) {
-        self.selectedPlaylistID = nil
+      if case let .playlist(playlistID)? = selection,
+        !displayedPlaylists.contains(where: { $0.id == playlistID }) {
+        selection = nil
       }
     } catch ProbeBookmarkError.folderNotSelected, ProbeBookmarkError.accessRefused {
       requiresFolderAccess = true
       playlists = []
       libraryPlaylists = nil
-      selectedPlaylistID = nil
+      if case .playlist? = selection { selection = nil }
       hasUnreadableFiles = false
     } catch {
       requiresFolderAccess = false

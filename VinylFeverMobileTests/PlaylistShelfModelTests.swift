@@ -30,7 +30,7 @@ struct PlaylistShelfModelTests {
     #expect(model.playlists.map { $0.batch.playlist } == ["Power Pop"])
     #expect(model.hasUnreadableFiles)
     #expect(!model.requiresFolderAccess)
-    #expect(model.selectedPlaylistID == nil)
+    #expect(model.selection == nil)
   }
 
   @Test @MainActor
@@ -147,13 +147,32 @@ struct PlaylistShelfModelTests {
       PlaylistShelfModel()
     }
 
-    model.selectedPlaylistID = rows[1].id
+    model.selection = .playlist(rows[1].id)
     await model.refresh()
-    #expect(model.selectedPlaylistID == rows[1].id)
+    #expect(model.selection == .playlist(rows[1].id))
 
-    model.selectedPlaylistID = "removed-playlist"
+    model.selection = .playlist("removed-playlist")
     await model.refresh()
-    #expect(model.selectedPlaylistID == nil)
+    #expect(model.selection == nil)
+  }
+
+  @Test @MainActor
+  func catchupSelectionSurvivesShelfRefreshAndSegmentSwitch() async {
+    let model = await withDependencies({ dependencies in
+      dependencies.date.now = Date(timeIntervalSince1970: 1_800_000_000)
+      dependencies.keepLibraryClient.isAuthorized = { false }
+      dependencies.playlistShelfClient.read = { folderRead([batch(name: "Playlist", stagedAt: 1_799_999_000)]) }
+    }) {
+      let model = PlaylistShelfModel()
+      model.selection = .catchup
+      model.selectSegment(.archived)
+      await model.refresh()
+      return model
+    }
+
+    #expect(model.selection == .catchup)
+    model.selectSegment(.active)
+    #expect(model.selection == .catchup)
   }
 
   @Test @MainActor
@@ -268,14 +287,14 @@ struct PlaylistShelfModelTests {
     let archivedPlaylist = try #require(model.playlists.first { $0.batch.playlist == "Old Mix" })
     #expect(model.archiveStatusText(for: archivedPlaylist) == "No longer in your Music library.")
 
-    model.selectedPlaylistID = model.displayedPlaylists[0].id
+    model.selection = .playlist(model.displayedPlaylists[0].id)
     model.selectSegment(.archived)
-    #expect(model.selectedPlaylistID == nil)
+    #expect(model.selection == nil)
     #expect(model.displayedPlaylists.map(\.id) == [archivedPlaylist.id])
 
-    model.selectedPlaylistID = archivedPlaylist.id
+    model.selection = .playlist(archivedPlaylist.id)
     model.selectSegment(.active)
-    #expect(model.selectedPlaylistID == nil)
+    #expect(model.selection == nil)
   }
 
   @Test @MainActor
