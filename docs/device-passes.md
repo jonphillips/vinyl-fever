@@ -54,7 +54,7 @@ goes in `DONE-LOG.md`.
 - **M25 S4:** On iPhone, Catchup lists songs from the five tracked lists with their sources; play one and confirm it disappears after the next poll; keep one and confirm it disappears after refresh. ([M25](milestones/archive/M25-weekly-triage.md))
 - **M25 S3:** Follow Antidote, ALT-CTRL, Breaking Alternative, Pop Deluxe, and AltPop in Music and label each `tracked`; the following day, the tracked log has one snapshot line for each. ([M25](milestones/archive/M25-weekly-triage.md))
 - **M25 S5:** Set up the Friday automation on the mini; on the next Friday, with nobody at the mini, confirm the unattended run puts New Music Weekly in Music and on the phone by noon. ([M25](milestones/archive/M25-weekly-triage.md))
-- **M25 S6:** On the iPhone, confirm Friday's Weekly shows the 25 Apple tracks, notes, and five Chat's picks; play an extra, tap Done listening, then confirm the reveal matches recommendation_outcomes in a new chat. ([M25](milestones/archive/M25-weekly-triage.md))
+- **M25 S6:** On the iPhone, confirm Friday's Weekly shows the 25 Apple tracks, the notes, and the extras labeled Chat's pick; play an extra, tap Done listening, then confirm the reveal matches recommendation_outcomes in a new chat. ([M25](milestones/archive/M25-weekly-triage.md))
 ## Setup steps held for Jon
 
 - **M25, any time:** follow Antidote, ALT-CTRL, Breaking Alternative, Pop Deluxe, and AltPop in
