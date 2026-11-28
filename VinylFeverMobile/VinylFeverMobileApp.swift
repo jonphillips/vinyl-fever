@@ -78,6 +78,19 @@ private struct PlaylistHomeView: View {
         }
         .pickerStyle(.segmented)
 
+        if let weekly = model.weeklyPlaylist {
+          Section {
+            NavigationLink(value: PlaylistShelfSelection.playlist(weekly.id)) {
+              PlaylistRow(playlist: weekly, progress: progressModel.results[weekly.id],
+                isFinished: reviewsModel.finishedEntries[weekly.id] != nil,
+                creationStatusText: model.creationStatusText(for: weekly))
+            }
+            .tag(PlaylistShelfSelection.playlist(weekly.id))
+          } header: {
+            Text("New Music Weekly")
+          }
+        }
+
         Section {
           NavigationLink(value: PlaylistShelfSelection.catchup) {
             HStack {
@@ -120,7 +133,7 @@ private struct PlaylistHomeView: View {
       .navigationTitle("Playlists")
       .refreshable {
         await model.refresh()
-        await catchupModel.refresh()
+        await catchupModel.refresh(currentWeeklyTrackKeys: model.weeklyTrackKeys)
         await progressModel.refresh(model.playlists, libraryPlaylists: model.libraryPlaylists)
         await reviewsModel.refresh()
       }
@@ -135,7 +148,13 @@ private struct PlaylistHomeView: View {
           PlaylistCatchupDetailView(model: catchupModel, playbackModel: playbackModel,
             keepModel: keepModel, notesModel: notesModel)
         } else if let playlist = selectedPlaylist {
+          let weeklyPresentation = playlist.batch.kind == "new-music-weekly"
+            ? WeeklyPlaylistPresentation(playlist: playlist,
+              isFinished: reviewsModel.finishedEntries[playlist.id] != nil,
+              progress: progressModel.results[playlist.id])
+            : nil
           PlaylistDetailView(playlist: playlist,
+            weeklyPresentation: weeklyPresentation,
             archiveStatus: model.archiveStatusText(for: playlist),
             hasUnreadableFiles: model.hasUnreadableFiles || notesModel.hasUnreadableFiles ||
               progressModel.hasUnreadableListeningLog || reviewsModel.hasUnreadableFiles,
@@ -174,7 +193,7 @@ private struct PlaylistHomeView: View {
     .sheet(item: $model.destination, onDismiss: {
       Task {
         await model.refresh()
-        await catchupModel.refresh()
+        await catchupModel.refresh(currentWeeklyTrackKeys: model.weeklyTrackKeys)
         await progressModel.refresh(model.playlists, libraryPlaylists: model.libraryPlaylists)
         await reviewsModel.refresh()
         if let selectedPlaylist { await playbackModel.prepare(selectedPlaylist) }
@@ -201,7 +220,7 @@ private struct PlaylistHomeView: View {
       model.loadCache()
       progressModel.loadCache()
       await model.refresh()
-      await catchupModel.refresh()
+      await catchupModel.refresh(currentWeeklyTrackKeys: model.weeklyTrackKeys)
       await notesModel.refresh()
       await progressModel.refresh(model.playlists, libraryPlaylists: model.libraryPlaylists)
       guard !didApplyInitialSelection else { return }
@@ -279,7 +298,7 @@ private struct PlaylistCatchupDetailView: View {
         }
         ForEach(Array(model.displayedSongs.enumerated()), id: \.element.id) { index, song in
           PlaylistSongView(song: PlaylistShelfSong(catchup: song), playbackModel: playbackModel,
-            keepModel: keepModel, notesModel: notesModel, progress: nil)
+            keepModel: keepModel, notesModel: notesModel, progress: nil, weeklyPresentation: nil)
             .task { await playbackModel.resolveSongs(through: index) }
         }
         if model.isLoading && model.songs.isEmpty { ProgressView("Loading Playlist Catchup…") }
@@ -409,6 +428,7 @@ private struct PlaylistSongProgressPill: View {
 private struct PlaylistDetailView: View {
   @State private var confirmsDoneListening = false
   let playlist: PlaylistShelfPlaylist
+  let weeklyPresentation: WeeklyPlaylistPresentation?
   let archiveStatus: String?
   let hasUnreadableFiles: Bool
   let playbackModel: PlaylistPlaybackModel
@@ -428,6 +448,8 @@ private struct PlaylistDetailView: View {
     }
     return name
   }
+
+  private var isWeekly: Bool { weeklyPresentation != nil }
 
   @ViewBuilder
   private var playAllButton: some View {
@@ -487,6 +509,11 @@ private struct PlaylistDetailView: View {
             PlaylistProgressBar(counts: progress.counts)
               .padding(.top, 2)
           }
+          if let summary = weeklyPresentation?.summary {
+            Text(summary)
+              .font(.callout)
+              .foregroundStyle(.secondary)
+          }
           if let review = reviewsModel.reviews[playlist.id] {
             VStack(alignment: .leading, spacing: 6) {
               Text("Chat review · \(review.at.formatted(date: .abbreviated, time: .omitted))")
@@ -498,7 +525,7 @@ private struct PlaylistDetailView: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
           }
-          if reviewsModel.waitingEntries[playlist.id] != nil {
+          if !isWeekly, reviewsModel.waitingEntries[playlist.id] != nil {
             VStack(alignment: .leading, spacing: 8) {
               Text("Done · waiting for the chat’s review")
                 .font(.callout)
@@ -509,14 +536,14 @@ private struct PlaylistDetailView: View {
               .buttonStyle(.bordered)
               .disabled(reviewsModel.isSaving)
             }
-          } else if reviewsModel.finishedEntries[playlist.id] != nil, reviewsModel.reviews[playlist.id] != nil {
+          } else if !isWeekly, reviewsModel.finishedEntries[playlist.id] != nil, reviewsModel.reviews[playlist.id] != nil {
             Button("Not done", systemImage: "arrow.uturn.backward") {
               Task { await reviewsModel.reopen(playlist) }
             }
             .buttonStyle(.bordered)
             .disabled(reviewsModel.isSaving)
           }
-          if reviewsModel.finishedEntries[playlist.id] != nil || reviewsModel.reviews[playlist.id] != nil {
+          if !isWeekly && (reviewsModel.finishedEntries[playlist.id] != nil || reviewsModel.reviews[playlist.id] != nil) {
             VStack(alignment: .leading, spacing: 10) {
               Text("Your reaction").font(.headline)
               ForEach(notesModel.notes(forPlaylist: title), id: \.playlistReactionID) { note in
@@ -617,7 +644,8 @@ private struct PlaylistDetailView: View {
                 .accessibilityAddTraits(.isHeader)
             }
             PlaylistSongView(song: song, playbackModel: playbackModel, keepModel: keepModel,
-              notesModel: notesModel, progress: progressModel.results[playlist.id]?.songs[song.id])
+              notesModel: notesModel, progress: progressModel.results[playlist.id]?.songs[song.id],
+              weeklyPresentation: weeklyPresentation)
             if song.id != playlist.songs.last?.id { Divider() }
           }
           .task {
@@ -645,7 +673,7 @@ private struct PlaylistDetailView: View {
       Button("Cancel", role: .cancel) {}
       Button("Done listening") { Task { await reviewsModel.finish(playlist, progress: progressModel.results[playlist.id]) } }
     } message: {
-      Text("This tells the chat your playlist is ready for review.")
+      Text(isWeekly ? "This finishes the week and reveals the chat’s picks." : "This tells the chat your playlist is ready for review.")
     }
     .task(id: playlist.id) {
       await playbackModel.prepare(playlist)
@@ -748,6 +776,7 @@ private struct PlaylistSongView: View {
   let keepModel: PlaylistKeepModel
   let notesModel: PlaylistTasteNotesModel
   let progress: PlaylistSongProgress?
+  let weeklyPresentation: WeeklyPlaylistPresentation?
 
   @ViewBuilder
   private var songActionContent: some View {
@@ -805,6 +834,14 @@ private struct PlaylistSongView: View {
           Spacer()
         }
         Text(song.artist).foregroundStyle(.secondary)
+        if weeklyPresentation?.showsCalledIt(for: song.id) == true {
+          Label("Called it", systemImage: "checkmark.seal.fill")
+            .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+        }
+        if weeklyPresentation != nil, let note = song.note {
+          Text(note).font(.body).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
         if let tag = song.tag {
           Text(tag)
             .font(.caption.weight(.medium))

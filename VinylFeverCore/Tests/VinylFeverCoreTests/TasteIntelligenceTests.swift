@@ -152,6 +152,54 @@ struct TasteIntelligenceTests {
     #expect(baselines.pendingWeeks == 0)
   }
 
+  @Test("New Music Weekly scores Apple's tracks as picks and its extra as chat only")
+  func weeklyBatchSeparatesAppleAndChatSources() {
+    let date = Date(timeIntervalSince1970: 1_800_000_000)
+    let finishedAt = date.addingTimeInterval(86_400)
+    let now = date.addingTimeInterval(20 * 86_400)
+    let week = NewMusicWeek(lastModifiedDate: date, fetchedAt: date, host: "Mini", tracks: [
+      NewMusicTrack(catalogID: "1", title: "Picked Keep", artist: "A", releaseDate: "2026-10-30"),
+      NewMusicTrack(catalogID: "2", title: "Unpicked Pass", artist: "B", releaseDate: "2026-10-30"),
+      NewMusicTrack(catalogID: "3", title: "Heard Before Pick", artist: "D", releaseDate: "2026-10-30"),
+    ])
+    let keptTrack = LibraryTrack(persistentID: "1", name: "Picked Keep", artist: "A")
+    let snapshot = LibrarySnapshot(generatedAt: finishedAt.addingTimeInterval(1), tracks: [keptTrack], playlists: [
+      LibraryPlaylist(persistentID: "keepers", name: "Keepers", kind: .user, members: ["1"]),
+    ])
+    let roles = PlaylistRoles(updatedAt: now, playlists: [
+      PlaylistRoleEntry(persistentID: "keepers", name: "Keepers", role: .keepers),
+    ])
+    let batch = RecommendationBatch(kind: "new-music-weekly", recordedAt: date.addingTimeInterval(10), host: "Mini",
+      playlist: "New Music Weekly", tracks: [
+        RecommendationTrack(artist: "A", title: "Picked Keep", year: 2026, familiar: false,
+          reasons: [], artistKnown: false, picked: true, source: "apple-new-music"),
+        RecommendationTrack(artist: "B", title: "Unpicked Pass", year: 2026, familiar: false,
+          reasons: [], artistKnown: false, picked: false, source: "apple-new-music"),
+        RecommendationTrack(artist: "D", title: "Heard Before Pick", year: 2026, familiar: false,
+          reasons: [], artistKnown: false, heardBeforePick: true, picked: true, source: "apple-new-music"),
+        RecommendationTrack(artist: "C", title: "Chat Extra", year: 2026, familiar: false,
+          reasons: [], artistKnown: false, why: "A bright chorus.", source: "chat"),
+      ], batchDate: date)
+    let outcomes = TasteIntelligence.recommendationOutcomes(ledger: .init(batches: [batch], skippedLines: 0),
+      weeks: [week], snapshot: snapshot, roles: roles, log: ListeningLog(streams: [], now: now), now: now,
+      finishedAtByWeek: [date: finishedAt])
+    let outcome = outcomes.batches[0]
+
+    #expect(outcome.kind == "new-music-weekly")
+    #expect(outcome.songs.map { $0.source ?? "" } == ["apple-new-music", "apple-new-music", "chat"])
+    #expect(outcome.heardBeforePick == ["D — Heard Before Pick"])
+    #expect(outcome.pickedCounts == ["kept": 1])
+    #expect(outcome.notPickedCounts == ["passed": 1])
+    #expect(outcome.songs[0].classification == .kept)
+    #expect(outcome.songs[1].classification == .passed)
+    #expect(outcome.songs[2].picked == nil)
+    let baselines = TasteIntelligence.baselines(weeks: TasteIntelligence.keptAndPassed(weeks: [week], snapshot: snapshot,
+      roles: roles, log: ListeningLog(streams: [], now: now), now: now, finishedAtByWeek: [date: finishedAt]),
+      snapshot: snapshot, outcomes: outcomes)
+    #expect(baselines.bySourceAndBand["apple-new-music|new"]?.kept == 1)
+    #expect(baselines.bySourceAndBand["chat|new"]?.kept == 0)
+  }
+
   @Test("snapshot curation diff ignores playlist reorders and records membership and flag changes")
   func curationDiff() {
     let t0 = Date(timeIntervalSince1970: 1_700_000_000)

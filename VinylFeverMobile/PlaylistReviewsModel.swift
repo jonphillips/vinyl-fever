@@ -107,6 +107,19 @@ final class PlaylistReviewsModel {
     guard !isSaving else { return }
     isSaving = true
     defer { isSaving = false }
+    let isWeekly = playlist.batch.kind == "new-music-weekly"
+    if isWeekly {
+      do {
+        let current = try await client.read()
+        entries = current.entries
+        if kind == .finished && PlaylistReviewsCodec.latestJonState(in: current.entries)[reviewID(for: playlist)]?.kind == .finished {
+          return
+        }
+      } catch {
+        errorMessage = "The playlist status could not be read before saving: \(error.localizedDescription)"
+        return
+      }
+    }
     let device = await client.deviceName()
     let name = playlist.batch.playlist?.trimmingCharacters(in: .whitespacesAndNewlines)
     let songs = progress.map { result in
@@ -122,12 +135,14 @@ final class PlaylistReviewsModel {
           status: status, keptIn: keptIn)
       }
     }
+    let recordedAt = isWeekly ? (playlist.batch.batchDate ?? playlist.batch.recordedAt) : playlist.batch.recordedAt
+    let playlistName = isWeekly ? Self.newMusicWeekName(recordedAt) : (name.flatMap { $0.isEmpty ? nil : $0 } ?? "Staged playlist")
     let entry = PlaylistReviewEntry(source: .jon, kind: kind, host: playlist.batch.host,
-      recordedAt: playlist.batch.recordedAt, playlistID: playlist.id,
-      playlist: name.flatMap { $0.isEmpty ? nil : $0 } ?? "Staged playlist", at: now, device: device,
-      heard: progress?.counts.heard, kept: progress?.counts.kept,
-      passed: progress.map { $0.counts.passedWithFeedback + $0.counts.passedWithoutFeedback },
-      unheard: progress?.counts.notHeard, songs: songs)
+      recordedAt: recordedAt, playlistID: reviewID(for: playlist),
+      playlist: playlistName, at: now, device: device,
+      heard: isWeekly ? nil : progress?.counts.heard, kept: isWeekly ? nil : progress?.counts.kept,
+      passed: isWeekly ? nil : progress.map { $0.counts.passedWithFeedback + $0.counts.passedWithoutFeedback },
+      unheard: isWeekly ? nil : progress?.counts.notHeard, songs: isWeekly ? nil : songs)
     do {
       try await client.append(entry, device)
       entries.append(entry)
@@ -137,5 +152,17 @@ final class PlaylistReviewsModel {
     } catch {
       errorMessage = "The playlist status could not be saved: \(error.localizedDescription)"
     }
+  }
+
+  private func reviewID(for playlist: PlaylistShelfPlaylist) -> String {
+    playlist.batch.kind == "new-music-weekly"
+      ? PlaylistReviewsCodec.newMusicWeekID(playlist.batch.batchDate ?? playlist.batch.recordedAt)
+      : playlist.id
+  }
+
+  private static func newMusicWeekName(_ date: Date) -> String {
+    let formatter = DateFormatter(); formatter.calendar = Calendar(identifier: .gregorian)
+    formatter.timeZone = TimeZone(secondsFromGMT: 0); formatter.dateFormat = "yyyy-MM-dd"
+    return "New Music, \(formatter.string(from: date))"
   }
 }

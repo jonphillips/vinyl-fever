@@ -107,6 +107,7 @@ public struct RecommendationOutcomeSong: Codable, Equatable, Sendable {
   public var band: ReleaseAgeBand; public var classification: NewMusicClassification?
   public var why: String?; public var like: [RecommendationLike]?
   public var picked: Bool?
+  public var source: String?
 }
 public struct RecommendationOutcomeBatch: Codable, Equatable, Sendable {
   public var recordedAt: Date; public var kind: String; public var source: String
@@ -267,7 +268,7 @@ public enum TasteIntelligence {
     snapshot: LibrarySnapshot, roles: PlaylistRoles, log: ListeningLog, now: Date, limit: Int = 10,
     finishedAtByWeek: [Date: Date] = [:]) -> RecommendationOutcomes {
     let sorted = Array(ledger.batches.sorted { $0.recordedAt > $1.recordedAt }.prefix(max(1, limit)))
-    let needsWeekClassifications = sorted.contains { $0.kind == "new-music-picks" }
+    let needsWeekClassifications = sorted.contains { $0.kind == "new-music-picks" || $0.kind == "new-music-weekly" }
     let dates = (needsWeekClassifications ? weeks.map(\.lastModifiedDate) : []) + sorted.map { $0.batchDate ?? $0.recordedAt }
     let classifier = classificationIndex(snapshot: snapshot, roles: roles, log: log, dates: dates)
     var resultByDate: [Date: NewMusicWeekResult] = [:]
@@ -284,7 +285,7 @@ public enum TasteIntelligence {
       let scored = batch.coverage?.listening != false
       var rows: [RecommendationOutcomeSong] = []
       let heardBeforePick: [String]?
-      if batch.kind == "new-music-picks" {
+      if batch.kind == "new-music-picks" || batch.kind == "new-music-weekly" {
         let heard = batch.tracks.filter { !$0.familiar && $0.heardBeforePick == true }
           .map { "\($0.artist) — \($0.title)" }
         heardBeforePick = heard.isEmpty ? nil : heard
@@ -293,7 +294,7 @@ public enum TasteIntelligence {
       }
       for track in batch.tracks where !track.familiar && track.heardBeforePick != true {
         let status: NewMusicClassification?
-        if batch.kind == "new-music-picks", let week = resultByDate[date] {
+        if (batch.kind == "new-music-picks" || (batch.kind == "new-music-weekly" && track.source == "apple-new-music")), let week = resultByDate[date] {
           let trackKey = songKey(artist: track.artist, title: track.title, identity: identity)
           status = week.tracks.first { songKey(artist: $0.track.artist, title: $0.track.title, identity: identity) == trackKey }?.classification
         } else {
@@ -302,25 +303,27 @@ public enum TasteIntelligence {
         }
         rows.append(RecommendationOutcomeSong(artist: track.artist, title: track.title, year: track.year,
           band: band(releaseYear: track.year, batchYear: year), classification: status, why: track.why,
-          like: track.like, picked: batch.kind == "new-music-picks" ? track.picked : nil))
+          like: track.like, picked: (batch.kind == "new-music-picks" || (batch.kind == "new-music-weekly" && track.source == "apple-new-music")) ? track.picked : nil,
+          source: track.source))
       }
       var counts: [String: Int] = [:]
       var pickedCounts: [String: Int] = [:]; var notPickedCounts: [String: Int] = [:]
       for row in rows { if let status = row.classification { counts[status.rawValue, default: 0] += 1 } }
-      if batch.kind == "new-music-picks" {
+      if batch.kind == "new-music-picks" || batch.kind == "new-music-weekly" {
         for row in rows {
           guard let status = row.classification, status == .kept || status == .passed else { continue }
-          if row.picked == true { pickedCounts[status.rawValue, default: 0] += 1 }
+          guard let picked = row.picked else { continue }
+          if picked { pickedCounts[status.rawValue, default: 0] += 1 }
           else { notPickedCounts[status.rawValue, default: 0] += 1 }
         }
       }
       batches.append(RecommendationOutcomeBatch(recordedAt: batch.recordedAt, kind: batch.kind, source: batch.source,
         playlist: batch.playlist, songs: rows, notCounted: familiar, counts: counts,
-        pickedCounts: batch.kind == "new-music-picks" ? pickedCounts : nil,
-        notPickedCounts: batch.kind == "new-music-picks" ? notPickedCounts : nil,
+        pickedCounts: batch.kind == "new-music-picks" || batch.kind == "new-music-weekly" ? pickedCounts : nil,
+        notPickedCounts: batch.kind == "new-music-picks" || batch.kind == "new-music-weekly" ? notPickedCounts : nil,
         notScored: scored ? nil : "no listening evidence at staging",
-        finishedAt: batch.kind == "new-music-picks" ? finishedAtByWeek[date] : nil,
-        awaitingSnapshot: batch.kind == "new-music-picks" ? finishedAtByWeek[date].map { snapshot.generatedAt < $0 } : nil,
+        finishedAt: batch.kind == "new-music-picks" || batch.kind == "new-music-weekly" ? finishedAtByWeek[date] : nil,
+        awaitingSnapshot: batch.kind == "new-music-picks" || batch.kind == "new-music-weekly" ? finishedAtByWeek[date].map { snapshot.generatedAt < $0 } : nil,
         heardBeforePick: heardBeforePick)
       )
     }
@@ -410,7 +413,9 @@ public enum TasteIntelligence {
         increment(values: &values, key: "apple-new-music|\(age.rawValue)", status: row.classification)
       }
     }
-    for batch in outcomes?.batches ?? [] where batch.notScored == nil { for song in batch.songs {
+    for batch in outcomes?.batches ?? [] where batch.notScored == nil && batch.kind != "new-music-picks" { for song in batch.songs {
+      let source = song.source ?? (batch.kind == "new-music-weekly" ? nil : batch.source)
+      guard source == "chat" else { continue }
       increment(values: &values, key: "chat|\(song.band.rawValue)", status: song.classification)
     } }
     return values.mapValues { .init(kept: $0[0], passed: $0[1]) }

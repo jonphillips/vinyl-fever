@@ -3,7 +3,7 @@
 *Staged playlists create themselves on the mini, and the phone gains two standing playlists: New
 Music Weekly, which holds Apple's New Music plus five songs the chat adds, and Playlist Catchup,
 which holds the unheard songs from Apple editorial playlists Jon follows. Rules in
-[../technical-architecture.md](../technical-architecture.md), jon-platform `AGENTS.md`, and
+[../technical-architecture.md](../../technical-architecture.md), jon-platform `AGENTS.md`, and
 jon-platform `docs/ios/ui-and-platforms.md` (§ Controls) apply. Where this doc and those conflict,
 stop and flag it.*
 
@@ -230,7 +230,7 @@ the architect escalates them only if they deviate from it (ADR-0005 D9).
       play one and confirm it's gone after the next poll; keep one and confirm it's gone after
       refresh.
 
-- [ ] **S5 — One tool for a New Music week, and the Friday run (Core + `vf-mcp`).**
+- [x] **S5 — One tool for a New Music week, and the Friday run (Core + `vf-mcp`).**
   - **`new_music_weekly_context`** (read): the latest saved week's 25 songs with familiarity and
     the release band; the Catchup pool (S4's unheard songs from tracked playlists, released in the
     last 90 days, not in the week, not owned, and not recommended before, from the snapshot); and
@@ -276,7 +276,7 @@ the architect escalates them only if they deviate from it (ADR-0005 D9).
     - closeout records the gate: Jon sets up the automation; on the next Friday, with nobody at the
       mini, New Music Weekly is in Music and on the phone by noon.
 
-- [ ] **S6 — New Music Weekly on the phone.**
+- [x] **S6 — New Music Weekly on the phone.**
   - **Where:** pinned first on the shelf, showing this week only. Earlier weeks are ordinary
     staged playlists under Active or Archived, by the existing rules.
   - **Each row:** Apple's songs carry no label, and the extras carry **Chat's pick**, with their

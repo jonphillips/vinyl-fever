@@ -32,7 +32,7 @@ final class PlaylistCatchupModel {
 
   var displayedSongs: [PlaylistCatchupSong] { PlaylistCatchup.filtered(songs, source: sourceFilter) }
 
-  func refresh() async {
+  func refresh(currentWeeklyTrackKeys: Set<String> = []) async {
     isLoading = true
     defer { isLoading = false }
     guard keepClient.isAuthorized() else {
@@ -58,7 +58,7 @@ final class PlaylistCatchupModel {
       let plays = try await listeningClient.read(Self.earliestListeningDate, now)
       let heardKeys = Set(plays.map { ListeningTextNormalizer.trackKey(artist: $0.item.artist, title: $0.item.title) })
       songs = PlaylistCatchup.make(snapshots: folderRead.snapshots, heardTrackKeys: heardKeys,
-        keeperTrackKeys: keeperTrackKeys)
+        keeperTrackKeys: keeperTrackKeys, currentWeeklyTrackKeys: currentWeeklyTrackKeys)
       sources = PlaylistCatchup.sources(in: songs)
       if let sourceFilter, !sources.contains(sourceFilter) { self.sourceFilter = nil }
       hasUnreadableFiles = folderRead.unreadableFileCount > 0

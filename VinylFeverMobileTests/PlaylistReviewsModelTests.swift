@@ -6,6 +6,42 @@ import VinylFeverNotes
 
 struct PlaylistReviewsModelTests {
   @Test @MainActor
+  func finishingWeeklyReadsFirstAndWritesTheSharedWeekIdentityWithoutPlaylistProgress() async throws {
+    let weekDate = ISO8601DateFormatter().date(from: "2026-11-27T00:00:00Z")!
+    let stagedAt = ISO8601DateFormatter().date(from: "2026-11-27T08:00:00Z")!
+    let batch = RecommendationBatch(kind: "new-music-weekly", recordedAt: stagedAt, host: "Mini",
+      playlist: "New Music Weekly — 2026-11-27", tracks: [
+        RecommendationTrack(artist: "Artist", title: "Song", familiar: false, reasons: [], artistKnown: false,
+          picked: true, source: "apple-new-music"),
+      ], batchDate: weekDate)
+    let playlist = try #require(PlaylistShelf.make(from: RecommendationLedgerReadResult(
+      batches: [batch], skippedLines: 0), now: stagedAt, calendar: .current, timeZone: .current).first)
+    let writes = ReviewWriteCounter()
+    let reads = ReadCounter()
+    let model = withDependencies({ dependencies in
+      dependencies.date.now = stagedAt.addingTimeInterval(3_600)
+      dependencies.playlistReviewsClient.deviceName = { "Test iPhone" }
+      dependencies.playlistReviewsClient.read = {
+        await reads.increment()
+        return PlaylistReviewsReadResult(entries: [], skippedLines: 0, filesRead: 0)
+      }
+      dependencies.playlistReviewsClient.append = { entry, writer in await writes.append(entry, writer: writer) }
+    }) { PlaylistReviewsModel() }
+    let progress = PlaylistProgressResult(songs: [playlist.songs[0].id: .kept(in: ["Keepers"])],
+      counts: PlaylistProgressCounts(kept: 1, passedWithFeedback: 0, passedWithoutFeedback: 0, notHeard: 0))
+
+    await model.finish(playlist, progress: progress)
+
+    let saved = try #require(await writes.entries.first?.0)
+    #expect(await reads.value == 1)
+    #expect(saved.playlistID == PlaylistReviewsCodec.newMusicWeekID(weekDate))
+    #expect(saved.recordedAt == weekDate)
+    #expect(saved.playlist == "New Music, 2026-11-27")
+    #expect(saved.heard == nil && saved.kept == nil && saved.passed == nil && saved.unheard == nil)
+    #expect(saved.songs == nil)
+  }
+
+  @Test @MainActor
   func newMusicFinishIsNotAppliedToAPlaylistShelfEntry() async {
     let weekDate = Date(timeIntervalSince1970: 1_800_000_000)
     let weekFinish = PlaylistReviewEntry(source: .jon, kind: .finished, host: "Mac",
@@ -147,4 +183,9 @@ struct PlaylistReviewsModelTests {
 private actor ReviewWriteCounter {
   private(set) var entries: [(PlaylistReviewEntry, String)] = []
   func append(_ entry: PlaylistReviewEntry, writer: String) { entries.append((entry, writer)) }
+}
+
+private actor ReadCounter {
+  private(set) var value = 0
+  func increment() { value += 1 }
 }
