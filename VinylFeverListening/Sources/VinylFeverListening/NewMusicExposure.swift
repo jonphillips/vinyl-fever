@@ -9,12 +9,13 @@ public struct NewMusicTrack: Codable, Equatable, Sendable {
   public var artist: String
   public var album: String?
   public var releaseDate: String?
+  public var dateAdded: Date?
   public var durationSeconds: Double?
 
   public init(catalogID: String, title: String, artist: String, album: String? = nil,
-    releaseDate: String? = nil, durationSeconds: Double? = nil) {
+    releaseDate: String? = nil, dateAdded: Date? = nil, durationSeconds: Double? = nil) {
     self.catalogID = catalogID; self.title = title; self.artist = artist; self.album = album
-    self.releaseDate = releaseDate; self.durationSeconds = durationSeconds
+    self.releaseDate = releaseDate; self.dateAdded = dateAdded; self.durationSeconds = durationSeconds
   }
 }
 
@@ -189,7 +190,12 @@ private enum NewMusicCatalogCache {
 
 public struct NewMusicLibraryPlaylistPage: Equatable, Sendable {
   public var catalogID: String?
+  public var playlists: [NewMusicLibraryPlaylist]
   public var next: String?
+}
+public struct NewMusicLibraryPlaylist: Equatable, Sendable {
+  public var name: String
+  public var catalogID: String?
 }
 public struct NewMusicParsedCatalogPage: Equatable, Sendable {
   public var lastModifiedDate: Date
@@ -212,9 +218,16 @@ public enum NewMusicCatalogParser {
 
   public static func libraryPlaylists(_ data: Data) throws -> NewMusicLibraryPlaylistPage {
     let page = try JSONDecoder().decode(LibraryPlaylistEnvelope.self, from: data)
-    let match = page.data.first(where: { $0.attributes.name == "New Music" })
-    let id = match?.attributes.playParams?.globalId ?? match?.relationships?.catalog?.data?.first?.id
-    return NewMusicLibraryPlaylistPage(catalogID: id, next: page.next)
+    let playlists = page.data.map { resource in
+      NewMusicLibraryPlaylist(name: resource.attributes.name,
+        catalogID: resource.attributes.playParams?.globalId ?? resource.relationships?.catalog?.data?.first?.id)
+    }
+    return NewMusicLibraryPlaylistPage(catalogID: playlists.first(where: { $0.name == "New Music" })?.catalogID,
+      playlists: playlists, next: page.next)
+  }
+
+  public static func storefront(_ data: Data) throws -> String? {
+    try JSONDecoder().decode(StorefrontEnvelope.self, from: data).data.first?.id
   }
 
   public static func catalogPlaylist(_ data: Data) throws -> NewMusicParsedCatalogPage {
@@ -236,6 +249,7 @@ public enum NewMusicCatalogParser {
     return NewMusicTrack(catalogID: resource.id, title: resource.attributes.name,
       artist: resource.attributes.artistName, album: resource.attributes.albumName,
       releaseDate: resource.attributes.releaseDate,
+      dateAdded: parseDate(resource.attributes.dateAdded),
       durationSeconds: resource.attributes.durationInMillis.map { Double($0) / 1_000 })
   }
 
@@ -272,7 +286,7 @@ private struct CatalogPlaylistEnvelope: Decodable {
   struct Track: Decodable { var id: String; var type: String; var attributes: TrackAttributes }
   struct TrackAttributes: Decodable {
     var name: String; var artistName: String; var albumName: String?
-    var releaseDate: String?; var durationInMillis: Int?
+    var releaseDate: String?; var dateAdded: String?; var durationInMillis: Int?
   }
 }
 private struct CatalogTracksEnvelope: Decodable {

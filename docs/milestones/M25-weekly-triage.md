@@ -186,7 +186,7 @@ the architect escalates them only if they deviate from it (ADR-0005 D9).
       send the test message, and confirm it alerts the phone; then repeat S1's unfound-song
       staging and confirm the message arrives.
 
-- [ ] **S3 — Tracked playlists are saved (helper + Notes package + Mac Settings).**
+- [x] **S3 — Tracked playlists are saved (helper + Notes package + Mac Settings).**
   - **A new role, `tracked`:** an Apple playlist Jon follows for its new songs. Unlike `followed`,
     its tracks are candidates. It goes in **Settings → Taste → Playlist Roles…** like every other
     role. Add it to the role table in `taste-intelligence.md`.
@@ -208,7 +208,7 @@ the architect escalates them only if they deviate from it (ADR-0005 D9).
     - closeout records the gate: Jon follows the five lists and labels them `tracked`; the next
       day, the log has one line for each.
 
-- [ ] **S4 — Playlist Catchup on the phone (Notes package + phone).**
+- [x] **S4 — Playlist Catchup on the phone (Notes package + phone).**
   - **What's in it:** every song in the latest saved line of each tracked playlist, deduplicated
     by catalog ID and then by `ArtistIdentity` and title, minus the songs Jon has heard (anything
     in the listening log), has kept (in a `keepers` playlist), or that are in the current New

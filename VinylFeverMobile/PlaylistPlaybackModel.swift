@@ -18,37 +18,58 @@ final class PlaylistPlaybackModel {
   @ObservationIgnored
   @Dependency(\.playlistMusicClient) private var client
 
-  private var activePlaylistID: String?
+  private var activeRoute: PlaylistShelfSelection?
   private var songs: [PlaylistShelfSong] = []
   private var didLookUpStagedPlaylist = false
   private var stagedPlaylistLookupTask: Task<Playlist?, Never>?
-  private var stagedPlaylistLookupID: String?
+  private var stagedPlaylistLookupRoute: PlaylistShelfSelection?
   private var resolutionTasks: [String: Task<Song?, Never>] = [:]
+  private var catchupResolutionTask: Task<Void, Never>?
 
   static let resolveAheadCount = 8
 
   func prepare(_ playlist: PlaylistShelfPlaylist) async {
     let wasAuthorized = isAuthorized
     isAuthorized = client.isAuthorized()
-    guard activePlaylistID != playlist.id else {
+    let route = PlaylistShelfSelection.playlist(playlist.id)
+    guard activeRoute != route else {
       if !wasAuthorized && isAuthorized {
         beginStagedPlaylistLookup(for: playlist)
       }
       return
     }
-    activePlaylistID = playlist.id
+    activeRoute = route
     songs = playlist.songs
     matchedPlaylist = nil
     didLookUpStagedPlaylist = false
     stagedPlaylistLookupTask = nil
-    stagedPlaylistLookupID = nil
+    stagedPlaylistLookupRoute = nil
     errorMessage = nil
     guard isAuthorized else { return }
     beginStagedPlaylistLookup(for: playlist)
   }
 
+  func prepareCatchup(_ catchupSongs: [PlaylistCatchupSong]) async {
+    let wasAuthorized = isAuthorized
+    isAuthorized = client.isAuthorized()
+    let route = PlaylistShelfSelection.catchup
+    guard activeRoute != route || songs.map(\.id) != catchupSongs.map(\.id) else {
+      if !wasAuthorized && isAuthorized { await resolveCatchupSongs() }
+      return
+    }
+    activeRoute = route
+    songs = catchupSongs.map(PlaylistShelfSong.init(catchup:))
+    matchedPlaylist = nil
+    didLookUpStagedPlaylist = true
+    stagedPlaylistLookupTask = nil
+    stagedPlaylistLookupRoute = nil
+    errorMessage = nil
+    guard isAuthorized else { return }
+    await resolveCatchupSongs()
+  }
+
   func refreshMatchedPlaylist(_ playlist: PlaylistShelfPlaylist) async {
-    activePlaylistID = nil
+    activeRoute = nil
     await prepare(playlist)
     await waitForStagedPlaylistLookup()
   }
@@ -68,21 +89,25 @@ final class PlaylistPlaybackModel {
         return nil
       }
     }
-    stagedPlaylistLookupID = playlist.id
+    stagedPlaylistLookupRoute = .playlist(playlist.id)
   }
 
   private func waitForStagedPlaylistLookup() async {
     guard let stagedPlaylistLookupTask else { return }
-    let lookupID = stagedPlaylistLookupID
+    let lookupRoute = stagedPlaylistLookupRoute
     let result = await stagedPlaylistLookupTask.value
-    guard activePlaylistID == lookupID else { return }
+    guard activeRoute == lookupRoute else { return }
     matchedPlaylist = result
     self.stagedPlaylistLookupTask = nil
-    stagedPlaylistLookupID = nil
+    stagedPlaylistLookupRoute = nil
   }
 
   func resolveSongs(through index: Int) async {
     guard isAuthorized, !songs.isEmpty, index >= 0 else { return }
+    if activeRoute == .catchup {
+      await resolveCatchupSongs()
+      return
+    }
     await waitForStagedPlaylistLookup()
     for song in songs.prefix(index + 1) {
       _ = await resolveSong(song.id)
@@ -93,6 +118,10 @@ final class PlaylistPlaybackModel {
     guard let reference = songs.first(where: { $0.id == songID }) else { return nil }
     if let resolved = resolvedSongs[songID] { return resolved }
     if notFoundSongIDs.contains(songID) { return nil }
+    if activeRoute == .catchup {
+      await resolveCatchupSongs()
+      return resolvedSongs[songID]
+    }
     if let task = resolutionTasks[songID] { return await task.value }
 
     resolvingSongIDs.insert(songID)
@@ -133,6 +162,13 @@ final class PlaylistPlaybackModel {
     defer { isPreparingPlayback = false }
     guard let startingSong = await resolveSong(songID) else { return }
     do {
+      if activeRoute == .catchup {
+        let orderedSongs = songs.compactMap { resolvedSongs[$0.id] }
+        guard orderedSongs.contains(where: { $0.id == startingSong.id }) else { return }
+        try await client.playSongs(orderedSongs, startingSong)
+        errorMessage = nil
+        return
+      }
       if let matchedPlaylist {
         let target = songs.first { $0.id == songID }
         let entry = matchedPlaylist.entries?.first(where: { entry in
@@ -220,5 +256,39 @@ final class PlaylistPlaybackModel {
       FeedbackSong(title: song.title, artist: song.artistName),
       FeedbackSong(title: reference.title, artist: reference.artist)
     )
+  }
+}
+
+private extension PlaylistPlaybackModel {
+  func resolveCatchupSongs() async {
+    guard activeRoute == .catchup, isAuthorized else { return }
+    if let catchupResolutionTask { await catchupResolutionTask.value }
+    let pending = songs.filter { resolvedSongs[$0.id] == nil && !notFoundSongIDs.contains($0.id) }
+    guard !pending.isEmpty else { return }
+    let ids = pending.map(\.id)
+    resolvingSongIDs.formUnion(ids)
+    let task = Task { @MainActor in
+      do {
+        let items = try await client.catalogSongsByIDs(ids)
+        if activeRoute == .catchup {
+          let currentIDs = Set(songs.map(\.id))
+          let songsByID = Dictionary(items.map { ($0.id.rawValue, $0) }, uniquingKeysWith: { first, _ in first })
+          for id in ids where currentIDs.contains(id) {
+            if let song = songsByID[id] {
+              resolvedSongs[id] = song
+            } else {
+              notFoundSongIDs.insert(id)
+            }
+          }
+          errorMessage = nil
+        }
+      } catch {
+        if activeRoute == .catchup { errorMessage = error.localizedDescription }
+      }
+      resolvingSongIDs.subtract(ids)
+      catchupResolutionTask = nil
+    }
+    catchupResolutionTask = task
+    await task.value
   }
 }

@@ -65,6 +65,25 @@ struct NewMusicExposureCodecTests {
     #expect(URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems == [URLQueryItem(name: "include", value: "tracks")])
   }
 
+  @Test("catalog playlist parser preserves date added for tracked playlist snapshots")
+  func catalogPlaylistDateAdded() throws {
+    let track: [String: Any] = [
+      "id": "song-1",
+      "type": "songs",
+      "attributes": ["name": "Song", "artistName": "Artist", "dateAdded": "2026-11-26T09:00:00Z"],
+    ]
+    let playlist: [String: Any] = [
+      "id": "pl.test",
+      "type": "playlists",
+      "attributes": ["lastModifiedDate": "2026-11-27T10:00:00Z"],
+      "relationships": ["tracks": ["data": [track]]],
+    ]
+    let data = try JSONSerialization.data(withJSONObject: ["data": [playlist]])
+    let page = try NewMusicCatalogParser.catalogPlaylist(data)
+    #expect(page.tracks.first?.catalogID == "song-1")
+    #expect(page.tracks.first?.dateAdded == ISO8601DateFormatter().date(from: "2026-11-26T09:00:00Z"))
+  }
+
   @Test("cached catalog 404 triggers one resolution and a retry")
   func staleCachedCatalogIDIsReResolved() async throws {
     let attempts = CallCounter()
