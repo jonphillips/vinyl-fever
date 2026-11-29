@@ -6,6 +6,10 @@ plan PR moves it into a milestone or effort and sets `docs/NEXT_UP.md`.
 
 ## Candidates & parked work
 
+- **Lyrics in Vinyl Fever** (Jon, 2026-11-29). He sometimes switches to Music just to read the lyrics of
+  the song he's hearing. Separate from [catchup-plays-and-remembers](efforts/catchup-plays-and-remembers.md).
+  Check first what MusicKit exposes (as of the architect's last reading it offers no lyrics API to third-party
+  apps), so the cheap answer may be a "Show in Music" jump from the now-playing strip.
 - **Siri AI tool intents — wait for the release, not the beta** (Jon and the architect,
   2026-11-16). Apple's Siri AI developer preview
   ([news](https://developer.apple.com/news/?id=gdk2umrf),
