@@ -1,5 +1,11 @@
 # Done log
 
+## 2026-11-29 — Catchup starts from one song (`effort/catchup-starts-from-one-song`)
+
+- **Result:** Catchup starts Music with the selected song alone, then fills Up Next in cancellable batches with single-song fallback and a visible note for skipped starts. The Siri intent uses the same playback path.
+- **Verification:** Ran against 74690e7 (pushed to origin/effort/catchup-starts-from-one-song). Passed: xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation build; xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation test. Failed: none. 123 iPhone simulator tests passed; the Mac app build passed. Siri and real Music playback still need Jon’s device gate.
+- **Owed:** catchup-starts-from-one-song's device gate, in [device-passes.md](device-passes.md).
+
 ## 2026-11-29 — Catchup plays, remembers its list, and answers to Siri (`effort/catchup-plays-and-remembers`)
 
 - **Result:** The phone now shows a cached Catchup list immediately, resolves and queues a bounded playable run with visible timing and errors, and exposes Play Catchup through Siri and Shortcuts. Added a versioned local cache migration and updated the setup and architecture docs.

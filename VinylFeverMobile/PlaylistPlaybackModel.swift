@@ -28,6 +28,7 @@ final class PlaylistPlaybackModel {
   private var stagedPlaylistLookupRoute: PlaylistShelfSelection?
   private var resolutionTasks: [String: Task<Song?, Never>] = [:]
   private var catchupResolutionTask: Task<Void, Never>?
+  private var catchupFillTask: Task<Void, Never>?
 
   static let resolveAheadCount = 8
   // Decision 2: an afternoon of listening is under 100 songs; the device gate will confirm the cap.
@@ -175,6 +176,8 @@ final class PlaylistPlaybackModel {
       errorMessage = "That song is no longer in this playlist. Refresh and try again."
       return
     }
+    catchupFillTask?.cancel()
+    catchupFillTask = nil
     await waitForStagedPlaylistLookup()
     isPreparingPlayback = true
     let attemptID = UUID()
@@ -200,34 +203,41 @@ final class PlaylistPlaybackModel {
         }
         return song
       }
-      guard let startingSong = playable.first else {
+      guard !playable.isEmpty else {
         errorMessage = "None of these songs are playable in Apple Music."
         return
       }
-      let orderedSongs = playable
       errorMessage = nil
       var timeout: Task<Void, Never>?
       defer { timeout?.cancel() }
-      do {
-        let queueStart = ContinuousClock.now
-        try await client.queueSongs(orderedSongs, startingSong)
+      timeout = Task { @MainActor in
+        do { try await clock.sleep(for: Self.playbackTimeout) } catch { return }
+        guard playbackAttemptID == attemptID else { return }
+        errorMessage = "Music didn't start. Try again, or open Music."
+        isPreparingPlayback = false
+        Self.logger.error("Catchup playback timed out after \(Self.playbackTimeout, privacy: .public)")
+      }
+      let queueStart = ContinuousClock.now
+      switch await CatchupPlayer(client: client).start(playable) {
+      case let .started(startingSong, skipped, remaining):
         Self.logger.info(
-          "Catchup queue count=\(orderedSongs.count) elapsed=\(ContinuousClock.now - queueStart, privacy: .public)"
+          "Catchup start catalogID=\(startingSong.id.rawValue, privacy: .public) elapsed=\(ContinuousClock.now - queueStart, privacy: .public)"
         )
-        timeout = Task { @MainActor in
-          do { try await clock.sleep(for: Self.playbackTimeout) } catch { return }
-          guard playbackAttemptID == attemptID else { return }
-          errorMessage = "Music didn't start. Try again, or open Music."
-          isPreparingPlayback = false
-          Self.logger.error("Catchup playback timed out after \(Self.playbackTimeout, privacy: .public)")
+        // A start that returns after a newer play began (the timeout re-enables the buttons) must
+        // not fill Up Next behind the newer song or replace its fill task.
+        guard playbackAttemptID == attemptID else { return }
+        if skipped.count == 1, let skippedSong = skipped.first {
+          errorMessage = "Skipped \(skippedSong.title): Music couldn't play it."
+        } else if !skipped.isEmpty {
+          errorMessage = "Skipped \(skipped.count) songs Music couldn't play."
+        } else {
+          errorMessage = nil
         }
-        let playStart = ContinuousClock.now
-        try await client.play()
-        Self.logger.info("Catchup play elapsed=\(ContinuousClock.now - playStart, privacy: .public)")
-        if playbackAttemptID == attemptID { errorMessage = nil }
-      } catch {
-        Self.logger.error("Catchup playback failed: \(error.localizedDescription, privacy: .public)")
-        if playbackAttemptID == attemptID { errorMessage = error.localizedDescription }
+        let player = CatchupPlayer(client: client)
+        catchupFillTask = Task { @MainActor in await player.fill(remaining) }
+      case let .failed(message):
+        Self.logger.error("Catchup playback failed: \(message, privacy: .public)")
+        if playbackAttemptID == attemptID { errorMessage = message }
       }
       return
     }
