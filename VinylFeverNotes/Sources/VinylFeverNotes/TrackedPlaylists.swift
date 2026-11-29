@@ -97,6 +97,20 @@ public struct PlaylistCatchupSong: Equatable, Sendable, Identifiable {
 }
 
 public enum PlaylistCatchup {
+  /// Returns a bounded run of catalog IDs, starting at `id` or at the top.
+  /// An ID that is no longer in the displayed list yields no queue.
+  public static func queueIDs(_ songs: [PlaylistCatchupSong], startingAt id: String?, limit: Int) -> [String] {
+    guard limit > 0, !songs.isEmpty else { return [] }
+    let startIndex: Int
+    if let id {
+      guard let index = songs.firstIndex(where: { $0.id == id }) else { return [] }
+      startIndex = index
+    } else {
+      startIndex = 0
+    }
+    return songs[startIndex...].prefix(limit).map(\.id)
+  }
+
   public static func make(
     snapshots: [TrackedPlaylistSnapshot],
     heardTrackKeys: Set<String>,

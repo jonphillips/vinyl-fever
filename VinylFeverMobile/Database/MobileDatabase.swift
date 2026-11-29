@@ -8,6 +8,14 @@ enum MobileDatabase {
     .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     .appending(path: "VinylFever/VinylFeverMobile.sqlite")
 
+  static func prepareDefaultDependencies() {
+    let database = open()
+    prepareDependencies {
+      $0.mobileCacheDatabase = database
+      $0.defaultDatabase = database
+    }
+  }
+
   static func open(path: String? = nil) -> any DatabaseWriter {
     @Dependency(\.context) var context
     let isLive = context == .live && path == nil
@@ -90,6 +98,20 @@ enum MobileDatabase {
           "status" TEXT NOT NULL,
           "keptIn" TEXT NOT NULL,
           PRIMARY KEY ("playlistID", "songID")
+        ) STRICT
+        """).execute(db)
+    }
+    migrator.registerMigration("v2 catchup cache") { db in
+      try #sql("""
+        CREATE TABLE "cachedCatchupSong" (
+          "id" TEXT PRIMARY KEY NOT NULL,
+          "position" INTEGER NOT NULL,
+          "title" TEXT NOT NULL,
+          "artist" TEXT NOT NULL,
+          "album" TEXT,
+          "releaseDate" TEXT,
+          "dateAdded" REAL,
+          "sources" TEXT NOT NULL
         ) STRICT
         """).execute(db)
     }

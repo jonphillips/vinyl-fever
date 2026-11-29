@@ -1,6 +1,7 @@
 import Dependencies
 import MusicKit
 import Observation
+import OSLog
 import VinylFeverNotes
 
 @MainActor
@@ -17,6 +18,8 @@ final class PlaylistPlaybackModel {
 
   @ObservationIgnored
   @Dependency(\.playlistMusicClient) private var client
+  @ObservationIgnored
+  @Dependency(\.continuousClock) private var clock
 
   private var activeRoute: PlaylistShelfSelection?
   private var songs: [PlaylistShelfSong] = []
@@ -27,6 +30,13 @@ final class PlaylistPlaybackModel {
   private var catchupResolutionTask: Task<Void, Never>?
 
   static let resolveAheadCount = 8
+  // Decision 2: an afternoon of listening is under 100 songs; the device gate will confirm the cap.
+  static let catchupQueueLimit = 100
+  // The 15-second limit is the brief's visible failure point, not a cancellation of MusicKit work.
+  private static let playbackTimeout: Duration = .seconds(15)
+  private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.jonphillips.vinylfever.mobile",
+    category: "playback")
+  private var playbackAttemptID: UUID?
 
   func prepare(_ playlist: PlaylistShelfPlaylist) async {
     let wasAuthorized = isAuthorized
@@ -54,7 +64,9 @@ final class PlaylistPlaybackModel {
     isAuthorized = client.isAuthorized()
     let route = PlaylistShelfSelection.catchup
     guard activeRoute != route || songs.map(\.id) != catchupSongs.map(\.id) else {
-      if !wasAuthorized && isAuthorized { await resolveCatchupSongs() }
+      if !wasAuthorized && isAuthorized {
+        await resolveCatchupSongs(Array(songs.prefix(Self.catchupQueueLimit).map(\.id)))
+      }
       return
     }
     activeRoute = route
@@ -65,7 +77,7 @@ final class PlaylistPlaybackModel {
     stagedPlaylistLookupRoute = nil
     errorMessage = nil
     guard isAuthorized else { return }
-    await resolveCatchupSongs()
+    await resolveCatchupSongs(Array(songs.prefix(Self.catchupQueueLimit).map(\.id)))
   }
 
   func refreshMatchedPlaylist(_ playlist: PlaylistShelfPlaylist) async {
@@ -105,7 +117,8 @@ final class PlaylistPlaybackModel {
   func resolveSongs(through index: Int) async {
     guard isAuthorized, !songs.isEmpty, index >= 0 else { return }
     if activeRoute == .catchup {
-      await resolveCatchupSongs()
+      let ids = Array(songs.prefix(min(index + 1, Self.catchupQueueLimit)).map(\.id))
+      await resolveCatchupSongs(ids)
       return
     }
     await waitForStagedPlaylistLookup()
@@ -119,7 +132,7 @@ final class PlaylistPlaybackModel {
     if let resolved = resolvedSongs[songID] { return resolved }
     if notFoundSongIDs.contains(songID) { return nil }
     if activeRoute == .catchup {
-      await resolveCatchupSongs()
+      await resolveCatchupSongs([songID])
       return resolvedSongs[songID]
     }
     if let task = resolutionTasks[songID] { return await task.value }
@@ -156,19 +169,68 @@ final class PlaylistPlaybackModel {
   }
 
   func play(_ songID: String) async {
-    guard songs.contains(where: { $0.id == songID }) else { return }
+    guard songs.contains(where: { $0.id == songID }) else {
+      errorMessage = "That song is no longer in this playlist. Refresh and try again."
+      return
+    }
     await waitForStagedPlaylistLookup()
     isPreparingPlayback = true
-    defer { isPreparingPlayback = false }
-    guard let startingSong = await resolveSong(songID) else { return }
-    do {
-      if activeRoute == .catchup {
-        let orderedSongs = songs.compactMap { resolvedSongs[$0.id] }
-        guard orderedSongs.contains(where: { $0.id == startingSong.id }) else { return }
-        try await client.playSongs(orderedSongs, startingSong)
-        errorMessage = nil
+    let attemptID = UUID()
+    playbackAttemptID = attemptID
+    defer {
+      if playbackAttemptID == attemptID {
+        isPreparingPlayback = false
+        playbackAttemptID = nil
+      }
+    }
+    if activeRoute == .catchup {
+      let queueIDs = PlaylistCatchup.queueIDs(songs.map { PlaylistCatchupSong(id: $0.id, title: $0.title,
+        artist: $0.artist, album: $0.album, releaseDate: nil, dateAdded: nil, sources: []) },
+        startingAt: songID, limit: Self.catchupQueueLimit)
+      let resolveStart = ContinuousClock.now
+      await resolveCatchupSongs(queueIDs)
+      Self.logger.info("Catchup resolve count=\(queueIDs.count) elapsed=\(ContinuousClock.now - resolveStart)")
+      let playable = queueIDs.compactMap { id -> Song? in
+        guard let song = resolvedSongs[id], song.playParameters != nil else {
+          if resolvedSongs[id] != nil { notFoundSongIDs.insert(id) }
+          return nil
+        }
+        return song
+      }
+      guard let startingSong = playable.first else {
+        errorMessage = "None of these songs are playable in Apple Music."
         return
       }
+      let orderedSongs = playable
+      errorMessage = nil
+      var timeout: Task<Void, Never>?
+      defer { timeout?.cancel() }
+      do {
+        let queueStart = ContinuousClock.now
+        try await client.queueSongs(orderedSongs, startingSong)
+        Self.logger.info("Catchup queue count=\(orderedSongs.count) elapsed=\(ContinuousClock.now - queueStart)")
+        timeout = Task { @MainActor in
+          do { try await clock.sleep(for: Self.playbackTimeout) } catch { return }
+          guard playbackAttemptID == attemptID else { return }
+          errorMessage = "Music didn't start. Try again, or open Music."
+          isPreparingPlayback = false
+          Self.logger.error("Catchup playback timed out after \(Self.playbackTimeout)")
+        }
+        let playStart = ContinuousClock.now
+        try await client.play()
+        Self.logger.info("Catchup play elapsed=\(ContinuousClock.now - playStart)")
+        if playbackAttemptID == attemptID { errorMessage = nil }
+      } catch {
+        Self.logger.error("Catchup playback failed: \(error.localizedDescription, privacy: .public)")
+        if playbackAttemptID == attemptID { errorMessage = error.localizedDescription }
+      }
+      return
+    }
+    guard let startingSong = await resolveSong(songID) else {
+      errorMessage = "That song couldn't be found in Apple Music."
+      return
+    }
+    do {
       if let matchedPlaylist {
         let target = songs.first { $0.id == songID }
         let entry = matchedPlaylist.entries?.first(where: { entry in
@@ -187,12 +249,39 @@ final class PlaylistPlaybackModel {
 
       await resolveRemainingSongsConcurrently()
       let orderedSongs = songs.compactMap { resolvedSongs[$0.id] }
-      guard orderedSongs.contains(where: { $0.id == startingSong.id }) else { return }
+      guard orderedSongs.contains(where: { $0.id == startingSong.id }) else {
+        errorMessage = "That song couldn't be added to the queue."
+        return
+      }
       try await client.playSongs(orderedSongs, startingSong)
       errorMessage = nil
     } catch {
       errorMessage = error.localizedDescription
     }
+  }
+
+  func playAllCatchup() async {
+    guard activeRoute == .catchup else {
+      errorMessage = "Playlist Catchup isn't ready yet."
+      return
+    }
+    let ids = Array(songs.prefix(Self.catchupQueueLimit).map(\.id))
+    guard !ids.isEmpty else {
+      errorMessage = "There are no songs in Playlist Catchup."
+      return
+    }
+    guard isAuthorized else {
+      errorMessage = "Allow Apple Music in Vinyl Fever first."
+      return
+    }
+    isPreparingPlayback = true
+    defer { if playbackAttemptID == nil { isPreparingPlayback = false } }
+    await resolveCatchupSongs(ids)
+    guard let firstPlayableID = ids.first(where: { resolvedSongs[$0]?.playParameters != nil }) else {
+      errorMessage = "None of these songs are playable in Apple Music."
+      return
+    }
+    await play(firstPlayableID)
   }
 
   func playLike(_ like: RecommendationLike, afterCurrent: Bool) async {
@@ -260,22 +349,29 @@ final class PlaylistPlaybackModel {
 }
 
 private extension PlaylistPlaybackModel {
-  func resolveCatchupSongs() async {
+  func resolveCatchupSongs(_ requestedIDs: [String]) async {
     guard activeRoute == .catchup, isAuthorized else { return }
     if let catchupResolutionTask { await catchupResolutionTask.value }
-    let pending = songs.filter { resolvedSongs[$0.id] == nil && !notFoundSongIDs.contains($0.id) }
+    let requested = Set(requestedIDs.prefix(Self.catchupQueueLimit))
+    let pending = songs.filter { requested.contains($0.id) && resolvedSongs[$0.id] == nil && !notFoundSongIDs.contains($0.id) }
     guard !pending.isEmpty else { return }
     let ids = pending.map(\.id)
     resolvingSongIDs.formUnion(ids)
     let task = Task { @MainActor in
       do {
+        let resolveStart = ContinuousClock.now
         let items = try await client.catalogSongsByIDs(ids)
+        Self.logger.info("Catchup catalog resolve count=\(ids.count) elapsed=\(ContinuousClock.now - resolveStart)")
         if activeRoute == .catchup {
           let currentIDs = Set(songs.map(\.id))
           let songsByID = Dictionary(items.map { ($0.id.rawValue, $0) }, uniquingKeysWith: { first, _ in first })
           for id in ids where currentIDs.contains(id) {
             if let song = songsByID[id] {
-              resolvedSongs[id] = song
+              if song.playParameters == nil {
+                notFoundSongIDs.insert(id)
+              } else {
+                resolvedSongs[id] = song
+              }
             } else {
               notFoundSongIDs.insert(id)
             }
@@ -283,6 +379,7 @@ private extension PlaylistPlaybackModel {
           errorMessage = nil
         }
       } catch {
+        Self.logger.error("Catchup catalog resolve failed: \(error.localizedDescription, privacy: .public)")
         if activeRoute == .catchup { errorMessage = error.localizedDescription }
       }
       resolvingSongIDs.subtract(ids)

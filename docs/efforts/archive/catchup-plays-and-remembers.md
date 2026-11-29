@@ -3,8 +3,8 @@
 Status: Dispatched
 Summary: Playlist Catchup on the phone rebuilds its whole list on every launch (about a minute) and its Play buttons spin and never start music. The list moves into the phone's cache database and shows at once, playback queues a bounded run and shows its errors, and a new Play Catchup App Intent starts the list from Siri or the Action button without opening the app.
 
-Related: M25 (Playlist Catchup, #218) · [phone-remembers-shelf](archive/phone-remembers-shelf.md) (the
-phone's cache database) · M20 (the phone's App Intents) · [Efforts index](README.md)
+Related: M25 (Playlist Catchup, #218) · [phone-remembers-shelf](phone-remembers-shelf.md) (the
+phone's cache database) · M20 (the phone's App Intents) · [Efforts index](../README.md)
 
 Branch `effort/catchup-plays-and-remembers`, from a fresh `main`. One PR. Phone only: no iCloud
 format change, no Mac change.

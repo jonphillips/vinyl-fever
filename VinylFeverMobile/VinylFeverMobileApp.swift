@@ -19,10 +19,8 @@ struct VinylFeverMobileApp: App {
   @State private var catchupModel: PlaylistCatchupModel
 
   init() {
+    MobileDatabase.prepareDefaultDependencies()
     prepareDependencies {
-      let database = MobileDatabase.open()
-      $0.mobileCacheDatabase = database
-      $0.defaultDatabase = database
       $0.appleMusicCatalogClient = .liveValue
       $0.catalogMatchResolver = .liveValue
       $0.playlistCreateSupportClient = PlaylistCreateSupportClientKey.liveValue
@@ -219,6 +217,7 @@ private struct PlaylistHomeView: View {
     .task {
       model.loadCache()
       progressModel.loadCache()
+      catchupModel.loadCache()
       await model.refresh()
       await catchupModel.refresh(currentWeeklyTrackKeys: model.weeklyTrackKeys)
       await notesModel.refresh()
@@ -271,8 +270,10 @@ private struct PlaylistCatchupDetailView: View {
             .foregroundStyle(.secondary)
           HStack(spacing: 12) {
             Button {
-              guard let first = model.displayedSongs.first else { return }
-              Task { await playbackModel.prepareCatchup(model.displayedSongs); await playbackModel.play(first.id) }
+              Task {
+                await playbackModel.prepareCatchup(model.displayedSongs)
+                await playbackModel.playAllCatchup()
+              }
             } label: {
               if playbackModel.isPreparingPlayback { ProgressView().accessibilityLabel("Preparing playlist") }
               else { Label("Play All", systemImage: "play.fill") }
@@ -294,6 +295,9 @@ private struct PlaylistCatchupDetailView: View {
           }
           if let error = model.errorMessage {
             Text(error).font(.callout).foregroundStyle(.secondary)
+          }
+          if let error = playbackModel.errorMessage {
+            Text(error).font(.callout).foregroundStyle(.red)
           }
         }
         ForEach(Array(model.displayedSongs.enumerated()), id: \.element.id) { index, song in

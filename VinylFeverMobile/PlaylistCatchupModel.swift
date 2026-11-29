@@ -1,8 +1,33 @@
 import Dependencies
+import DependenciesMacros
 import Foundation
 import MusicKit
 import Observation
 import VinylFeverNotes
+
+@DependencyClient
+struct PlaylistCatchupFolderClient {
+  var read: @Sendable () async throws -> TrackedPlaylistFolderRead
+}
+
+extension PlaylistCatchupFolderClient: TestDependencyKey {
+  static var testValue: Self { Self() }
+}
+
+private enum PlaylistCatchupFolderClientKey: DependencyKey {
+  static let liveValue = PlaylistCatchupFolderClient {
+    try await Task.detached {
+      try ProbeBookmarkStore.withFolder { TrackedPlaylistFolderReader.read(folder: $0) }
+    }.value
+  }
+}
+
+extension DependencyValues {
+  var playlistCatchupFolderClient: PlaylistCatchupFolderClient {
+    get { self[PlaylistCatchupFolderClientKey.self] }
+    set { self[PlaylistCatchupFolderClientKey.self] = newValue }
+  }
+}
 
 extension PlaylistShelfSong {
   /// A Catchup song as a shelf row: its sources are the row's labels.
@@ -29,8 +54,26 @@ final class PlaylistCatchupModel {
   @ObservationIgnored @Dependency(\.keepLibraryClient) private var keepClient
   @ObservationIgnored @Dependency(\.playlistListeningLogClient) private var listeningClient
   @ObservationIgnored @Dependency(\.date.now) private var now
+  @ObservationIgnored @Dependency(\.mobileCacheDatabase) private var database
+  @ObservationIgnored @Dependency(\.playlistCatchupFolderClient) private var folderClient
+  private var didLoadCache = false
 
   var displayedSongs: [PlaylistCatchupSong] { PlaylistCatchup.filtered(songs, source: sourceFilter) }
+
+  func loadCache() {
+    guard !didLoadCache else { return }
+    didLoadCache = true
+    guard keepClient.isAuthorized(), let database else { return }
+    do {
+      let cached = try ShelfCache.loadCatchup(from: database)
+      guard !cached.isEmpty else { return }
+      songs = cached
+      sources = PlaylistCatchup.sources(in: cached)
+      isAvailable = true
+    } catch {
+      errorMessage = error.localizedDescription
+    }
+  }
 
   func refresh(currentWeeklyTrackKeys: Set<String> = []) async {
     isLoading = true
@@ -43,9 +86,7 @@ final class PlaylistCatchupModel {
       return
     }
     do {
-      let folderRead = try await Task.detached {
-        try ProbeBookmarkStore.withFolder { TrackedPlaylistFolderReader.read(folder: $0) }
-      }.value
+      let folderRead = try await folderClient.read()
       let library = try await keepClient.libraryPlaylists()
       let roles = try await keepClient.readRoles()
       let keeperNames = Set(roles?.playlists.filter { $0.role == .keepers }.map(\.name)
@@ -60,6 +101,7 @@ final class PlaylistCatchupModel {
       songs = PlaylistCatchup.make(snapshots: folderRead.snapshots, heardTrackKeys: heardKeys,
         keeperTrackKeys: keeperTrackKeys, currentWeeklyTrackKeys: currentWeeklyTrackKeys)
       sources = PlaylistCatchup.sources(in: songs)
+      if let database { try ShelfCache.replaceCatchup(songs, to: database) }
       if let sourceFilter, !sources.contains(sourceFilter) { self.sourceFilter = nil }
       hasUnreadableFiles = folderRead.unreadableFileCount > 0
       isAvailable = true
@@ -71,7 +113,6 @@ final class PlaylistCatchupModel {
       hasUnreadableFiles = false
       errorMessage = "Grant iCloud folder access in Setup to read tracked playlists."
     } catch {
-      isAvailable = false
       hasUnreadableFiles = true
       errorMessage = error.localizedDescription
     }

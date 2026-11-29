@@ -270,6 +270,31 @@ struct MobileShelfCacheTests {
     try? FileManager.default.removeItem(atPath: oldPath)
   }
 
+  @Test
+  func v1DatabaseMigratesCatchupTableAndKeepsItsShelfTables() throws {
+    let path = temporaryDatabasePath()
+    let oldDatabase = try DatabaseQueue(path: path)
+    try oldDatabase.write { db in
+      try db.create(table: "grdb_migrations") { $0.column("identifier", .text).primaryKey() }
+      try db.create(table: "cachedBatch") { $0.column("key", .text).primaryKey(); $0.column("batch", .text).notNull() }
+      try db.create(table: "cachedCreationEvent") { $0.column("key", .text).primaryKey(); $0.column("event", .text).notNull() }
+      try db.create(table: "cachedLibraryPlaylist") { $0.column("id", .text).primaryKey(); $0.column("name", .text).notNull() }
+      try db.create(table: "cachedSongProgress") {
+        $0.column("playlistID", .text).notNull(); $0.column("songID", .text).notNull()
+        $0.column("status", .text).notNull(); $0.column("keptIn", .text).notNull()
+        $0.primaryKey(["playlistID", "songID"])
+      }
+      try db.execute(sql: "INSERT INTO grdb_migrations (identifier) VALUES ('v1 shelf cache')")
+    }
+    try oldDatabase.close()
+
+    let migrated = MobileDatabase.open(path: path)
+    #expect(try migrated.read { try CachedCatchupSong.all.fetchAll($0).isEmpty })
+    #expect(try migrated.read { try CachedBatch.all.fetchAll($0).isEmpty })
+    try migrated.close()
+    try? FileManager.default.removeItem(atPath: path)
+  }
+
   private func makeDatabase() throws -> any DatabaseWriter {
     try MobileDatabase.openInMemory()
   }
