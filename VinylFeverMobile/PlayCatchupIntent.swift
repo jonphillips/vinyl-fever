@@ -15,12 +15,12 @@ struct PlayCatchupIntent: AppIntent {
   }
 }
 
-struct PlayCatchupRunner {
+struct PlayCatchupRunner: Sendable {
   @Dependency(\.playlistMusicClient) private var musicClient
   @Dependency(\.defaultDatabase) private var database
-  private var loadCache: (() throws -> [PlaylistCatchupSong])?
+  private var loadCache: (@Sendable () throws -> [PlaylistCatchupSong])?
 
-  init(loadCache: (() throws -> [PlaylistCatchupSong])? = nil) {
+  init(loadCache: (@Sendable () throws -> [PlaylistCatchupSong])? = nil) {
     self.loadCache = loadCache
   }
 
@@ -45,11 +45,16 @@ struct PlayCatchupRunner {
         guard let song = songsByID[id], song.playParameters != nil else { return nil }
         return song
       }
-      guard let first = playable.first else {
+      guard !playable.isEmpty else {
         return "None of these songs are playable in Apple Music."
       }
-      try await musicClient.playSongs(playable, first)
-      return "Playing Catchup: \(playable.count) songs."
+      switch await CatchupPlayer(client: musicClient).start(playable) {
+      case let .started(song, _, remaining):
+        await CatchupPlayer(client: musicClient).fill(remaining)
+        return "Playing Catchup, starting with \(song.title)."
+      case let .failed(message):
+        return message
+      }
     } catch {
       return error.localizedDescription
     }

@@ -61,10 +61,11 @@ struct PlayCatchupIntentTests {
   }
 
   @Test
+  @MainActor
   func playsTheFirstHundredPlayableCachedSongs() async throws {
     let database = try MobileDatabase.openInMemory()
     var requestedIDs: [String] = []
-    var playedIDs: [String] = []
+    var startedID: String?
     let cached = (0..<105).map { catchupSong("song-\($0)") }
     let message = await withDependencies({ dependencies in
       dependencies.defaultDatabase = database
@@ -73,14 +74,14 @@ struct PlayCatchupIntentTests {
         requestedIDs = ids
         return try ids.map { try song($0, playable: $0 != "song-0") }
       }
-      dependencies.playlistMusicClient.playSongs = { songs, _ in playedIDs = songs.map { $0.id.rawValue } }
+      dependencies.playlistMusicClient.startSong = { song in startedID = song.id.rawValue }
+      dependencies.playlistMusicClient.appendSongs = { _ in }
     }) {
       await PlayCatchupRunner(loadCache: { cached }).run()
     }
     #expect(requestedIDs.count == 100)
-    #expect(playedIDs.count == 99)
-    #expect(playedIDs.first == "song-1")
-    #expect(message == "Playing Catchup: 99 songs.")
+    #expect(startedID == "song-1")
+    #expect(message == "Playing Catchup, starting with song-1.")
   }
 
   private func catchupSong(_ id: String) -> PlaylistCatchupSong {

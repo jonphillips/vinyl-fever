@@ -28,7 +28,8 @@ struct PlaylistMusicClient: Sendable {
   var catalogSongs: @MainActor @Sendable (String, Int) async throws -> [Song]
   var catalogSongsByIDs: @MainActor @Sendable ([String]) async throws -> [Song]
   var playPlaylist: @MainActor @Sendable (Playlist, Playlist.Entry) async throws -> Void
-  var queueSongs: @MainActor @Sendable ([Song], Song) async throws -> Void
+  var startSong: @MainActor @Sendable (Song) async throws -> Void
+  var appendSongs: @MainActor @Sendable ([Song]) async throws -> Void
   var playSongs: @MainActor @Sendable ([Song], Song) async throws -> Void
   var insertSong: @MainActor @Sendable (Song, Bool) async throws -> Void
   var play: @MainActor @Sendable () async throws -> Void
@@ -136,8 +137,13 @@ private enum PlaylistMusicClientKey: DependencyKey {
       player.queue = MusicPlayer.Queue(playlist: playlist, startingAt: entry)
       try await player.play()
     },
-    queueSongs: { songs, startingSong in
-      SystemMusicPlayer.shared.queue = MusicPlayer.Queue(for: songs, startingAt: startingSong)
+    startSong: { song in
+      let player = SystemMusicPlayer.shared
+      player.queue = MusicPlayer.Queue(for: [song], startingAt: song)
+      try await player.play()
+    },
+    appendSongs: { songs in
+      try await SystemMusicPlayer.shared.queue.insert(songs, position: .tail)
     },
     playSongs: { songs, startingSong in
       let player = SystemMusicPlayer.shared

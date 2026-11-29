@@ -7,10 +7,9 @@ import VinylFeverNotes
 
 struct PlaylistPlaybackModelTests {
   @Test @MainActor
-  func catchupResolvesCatalogIDsInOneBatchAndQueuesOnlyPreparedSongs() async throws {
+  func catchupStartsWithOnlyThePreparedStartingSong() async throws {
     let clock = TestClock()
     var requestedBatches: [[String]] = []
-    var queuedIDs: [String] = []
     var startedID: String?
     let first = PlaylistCatchupSong(id: "catalog-a", title: "A", artist: "Artist",
       album: nil, releaseDate: nil, dateAdded: nil, sources: ["One"])
@@ -25,11 +24,10 @@ struct PlaylistPlaybackModelTests {
         requestedBatches.append(ids)
         return [try song("A", "Artist", id: "catalog-a"), try song("B", "Artist", id: "catalog-b")]
       }
-      dependencies.playlistMusicClient.queueSongs = { songs, startingSong in
-        queuedIDs = songs.map { $0.id.rawValue }
-        startedID = startingSong.id.rawValue
+      dependencies.playlistMusicClient.startSong = { song in
+        startedID = song.id.rawValue
       }
-      dependencies.playlistMusicClient.play = {}
+      dependencies.playlistMusicClient.appendSongs = { _ in }
     }) {
       let model = PlaylistPlaybackModel()
       await model.prepareCatchup(displayed)
@@ -40,7 +38,6 @@ struct PlaylistPlaybackModelTests {
 
     #expect(requestedBatches == [["catalog-a"]])
     #expect(model.resolvedSongs.keys.sorted() == ["catalog-a"])
-    #expect(queuedIDs == ["catalog-a"])
     #expect(startedID == "catalog-a")
   }
 
@@ -61,8 +58,8 @@ struct PlaylistPlaybackModelTests {
         try ids.map { id in try song(id == "unplayable" ? "Unavailable" : "Available", "Artist", id: id,
           playable: id == "playable") }
       }
-      dependencies.playlistMusicClient.queueSongs = { songs, _ in queuedIDs = songs.map { $0.id.rawValue } }
-      dependencies.playlistMusicClient.play = {}
+      dependencies.playlistMusicClient.startSong = { song in queuedIDs = [song.id.rawValue] }
+      dependencies.playlistMusicClient.appendSongs = { songs in queuedIDs += songs.map { $0.id.rawValue } }
     }) {
       let model = PlaylistPlaybackModel()
       await model.prepareCatchup(catchup)
@@ -123,6 +120,76 @@ struct PlaylistPlaybackModelTests {
   }
 
   @Test @MainActor
+  func catchupReportsSkippedStartAndClearsTheNoteOnSuccess() async throws {
+    let clock = TestClock()
+    let catchup = [
+      PlaylistCatchupSong(id: "song-0", title: "Unavailable", artist: "Artist",
+        album: nil, releaseDate: nil, dateAdded: nil, sources: []),
+      PlaylistCatchupSong(id: "song-1", title: "Available", artist: "Artist",
+        album: nil, releaseDate: nil, dateAdded: nil, sources: []),
+    ]
+    let model = await withDependencies({ dependencies in
+      dependencies.continuousClock = clock
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.playlistMusicClient.catalogSongsByIDs = { ids in
+        try ids.map { id in try song(id == "song-0" ? "Unavailable" : "Available", "Artist", id: id) }
+      }
+      dependencies.playlistMusicClient.startSong = { song in
+        if song.id.rawValue == "song-0" { throw NSError(domain: "Music", code: 6) }
+      }
+      dependencies.playlistMusicClient.appendSongs = { _ in }
+    }) {
+      let model = PlaylistPlaybackModel()
+      await model.prepareCatchup(catchup)
+      return model
+    }
+
+    await model.play("song-0")
+    #expect(model.errorMessage == "Skipped Unavailable: Music couldn't play it.")
+    await model.play("song-1")
+    #expect(model.errorMessage == nil)
+  }
+
+  @Test @MainActor
+  func newCatchupPlayCancelsThePreviousFillAtItsBatchBoundary() async throws {
+    let clock = TestClock()
+    let gate = CatchupAppendGate()
+    var startedIDs: [String] = []
+    var appendBatches: [[String]] = []
+    let catchup = (0..<25).map { index in
+      PlaylistCatchupSong(id: "song-\(index)", title: "Song \(index)", artist: "Artist",
+        album: nil, releaseDate: nil, dateAdded: nil, sources: [])
+    }
+    let model = await withDependencies({ dependencies in
+      dependencies.continuousClock = clock
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.playlistMusicClient.catalogSongsByIDs = { ids in
+        try ids.map { id in try song(id, "Artist", id: id) }
+      }
+      dependencies.playlistMusicClient.startSong = { song in startedIDs.append(song.id.rawValue) }
+      dependencies.playlistMusicClient.appendSongs = { songs in
+        let ids = songs.map { $0.id.rawValue }
+        appendBatches.append(ids)
+        if ids.first == "song-1" { await gate.block() }
+      }
+    }) {
+      let model = PlaylistPlaybackModel()
+      await model.prepareCatchup(catchup)
+      return model
+    }
+
+    await model.play("song-0")
+    await gate.waitUntilBlocked()
+    await model.play("song-15")
+    gate.release()
+    await gate.waitUntilFinished()
+
+    #expect(startedIDs == ["song-0", "song-15"])
+    #expect(appendBatches.first == (1...10).map { "song-\($0)" })
+    #expect(!appendBatches.contains((11...20).map { "song-\($0)" }))
+  }
+
+  @Test @MainActor
   func catchupPlayTimeoutShowsMessageAndStopsSpinner() async throws {
     let clock = TestClock()
     let gate = PlaybackPlayGate()
@@ -132,8 +199,8 @@ struct PlaylistPlaybackModelTests {
       dependencies.continuousClock = clock
       dependencies.playlistMusicClient.isAuthorized = { true }
       dependencies.playlistMusicClient.catalogSongsByIDs = { _ in [try song("Song", "Artist", id: "song")] }
-      dependencies.playlistMusicClient.queueSongs = { _, _ in }
-      dependencies.playlistMusicClient.play = { await gate.wait() }
+      dependencies.playlistMusicClient.startSong = { _ in await gate.wait() }
+      dependencies.playlistMusicClient.appendSongs = { _ in }
     }) {
       let model = PlaylistPlaybackModel()
       await model.prepareCatchup(catchup)
@@ -571,6 +638,32 @@ struct PlaylistPlaybackModelTests {
     )
     return PlaylistShelf.make(from: RecommendationLedgerReadResult(batches: [batch], skippedLines: 0),
       now: Date(timeIntervalSince1970: recordedAt + 1), calendar: .current, timeZone: .current)[0]
+  }
+}
+
+@MainActor
+private final class CatchupAppendGate {
+  private var continuation: CheckedContinuation<Void, Never>?
+  private var isBlocked = false
+  private var didFinish = false
+
+  func block() async {
+    isBlocked = true
+    await withCheckedContinuation { continuation = $0 }
+    didFinish = true
+  }
+
+  func waitUntilBlocked() async {
+    while !isBlocked { await Task.yield() }
+  }
+
+  func release() {
+    continuation?.resume()
+    continuation = nil
+  }
+
+  func waitUntilFinished() async {
+    while !didFinish { await Task.yield() }
   }
 }
 
