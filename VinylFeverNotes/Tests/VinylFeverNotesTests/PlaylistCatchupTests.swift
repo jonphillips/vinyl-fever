@@ -56,24 +56,18 @@ struct PlaylistCatchupTests {
 
   @Test("builds a bounded queue from the top or a selected song")
   func queueIDs() {
-    let songs = ["a", "b", "c", "d"].map {
-      PlaylistCatchupSong(id: $0, title: $0, artist: "Artist", album: nil,
-        releaseDate: nil, dateAdded: nil, sources: [])
-    }
-    #expect(PlaylistCatchup.queueIDs(songs, startingAt: nil, limit: 2) == ["a", "b"])
-    #expect(PlaylistCatchup.queueIDs(songs, startingAt: "c", limit: 2) == ["c", "d"])
-    #expect(PlaylistCatchup.queueIDs(songs, startingAt: "missing", limit: 2).isEmpty)
-    #expect(PlaylistCatchup.queueIDs(songs, startingAt: nil, limit: 0).isEmpty)
+    let ids = ["a", "b", "c", "d"]
+    #expect(PlaylistCatchup.queueIDs(ids, startingAt: nil, limit: 2) == ["a", "b"])
+    #expect(PlaylistCatchup.queueIDs(ids, startingAt: "c", limit: 2) == ["c", "d"])
+    #expect(PlaylistCatchup.queueIDs(ids, startingAt: "missing", limit: 2).isEmpty)
+    #expect(PlaylistCatchup.queueIDs(ids, startingAt: nil, limit: 0).isEmpty)
   }
 
   @Test("caps the queue at the requested limit")
   func queueIDLimit() {
-    let songs = (0..<125).map { index in
-      PlaylistCatchupSong(id: "song-\(index)", title: "Song \(index)", artist: "Artist",
-        album: nil, releaseDate: nil, dateAdded: nil, sources: [])
-    }
-    #expect(PlaylistCatchup.queueIDs(songs, startingAt: nil, limit: 100).count == 100)
-    #expect(PlaylistCatchup.queueIDs(songs, startingAt: "song-90", limit: 100).count == 35)
+    let ids = (0..<125).map { "song-\($0)" }
+    #expect(PlaylistCatchup.queueIDs(ids, startingAt: nil, limit: 100).count == 100)
+    #expect(PlaylistCatchup.queueIDs(ids, startingAt: "song-90", limit: 100).count == 35)
   }
 
   @Test("round trips tracked snapshots and ignores unreadable lines")

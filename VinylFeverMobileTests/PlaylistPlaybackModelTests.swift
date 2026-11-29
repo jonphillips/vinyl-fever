@@ -76,6 +76,32 @@ struct PlaylistPlaybackModelTests {
   }
 
   @Test @MainActor
+  func catchupResolvesTheHundredSongBlockContainingTheVisibleRow() async throws {
+    var requestedBatches: [[String]] = []
+    let catchup = (0..<150).map { index in
+      PlaylistCatchupSong(id: "catalog-\(index)", title: "Song \(index)", artist: "Artist",
+        album: nil, releaseDate: nil, dateAdded: nil, sources: [])
+    }
+    let model = await withDependencies({ dependencies in
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.playlistMusicClient.catalogSongsByIDs = { ids in
+        requestedBatches.append(ids)
+        return try ids.enumerated().map { offset, id in
+          try song("Song \(Int(id.dropFirst("catalog-".count)) ?? offset)", "Artist", id: id)
+        }
+      }
+    }) {
+      let model = PlaylistPlaybackModel()
+      await model.prepareCatchup(catchup)
+      await model.resolveSongs(through: 120)
+      return model
+    }
+
+    #expect(requestedBatches.map(\.count) == [100, 50])
+    #expect(model.resolvedSongs["catalog-120"]?.title == "Song 120")
+  }
+
+  @Test @MainActor
   func catchupWithNoPlayableSongsShowsAnError() async throws {
     let clock = TestClock()
     let catchup = [PlaylistCatchupSong(id: "unplayable", title: "Unavailable", artist: "Artist",

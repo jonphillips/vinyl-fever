@@ -36,7 +36,7 @@ struct PlayCatchupRunner {
         cached = try ShelfCache.loadCatchup(from: database)
       }
       guard !cached.isEmpty else { return "Open Vinyl Fever once to build Catchup." }
-      let ids = PlaylistCatchup.queueIDs(cached, startingAt: nil, limit: 100)
+      let ids = PlaylistCatchup.queueIDs(cached.map(\.id), startingAt: nil, limit: 100)
       let resolved = try await musicClient.catalogSongsByIDs(ids)
       let songsByID: [String: MusicKit.Song] = Dictionary(
         resolved.map { ($0.id.rawValue, $0) }, uniquingKeysWith: { first, _ in first }

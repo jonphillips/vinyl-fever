@@ -117,7 +117,9 @@ final class PlaylistPlaybackModel {
   func resolveSongs(through index: Int) async {
     guard isAuthorized, !songs.isEmpty, index >= 0 else { return }
     if activeRoute == .catchup {
-      let ids = Array(songs.prefix(min(index + 1, Self.catchupQueueLimit)).map(\.id))
+      let startIndex = index / Self.catchupQueueLimit * Self.catchupQueueLimit
+      let endIndex = min(startIndex + Self.catchupQueueLimit, songs.count)
+      let ids = songs[startIndex..<endIndex].map(\.id)
       await resolveCatchupSongs(ids)
       return
     }
@@ -184,12 +186,13 @@ final class PlaylistPlaybackModel {
       }
     }
     if activeRoute == .catchup {
-      let queueIDs = PlaylistCatchup.queueIDs(songs.map { PlaylistCatchupSong(id: $0.id, title: $0.title,
-        artist: $0.artist, album: $0.album, releaseDate: nil, dateAdded: nil, sources: []) },
-        startingAt: songID, limit: Self.catchupQueueLimit)
+      let queueIDs = PlaylistCatchup.queueIDs(songs.map(\.id), startingAt: songID,
+        limit: Self.catchupQueueLimit)
       let resolveStart = ContinuousClock.now
       await resolveCatchupSongs(queueIDs)
-      Self.logger.info("Catchup resolve count=\(queueIDs.count) elapsed=\(ContinuousClock.now - resolveStart)")
+      Self.logger.info(
+        "Catchup resolve count=\(queueIDs.count) elapsed=\(ContinuousClock.now - resolveStart, privacy: .public)"
+      )
       let playable = queueIDs.compactMap { id -> Song? in
         guard let song = resolvedSongs[id], song.playParameters != nil else {
           if resolvedSongs[id] != nil { notFoundSongIDs.insert(id) }
@@ -208,17 +211,19 @@ final class PlaylistPlaybackModel {
       do {
         let queueStart = ContinuousClock.now
         try await client.queueSongs(orderedSongs, startingSong)
-        Self.logger.info("Catchup queue count=\(orderedSongs.count) elapsed=\(ContinuousClock.now - queueStart)")
+        Self.logger.info(
+          "Catchup queue count=\(orderedSongs.count) elapsed=\(ContinuousClock.now - queueStart, privacy: .public)"
+        )
         timeout = Task { @MainActor in
           do { try await clock.sleep(for: Self.playbackTimeout) } catch { return }
           guard playbackAttemptID == attemptID else { return }
           errorMessage = "Music didn't start. Try again, or open Music."
           isPreparingPlayback = false
-          Self.logger.error("Catchup playback timed out after \(Self.playbackTimeout)")
+          Self.logger.error("Catchup playback timed out after \(Self.playbackTimeout, privacy: .public)")
         }
         let playStart = ContinuousClock.now
         try await client.play()
-        Self.logger.info("Catchup play elapsed=\(ContinuousClock.now - playStart)")
+        Self.logger.info("Catchup play elapsed=\(ContinuousClock.now - playStart, privacy: .public)")
         if playbackAttemptID == attemptID { errorMessage = nil }
       } catch {
         Self.logger.error("Catchup playback failed: \(error.localizedDescription, privacy: .public)")
@@ -361,7 +366,9 @@ private extension PlaylistPlaybackModel {
       do {
         let resolveStart = ContinuousClock.now
         let items = try await client.catalogSongsByIDs(ids)
-        Self.logger.info("Catchup catalog resolve count=\(ids.count) elapsed=\(ContinuousClock.now - resolveStart)")
+        Self.logger.info(
+          "Catchup catalog resolve count=\(ids.count) elapsed=\(ContinuousClock.now - resolveStart, privacy: .public)"
+        )
         if activeRoute == .catchup {
           let currentIDs = Set(songs.map(\.id))
           let songsByID = Dictionary(items.map { ($0.id.rawValue, $0) }, uniquingKeysWith: { first, _ in first })

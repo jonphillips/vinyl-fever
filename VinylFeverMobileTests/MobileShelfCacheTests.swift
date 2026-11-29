@@ -6,6 +6,23 @@ import VinylFeverNotes
 @testable import VinylFeverMobile
 
 struct MobileShelfCacheTests {
+  @Test
+  func defaultDatabaseDependenciesOpenAndPrepareOnlyOnce() throws {
+    let database = try MobileDatabase.openInMemory()
+    var openCount = 0
+    var prepareCount = 0
+    let preparation = MobileDatabaseDependencyPreparation(
+      openDatabase: { openCount += 1; return database },
+      prepare: { _ in prepareCount += 1 }
+    )
+
+    preparation.run()
+    preparation.run()
+
+    #expect(openCount == 1)
+    #expect(prepareCount == 1)
+  }
+
   @Test @MainActor
   func cachedShelfAndProgressShowBeforeTheReadAndFreshDataReplacesThem() async throws {
     let database = try makeDatabase()

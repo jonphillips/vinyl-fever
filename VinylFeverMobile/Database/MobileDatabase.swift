@@ -3,17 +3,44 @@ import Foundation
 import GRDB
 import SQLiteData
 
+final class MobileDatabaseDependencyPreparation: @unchecked Sendable {
+  private let openDatabase: () -> any DatabaseWriter
+  private let prepare: (any DatabaseWriter) -> Void
+  private let lock = NSLock()
+  private var hasPrepared = false
+
+  init(openDatabase: @escaping () -> any DatabaseWriter, prepare: @escaping (any DatabaseWriter) -> Void) {
+    self.openDatabase = openDatabase
+    self.prepare = prepare
+  }
+
+  func run() {
+    lock.lock()
+    defer { lock.unlock() }
+    guard !hasPrepared else { return }
+    let database = openDatabase()
+    prepare(database)
+    hasPrepared = true
+  }
+}
+
 enum MobileDatabase {
   static let liveDatabaseURL = FileManager.default
     .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     .appending(path: "VinylFever/VinylFeverMobile.sqlite")
 
-  static func prepareDefaultDependencies() {
-    let database = open()
-    prepareDependencies {
-      $0.mobileCacheDatabase = database
-      $0.defaultDatabase = database
+  private static let dependencyPreparation = MobileDatabaseDependencyPreparation(
+    openDatabase: { MobileDatabase.open() },
+    prepare: { database in
+      prepareDependencies {
+        $0.mobileCacheDatabase = database
+        $0.defaultDatabase = database
+      }
     }
+  )
+
+  static func prepareDefaultDependencies() {
+    dependencyPreparation.run()
   }
 
   static func open(path: String? = nil) -> any DatabaseWriter {
