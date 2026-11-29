@@ -18,3 +18,8 @@ xcuserdata/
 VinylFever.xcodeproj/project.pbxproj
 VinylFever.xcodeproj/xcshareddata/xcschemes/
 VinylFever.xcodeproj/project.xcworkspace/contents.xcworkspacedata
+
+# Machine-local Claude Code state. A shared .claude/settings.json and skills stay tracked.
+.claude/settings.local.json
+.claude/jon-platform
+.claude/worktrees/
