@@ -190,6 +190,43 @@ struct PlaylistPlaybackModelTests {
   }
 
   @Test @MainActor
+  func aStartThatReturnsAfterANewerPlayDoesNotFillUpNext() async throws {
+    let clock = TestClock()
+    let gate = PlaybackPlayGate()
+    var appendBatches: [[String]] = []
+    let catchup = (0..<25).map { index in
+      PlaylistCatchupSong(id: "song-\(index)", title: "Song \(index)", artist: "Artist",
+        album: nil, releaseDate: nil, dateAdded: nil, sources: [])
+    }
+    let model = await withDependencies({ dependencies in
+      dependencies.continuousClock = clock
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.playlistMusicClient.catalogSongsByIDs = { ids in
+        try ids.map { id in try song(id, "Artist", id: id) }
+      }
+      dependencies.playlistMusicClient.startSong = { song in
+        if song.id.rawValue == "song-0" { await gate.wait() }
+      }
+      dependencies.playlistMusicClient.appendSongs = { songs in appendBatches.append(songs.map { $0.id.rawValue }) }
+    }) {
+      let model = PlaylistPlaybackModel()
+      await model.prepareCatchup(catchup)
+      return model
+    }
+
+    let stale = Task { await model.play("song-0") }
+    await gate.waitUntilPlayStarts()
+    await clock.advance(by: .seconds(15))
+    await Task.yield()
+    await model.play("song-20")
+    await gate.release()
+    await stale.value
+    for _ in 0..<20 { await Task.yield() }
+
+    #expect(appendBatches == [(21...24).map { "song-\($0)" }])
+  }
+
+  @Test @MainActor
   func catchupPlayTimeoutShowsMessageAndStopsSpinner() async throws {
     let clock = TestClock()
     let gate = PlaybackPlayGate()

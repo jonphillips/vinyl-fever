@@ -84,6 +84,27 @@ struct PlayCatchupIntentTests {
     #expect(message == "Playing Catchup, starting with song-1.")
   }
 
+  @Test
+  @MainActor
+  func returnsTheLastStartErrorWhenThreeStartsFail() async throws {
+    let database = try MobileDatabase.openInMemory()
+    var attempts: [String] = []
+    let message = await withDependencies({ dependencies in
+      dependencies.defaultDatabase = database
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.playlistMusicClient.catalogSongsByIDs = { ids in try ids.map { try song($0, playable: true) } }
+      dependencies.playlistMusicClient.startSong = { song in
+        attempts.append(song.id.rawValue)
+        throw NSError(domain: "Music", code: attempts.count)
+      }
+      dependencies.playlistMusicClient.appendSongs = { _ in Issue.record("A failed start must not fill Up Next") }
+    }) {
+      await PlayCatchupRunner(loadCache: { (0..<5).map { catchupSong("song-\($0)") } }).run()
+    }
+    #expect(attempts == ["song-0", "song-1", "song-2"])
+    #expect(message == NSError(domain: "Music", code: 3).localizedDescription)
+  }
+
   private func catchupSong(_ id: String) -> PlaylistCatchupSong {
     PlaylistCatchupSong(id: id, title: id, artist: "Artist", album: nil,
       releaseDate: nil, dateAdded: nil, sources: [])

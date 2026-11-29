@@ -223,14 +223,15 @@ final class PlaylistPlaybackModel {
         Self.logger.info(
           "Catchup start catalogID=\(startingSong.id.rawValue, privacy: .public) elapsed=\(ContinuousClock.now - queueStart, privacy: .public)"
         )
-        if playbackAttemptID == attemptID {
-          if skipped.count == 1, let skippedSong = skipped.first {
-            errorMessage = "Skipped \(skippedSong.title): Music couldn't play it."
-          } else if !skipped.isEmpty {
-            errorMessage = "Skipped \(skipped.count) songs Music couldn't play."
-          } else {
-            errorMessage = nil
-          }
+        // A start that returns after a newer play began (the timeout re-enables the buttons) must
+        // not fill Up Next behind the newer song or replace its fill task.
+        guard playbackAttemptID == attemptID else { return }
+        if skipped.count == 1, let skippedSong = skipped.first {
+          errorMessage = "Skipped \(skippedSong.title): Music couldn't play it."
+        } else if !skipped.isEmpty {
+          errorMessage = "Skipped \(skipped.count) songs Music couldn't play."
+        } else {
+          errorMessage = nil
         }
         let player = CatchupPlayer(client: client)
         catchupFillTask = Task { @MainActor in await player.fill(remaining) }
