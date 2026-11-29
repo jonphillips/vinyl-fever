@@ -3,8 +3,8 @@
 Status: Dispatched
 Summary: Playing Catchup from near the top fails with "MPMusicPlayerControllerErrorDomain error 6", while songs near the end, whose queues are short, play. Catchup starts Music on the tapped song alone, then adds the rest to Up Next in small batches, skipping any batch or song that Music refuses. The Siri intent uses the same path.
 
-Related: [catchup-plays-and-remembers](archive/catchup-plays-and-remembers.md) (#221) · [Efforts
-index](README.md)
+Related: [catchup-plays-and-remembers](catchup-plays-and-remembers.md) (#221) · [Efforts
+index](../README.md)
 
 Branch `effort/catchup-starts-from-one-song`, from a fresh `main`. One PR. Phone only.
 
