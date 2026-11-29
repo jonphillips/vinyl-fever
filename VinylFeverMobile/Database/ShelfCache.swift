@@ -69,6 +69,36 @@ struct CachedSongProgress: Equatable, Identifiable, Sendable {
   }
 }
 
+@Table("cachedCatchupSong")
+struct CachedCatchupSong: Equatable, Identifiable, Sendable {
+  @Column(primaryKey: true)
+  var id: String
+  var position: Int
+  var title: String
+  var artist: String
+  var album: String?
+  var releaseDate: String?
+  var dateAdded: Double?
+  @Column(as: [String].JSONRepresentation.self)
+  var sources: [String]
+
+  init(position: Int, song: PlaylistCatchupSong) {
+    id = song.id
+    self.position = position
+    title = song.title
+    artist = song.artist
+    album = song.album
+    releaseDate = song.releaseDate
+    dateAdded = song.dateAdded?.timeIntervalSince1970
+    sources = song.sources
+  }
+
+  var song: PlaylistCatchupSong {
+    PlaylistCatchupSong(id: id, title: title, artist: artist, album: album,
+      releaseDate: releaseDate, dateAdded: dateAdded.map(Date.init(timeIntervalSince1970:)), sources: sources)
+  }
+}
+
 @Selection
 struct CachedSongProgressID: Hashable, Sendable {
   var playlistID: String
@@ -85,6 +115,20 @@ struct MobileShelfCache: Equatable {
 }
 
 enum ShelfCache {
+  static func loadCatchup(from database: any DatabaseReader) throws -> [PlaylistCatchupSong] {
+    try database.read { db in
+      try CachedCatchupSong.order(by: \.position).fetchAll(db).map(\.song)
+    }
+  }
+
+  static func replaceCatchup(_ songs: [PlaylistCatchupSong], to database: any DatabaseWriter) throws {
+    let rows = songs.enumerated().map { CachedCatchupSong(position: $0.offset, song: $0.element) }
+    try database.write { db in
+      try CachedCatchupSong.delete().execute(db)
+      try CachedCatchupSong.insert { rows }.execute(db)
+    }
+  }
+
   static func load(from database: any DatabaseReader) throws -> MobileShelfCache {
     try database.read { db in
       let batches = try CachedBatch.all.fetchAll(db).compactMap(\.batch)

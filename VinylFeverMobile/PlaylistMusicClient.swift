@@ -12,7 +12,7 @@ struct NowPlayingItem: Equatable, Sendable {
 }
 
 @DependencyClient
-struct PlaylistMusicClient {
+struct PlaylistMusicClient: Sendable {
   var isAuthorized: @MainActor @Sendable () -> Bool = { false }
   var hasCurrentEntry: @MainActor @Sendable () -> Bool = { false }
   var playbackTime: @MainActor @Sendable () -> TimeInterval = { 0 }
@@ -28,6 +28,7 @@ struct PlaylistMusicClient {
   var catalogSongs: @MainActor @Sendable (String, Int) async throws -> [Song]
   var catalogSongsByIDs: @MainActor @Sendable ([String]) async throws -> [Song]
   var playPlaylist: @MainActor @Sendable (Playlist, Playlist.Entry) async throws -> Void
+  var queueSongs: @MainActor @Sendable ([Song], Song) async throws -> Void
   var playSongs: @MainActor @Sendable ([Song], Song) async throws -> Void
   var insertSong: @MainActor @Sendable (Song, Bool) async throws -> Void
   var play: @MainActor @Sendable () async throws -> Void
@@ -134,6 +135,9 @@ private enum PlaylistMusicClientKey: DependencyKey {
       let player = SystemMusicPlayer.shared
       player.queue = MusicPlayer.Queue(playlist: playlist, startingAt: entry)
       try await player.play()
+    },
+    queueSongs: { songs, startingSong in
+      SystemMusicPlayer.shared.queue = MusicPlayer.Queue(for: songs, startingAt: startingSong)
     },
     playSongs: { songs, startingSong in
       let player = SystemMusicPlayer.shared

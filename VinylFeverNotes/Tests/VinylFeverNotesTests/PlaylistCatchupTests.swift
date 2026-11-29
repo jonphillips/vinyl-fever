@@ -54,6 +54,22 @@ struct PlaylistCatchupTests {
     #expect(PlaylistCatchup.sources(in: songs) == ["AltPop", "Antidote"])
   }
 
+  @Test("builds a bounded queue from the top or a selected song")
+  func queueIDs() {
+    let ids = ["a", "b", "c", "d"]
+    #expect(PlaylistCatchup.queueIDs(ids, startingAt: nil, limit: 2) == ["a", "b"])
+    #expect(PlaylistCatchup.queueIDs(ids, startingAt: "c", limit: 2) == ["c", "d"])
+    #expect(PlaylistCatchup.queueIDs(ids, startingAt: "missing", limit: 2).isEmpty)
+    #expect(PlaylistCatchup.queueIDs(ids, startingAt: nil, limit: 0).isEmpty)
+  }
+
+  @Test("caps the queue at the requested limit")
+  func queueIDLimit() {
+    let ids = (0..<125).map { "song-\($0)" }
+    #expect(PlaylistCatchup.queueIDs(ids, startingAt: nil, limit: 100).count == 100)
+    #expect(PlaylistCatchup.queueIDs(ids, startingAt: "song-90", limit: 100).count == 35)
+  }
+
   @Test("round trips tracked snapshots and ignores unreadable lines")
   func snapshotCodec() throws {
     let value = snapshot("Antidote", id: "playlist", modified: 1,

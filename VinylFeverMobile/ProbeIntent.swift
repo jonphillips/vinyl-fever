@@ -94,6 +94,17 @@ struct VinylFeverShortcuts: AppShortcutsProvider {
       shortTitle: "Why This Song",
       systemImageName: "questionmark.circle"
     )
+    AppShortcut(
+      intent: PlayCatchupIntent(),
+      phrases: [
+        "Play Catchup in \(.applicationName)",
+        "\(.applicationName) Catchup",
+        "Play \(.applicationName) Catchup",
+        "Start Catchup in \(.applicationName)",
+      ],
+      shortTitle: "Play Catchup",
+      systemImageName: "arrow.uturn.forward"
+    )
   }
 }
 

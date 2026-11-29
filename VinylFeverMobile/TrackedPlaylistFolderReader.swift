@@ -1,7 +1,7 @@
 import Foundation
 import VinylFeverNotes
 
-struct TrackedPlaylistFolderRead {
+struct TrackedPlaylistFolderRead: Sendable {
   var snapshots: [TrackedPlaylistSnapshot]
   var unreadableFileCount: Int
   var totalFileCount: Int

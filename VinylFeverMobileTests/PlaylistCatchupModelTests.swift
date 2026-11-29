@@ -1,0 +1,116 @@
+import Dependencies
+import Foundation
+import Testing
+import VinylFeverNotes
+@testable import VinylFeverMobile
+
+struct PlaylistCatchupModelTests {
+  @Test @MainActor
+  func cachedCatchupShowsBeforeFolderReadAndFreshRowsReplaceIt() async throws {
+    let database = try MobileDatabase.openInMemory()
+    let cached = [song("cached", "Cached"), song("cached-2", "Second cached")]
+    try ShelfCache.replaceCatchup(cached, to: database)
+    let gate = CatchupFolderReadGate()
+    let model = withDependencies({ dependencies in
+      dependencies.mobileCacheDatabase = database
+      dependencies.date.now = Date(timeIntervalSince1970: 1_800_000_000)
+      dependencies.keepLibraryClient.isAuthorized = { true }
+      dependencies.keepLibraryClient.libraryPlaylists = { [] }
+      dependencies.keepLibraryClient.readRoles = { nil }
+      dependencies.playlistListeningLogClient.read = { _, _ in [] }
+      dependencies.playlistCatchupFolderClient.read = { try await gate.read() }
+    }) { PlaylistCatchupModel() }
+
+    model.loadCache()
+    let refresh = Task { await model.refresh() }
+    await gate.waitUntilRead()
+    #expect(model.songs == cached)
+    #expect(model.sources == ["Tracked"])
+
+    let fresh = [snapshotSong("fresh", "Fresh")]
+    await gate.release(TrackedPlaylistFolderRead(snapshots: [snapshot(fresh)], unreadableFileCount: 0, totalFileCount: 1))
+    await refresh.value
+    #expect(model.songs.map(\.id) == ["fresh"])
+    #expect(try ShelfCache.loadCatchup(from: database).map(\.id) == ["fresh"])
+  }
+
+  @Test @MainActor
+  func genericRefreshErrorKeepsCachedSongsAndFolderAccessShowsSetupMessage() async throws {
+    let database = try MobileDatabase.openInMemory()
+    let cached = [song("cached", "Cached")]
+    try ShelfCache.replaceCatchup(cached, to: database)
+    let failed = withDependencies({ dependencies in
+      dependencies.mobileCacheDatabase = database
+      dependencies.keepLibraryClient.isAuthorized = { true }
+      dependencies.playlistCatchupFolderClient.read = { throw CocoaError(.fileReadUnknown) }
+    }) { PlaylistCatchupModel() }
+    failed.loadCache()
+    await failed.refresh()
+    #expect(failed.songs == cached)
+    #expect(failed.errorMessage == CocoaError(.fileReadUnknown).localizedDescription)
+
+    let noAccess = withDependencies({ dependencies in
+      dependencies.mobileCacheDatabase = database
+      dependencies.keepLibraryClient.isAuthorized = { true }
+      dependencies.playlistCatchupFolderClient.read = { throw ProbeBookmarkError.folderNotSelected }
+    }) { PlaylistCatchupModel() }
+    noAccess.loadCache()
+    await noAccess.refresh()
+    #expect(noAccess.songs.isEmpty)
+    #expect(noAccess.errorMessage == "Grant iCloud folder access in Setup to read tracked playlists.")
+    #expect(try ShelfCache.loadCatchup(from: database) == cached)
+  }
+
+  @Test @MainActor
+  func unauthorizedDoesNotShowCachedRows() async throws {
+    let database = try MobileDatabase.openInMemory()
+    try ShelfCache.replaceCatchup([song("cached", "Cached")], to: database)
+    let model = withDependencies({ dependencies in
+      dependencies.mobileCacheDatabase = database
+      dependencies.keepLibraryClient.isAuthorized = { false }
+    }) { PlaylistCatchupModel() }
+    model.loadCache()
+    #expect(model.songs.isEmpty)
+    #expect(model.sources.isEmpty)
+  }
+
+  private func song(_ id: String, _ title: String) -> PlaylistCatchupSong {
+    PlaylistCatchupSong(id: id, title: title, artist: "Artist", album: nil,
+      releaseDate: nil, dateAdded: nil, sources: ["Tracked"])
+  }
+
+  private func snapshotSong(_ id: String, _ title: String) -> TrackedPlaylistTrack {
+    TrackedPlaylistTrack(catalogID: id, title: title, artist: "Artist")
+  }
+
+  private func snapshot(_ tracks: [TrackedPlaylistTrack]) -> TrackedPlaylistSnapshot {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    return TrackedPlaylistSnapshot(name: "Tracked", catalogID: "playlist", lastModifiedDate: now,
+      fetchedAt: now, host: "Mac", tracks: tracks)
+  }
+}
+
+private actor CatchupFolderReadGate {
+  private var continuation: CheckedContinuation<TrackedPlaylistFolderRead, any Error>?
+  private var startContinuation: CheckedContinuation<Void, Never>?
+  private var didStart = false
+
+  func read() async throws -> TrackedPlaylistFolderRead {
+    try await withCheckedThrowingContinuation { continuation in
+      self.continuation = continuation
+      didStart = true
+      startContinuation?.resume()
+      startContinuation = nil
+    }
+  }
+
+  func waitUntilRead() async {
+    if didStart { return }
+    await withCheckedContinuation { startContinuation = $0 }
+  }
+
+  func release(_ result: TrackedPlaylistFolderRead) {
+    continuation?.resume(returning: result)
+    continuation = nil
+  }
+}

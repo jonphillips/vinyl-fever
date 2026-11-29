@@ -3,10 +3,45 @@ import Foundation
 import GRDB
 import SQLiteData
 
+final class MobileDatabaseDependencyPreparation: @unchecked Sendable {
+  private let openDatabase: () -> any DatabaseWriter
+  private let prepare: (any DatabaseWriter) -> Void
+  private let lock = NSLock()
+  private var hasPrepared = false
+
+  init(openDatabase: @escaping () -> any DatabaseWriter, prepare: @escaping (any DatabaseWriter) -> Void) {
+    self.openDatabase = openDatabase
+    self.prepare = prepare
+  }
+
+  func run() {
+    lock.lock()
+    defer { lock.unlock() }
+    guard !hasPrepared else { return }
+    let database = openDatabase()
+    prepare(database)
+    hasPrepared = true
+  }
+}
+
 enum MobileDatabase {
   static let liveDatabaseURL = FileManager.default
     .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     .appending(path: "VinylFever/VinylFeverMobile.sqlite")
+
+  private static let dependencyPreparation = MobileDatabaseDependencyPreparation(
+    openDatabase: { MobileDatabase.open() },
+    prepare: { database in
+      prepareDependencies {
+        $0.mobileCacheDatabase = database
+        $0.defaultDatabase = database
+      }
+    }
+  )
+
+  static func prepareDefaultDependencies() {
+    dependencyPreparation.run()
+  }
 
   static func open(path: String? = nil) -> any DatabaseWriter {
     @Dependency(\.context) var context
@@ -90,6 +125,20 @@ enum MobileDatabase {
           "status" TEXT NOT NULL,
           "keptIn" TEXT NOT NULL,
           PRIMARY KEY ("playlistID", "songID")
+        ) STRICT
+        """).execute(db)
+    }
+    migrator.registerMigration("v2 catchup cache") { db in
+      try #sql("""
+        CREATE TABLE "cachedCatchupSong" (
+          "id" TEXT PRIMARY KEY NOT NULL,
+          "position" INTEGER NOT NULL,
+          "title" TEXT NOT NULL,
+          "artist" TEXT NOT NULL,
+          "album" TEXT,
+          "releaseDate" TEXT,
+          "dateAdded" REAL,
+          "sources" TEXT NOT NULL
         ) STRICT
         """).execute(db)
     }

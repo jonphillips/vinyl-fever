@@ -8,8 +8,10 @@ import VinylFeverNotes
 struct PlaylistPlaybackModelTests {
   @Test @MainActor
   func catchupResolvesCatalogIDsInOneBatchAndQueuesOnlyPreparedSongs() async throws {
+    let clock = TestClock()
     var requestedBatches: [[String]] = []
     var queuedIDs: [String] = []
+    var startedID: String?
     let first = PlaylistCatchupSong(id: "catalog-a", title: "A", artist: "Artist",
       album: nil, releaseDate: nil, dateAdded: nil, sources: ["One"])
     let filtered = PlaylistCatchupSong(id: "catalog-b", title: "B", artist: "Artist",
@@ -17,12 +19,17 @@ struct PlaylistPlaybackModelTests {
     let displayed = PlaylistCatchup.filtered([first, filtered], source: "One")
 
     let model = await withDependencies({ dependencies in
+      dependencies.continuousClock = clock
       dependencies.playlistMusicClient.isAuthorized = { true }
       dependencies.playlistMusicClient.catalogSongsByIDs = { ids in
         requestedBatches.append(ids)
         return [try song("A", "Artist", id: "catalog-a"), try song("B", "Artist", id: "catalog-b")]
       }
-      dependencies.playlistMusicClient.playSongs = { songs, _ in queuedIDs = songs.map { $0.id.rawValue } }
+      dependencies.playlistMusicClient.queueSongs = { songs, startingSong in
+        queuedIDs = songs.map { $0.id.rawValue }
+        startedID = startingSong.id.rawValue
+      }
+      dependencies.playlistMusicClient.play = {}
     }) {
       let model = PlaylistPlaybackModel()
       await model.prepareCatchup(displayed)
@@ -34,6 +41,113 @@ struct PlaylistPlaybackModelTests {
     #expect(requestedBatches == [["catalog-a"]])
     #expect(model.resolvedSongs.keys.sorted() == ["catalog-a"])
     #expect(queuedIDs == ["catalog-a"])
+    #expect(startedID == "catalog-a")
+  }
+
+  @Test @MainActor
+  func playAllSkipsAnUnplayableFirstSong() async throws {
+    let clock = TestClock()
+    var queuedIDs: [String] = []
+    let catchup = [
+      PlaylistCatchupSong(id: "unplayable", title: "Unavailable", artist: "Artist", album: nil,
+        releaseDate: nil, dateAdded: nil, sources: []),
+      PlaylistCatchupSong(id: "playable", title: "Available", artist: "Artist", album: nil,
+        releaseDate: nil, dateAdded: nil, sources: []),
+    ]
+    let model = await withDependencies({ dependencies in
+      dependencies.continuousClock = clock
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.playlistMusicClient.catalogSongsByIDs = { ids in
+        try ids.map { id in try song(id == "unplayable" ? "Unavailable" : "Available", "Artist", id: id,
+          playable: id == "playable") }
+      }
+      dependencies.playlistMusicClient.queueSongs = { songs, _ in queuedIDs = songs.map { $0.id.rawValue } }
+      dependencies.playlistMusicClient.play = {}
+    }) {
+      let model = PlaylistPlaybackModel()
+      await model.prepareCatchup(catchup)
+      return model
+    }
+
+    await model.playAllCatchup()
+    #expect(queuedIDs == ["playable"])
+    #expect(model.errorMessage == nil)
+    #expect(model.notFoundSongIDs == ["unplayable"])
+  }
+
+  @Test @MainActor
+  func catchupResolvesTheHundredSongBlockContainingTheVisibleRow() async throws {
+    var requestedBatches: [[String]] = []
+    let catchup = (0..<150).map { index in
+      PlaylistCatchupSong(id: "catalog-\(index)", title: "Song \(index)", artist: "Artist",
+        album: nil, releaseDate: nil, dateAdded: nil, sources: [])
+    }
+    let model = await withDependencies({ dependencies in
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.playlistMusicClient.catalogSongsByIDs = { ids in
+        requestedBatches.append(ids)
+        return try ids.enumerated().map { offset, id in
+          try song("Song \(Int(id.dropFirst("catalog-".count)) ?? offset)", "Artist", id: id)
+        }
+      }
+    }) {
+      let model = PlaylistPlaybackModel()
+      await model.prepareCatchup(catchup)
+      await model.resolveSongs(through: 120)
+      return model
+    }
+
+    #expect(requestedBatches.map(\.count) == [100, 50])
+    #expect(model.resolvedSongs["catalog-120"]?.title == "Song 120")
+  }
+
+  @Test @MainActor
+  func catchupWithNoPlayableSongsShowsAnError() async throws {
+    let clock = TestClock()
+    let catchup = [PlaylistCatchupSong(id: "unplayable", title: "Unavailable", artist: "Artist",
+      album: nil, releaseDate: nil, dateAdded: nil, sources: [])]
+    let model = await withDependencies({ dependencies in
+      dependencies.continuousClock = clock
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.playlistMusicClient.catalogSongsByIDs = { ids in
+        try ids.map { try song("Unavailable", "Artist", id: $0, playable: false) }
+      }
+    }) {
+      let model = PlaylistPlaybackModel()
+      await model.prepareCatchup(catchup)
+      return model
+    }
+
+    await model.playAllCatchup()
+    #expect(model.errorMessage == "None of these songs are playable in Apple Music.")
+  }
+
+  @Test @MainActor
+  func catchupPlayTimeoutShowsMessageAndStopsSpinner() async throws {
+    let clock = TestClock()
+    let gate = PlaybackPlayGate()
+    let catchup = [PlaylistCatchupSong(id: "song", title: "Song", artist: "Artist",
+      album: nil, releaseDate: nil, dateAdded: nil, sources: [])]
+    let model = await withDependencies({ dependencies in
+      dependencies.continuousClock = clock
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.playlistMusicClient.catalogSongsByIDs = { _ in [try song("Song", "Artist", id: "song")] }
+      dependencies.playlistMusicClient.queueSongs = { _, _ in }
+      dependencies.playlistMusicClient.play = { await gate.wait() }
+    }) {
+      let model = PlaylistPlaybackModel()
+      await model.prepareCatchup(catchup)
+      return model
+    }
+
+    let playback = Task { await model.play("song") }
+    await gate.waitUntilPlayStarts()
+    await clock.advance(by: .seconds(15))
+    await Task.yield()
+    #expect(model.errorMessage == "Music didn't start. Try again, or open Music.")
+    #expect(!model.isPreparingPlayback)
+    await gate.release()
+    await playback.value
   }
 
   @Test @MainActor
@@ -414,12 +528,14 @@ struct PlaylistPlaybackModelTests {
     #expect(model.resolvedSongs.isEmpty)
   }
 
-  private func song(_ title: String, _ artist: String, id: String) throws -> Song {
+  private func song(_ title: String, _ artist: String, id: String, playable: Bool = true) throws -> Song {
     let type = id.hasPrefix("i.") ? "library-songs" : "songs"
+    var attributes: [String: Any] = ["name": title, "artistName": artist]
+    if playable { attributes["playParams"] = ["id": id, "kind": "song"] }
     let data = try JSONSerialization.data(withJSONObject: [
       "id": id,
       "type": type,
-      "attributes": ["name": title, "artistName": artist],
+      "attributes": attributes,
     ])
     return try JSONDecoder().decode(Song.self, from: data)
   }
@@ -455,6 +571,31 @@ struct PlaylistPlaybackModelTests {
     )
     return PlaylistShelf.make(from: RecommendationLedgerReadResult(batches: [batch], skippedLines: 0),
       now: Date(timeIntervalSince1970: recordedAt + 1), calendar: .current, timeZone: .current)[0]
+  }
+}
+
+private actor PlaybackPlayGate {
+  private var continuation: CheckedContinuation<Void, Never>?
+  private var startContinuation: CheckedContinuation<Void, Never>?
+  private var didStart = false
+
+  func wait() async {
+    await withCheckedContinuation { continuation in
+      self.continuation = continuation
+      didStart = true
+      startContinuation?.resume()
+      startContinuation = nil
+    }
+  }
+
+  func waitUntilPlayStarts() async {
+    if didStart { return }
+    await withCheckedContinuation { startContinuation = $0 }
+  }
+
+  func release() {
+    continuation?.resume()
+    continuation = nil
   }
 }
 
