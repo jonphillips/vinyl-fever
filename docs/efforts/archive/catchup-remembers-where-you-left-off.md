@@ -3,9 +3,9 @@
 Status: Dispatched
 Summary: Catchup's list barely changes during a listening session, because Apple's play history reaches the listening log hours late and in bursts. The phone marks the Catchup songs it played, automatically from what Music is playing and by hand from a row's menu, and sinks them to a "Played on this iPhone" section at the bottom until the log catches up and they leave the list.
 
-Related: [catchup-starts-from-one-song](archive/catchup-starts-from-one-song.md) (#224) ·
-[catchup-plays-and-remembers](archive/catchup-plays-and-remembers.md) (#221, the phone's Catchup
-cache) · M25 S4 (Playlist Catchup) · [Efforts index](README.md)
+Related: [catchup-starts-from-one-song](catchup-starts-from-one-song.md) (#224) ·
+[catchup-plays-and-remembers](catchup-plays-and-remembers.md) (#221, the phone's Catchup
+cache) · M25 S4 (Playlist Catchup) · [Efforts index](../README.md)
 
 Branch `effort/catchup-remembers-where-you-left-off`, from a fresh `main`. One PR. Phone only: no
 iCloud format change, no Mac change.

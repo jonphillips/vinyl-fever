@@ -1,5 +1,11 @@
 # Done log
 
+## 2026-11-30 — Catchup remembers where you left off (`effort/catchup-remembers-where-you-left-off`)
+
+- **Result:** The iPhone now stores Catchup playback runs and device-local played marks, moves played songs to a separate section, and excludes them from Play All and Siri playback.
+- **Verification:** Ran against 4bdf723 (pushed to origin/effort/catchup-remembers-where-you-left-off). Passed: swift test --package-path VinylFeverListening; swift test --package-path VinylFeverCore; xcodebuild -scheme VinylFeverMobile -destination generic/platform=iOS Simulator -skipMacroValidation build; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation test; xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -parallel-testing-enabled NO -skipMacroValidation test; swift test --package-path VinylFeverNotes. Failed: none. All required suites passed: 86 Notes, 57 Listening, 354 Core, 105 Mac, and 131 Mobile tests; both opt-in performance suites and the generic iOS simulator build passed.
+- **Owed:** catchup-remembers-where-you-left-off's device gate, in [device-passes.md](device-passes.md).
+
 ## 2026-11-29 — The phone updates from TestFlight (`effort/testflight-for-the-phone`)
 
 - **Result:** Adds a no-CloudKit iPhone TestFlight configuration, versioned build metadata, CI, focused lint, and setup instructions. The shared release-script change is on jon-platform `effort/testflight-without-cloudkit` (#204).
