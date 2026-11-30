@@ -1,0 +1,21 @@
+name: CI
+
+# Thin caller: the reusable workflow is the shared source of truth. The test job
+# stays skipped until hosted runners provide Swift 6.4 for these package manifests.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    uses: jonphillips/ci-workflows/.github/workflows/ios-ci.yml@main
+    with:
+      package-path: VinylFeverCore
+      platform-relative-root: "../.."
+    secrets: inherit

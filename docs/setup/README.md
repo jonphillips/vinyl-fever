@@ -1,5 +1,7 @@
 # Setting up a Mac
 
+For iPhone releases and the one-tap TestFlight update, see [TestFlight](testflight.md).
+
 For the iPhone shortcut that captures song reasons, see [Music Feedback](music-feedback.md). For
 how to give feedback while listening, see [the feedback guide](../feedback-guide.md).
 For the Friday New Music run, see [New Music Weekly automation](new-music-weekly.md).

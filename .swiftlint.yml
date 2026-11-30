@@ -1,0 +1,31 @@
+# Focused drift gate. Keep the thresholds just above today's largest file,
+# type, and function; do not use this as a style overhaul.
+only_rules:
+  - file_length
+  - type_body_length
+  - function_body_length
+
+included:
+  - VinylFever
+  - VinylFeverCore/Sources
+  - VinylFeverListening/Sources
+  - VinylFeverNotes/Sources
+  - VinylFeverAppleMusic/Sources
+
+excluded:
+  - .build
+  - '**/Generated/**'
+  - VinylFeverCore/Sources/VinylFeverCore/Database/Schema.swift # migrations accrete forever
+
+file_length:
+  warning: 1960 # largest: AppModel.swift @ 1957 (comments and whitespace excluded)
+  error: 2500
+  ignore_comment_only_lines: true
+
+type_body_length:
+  warning: 1660 # largest: AppModel @ 1651
+  error: 2000
+
+function_body_length:
+  warning: 375 # largest: LibraryMCPServer's tool call @ 373
+  error: 500

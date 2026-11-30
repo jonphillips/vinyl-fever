@@ -9,6 +9,7 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     MARKETING_VERSION: 0.1.0
+    # Floor value; testflight overrides it from git at archive time.
     CURRENT_PROJECT_VERSION: 1
     CODE_SIGN_STYLE: Automatic
     CODE_SIGN_IDENTITY: "Apple Development"
@@ -190,7 +191,12 @@ targets:
       path: VinylFeverMobile/Info.plist
       properties:
         CFBundleDisplayName: Vinyl Fever
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSAppleMusicUsageDescription: Vinyl Fever finds playlist songs, shows their artwork, and plays them through Apple Music. It also reads the current and recently played songs for Music Feedback.
+        # HTTPS only, no custom crypto: exempt. Answers App Store Connect's export
+        # compliance question so it isn't asked on every TestFlight upload.
+        ITSAppUsesNonExemptEncryption: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.jonphillips.vinylfever
