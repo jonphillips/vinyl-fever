@@ -194,12 +194,26 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSAppleMusicUsageDescription: Vinyl Fever finds playlist songs, shows their artwork, and plays them through Apple Music. It also reads the current and recently played songs for Music Feedback.
+        UILaunchScreen: {}
         # HTTPS only, no custom crypto: exempt. Answers App Store Connect's export
         # compliance question so it isn't asked on every TestFlight upload.
         ITSAppUsesNonExemptEncryption: false
+        # App Store Connect rejects an iPad-capable bundle without these: iPad
+        # multitasking requires all four orientations. These match iOS's defaults
+        # when the key is absent, so device behavior doesn't change.
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.jonphillips.vinylfever
+        TARGETED_DEVICE_FAMILY: "1,2"
         PRODUCT_NAME: VinylFeverMobile
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_STYLE: Automatic
