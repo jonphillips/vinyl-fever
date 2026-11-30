@@ -235,21 +235,31 @@ private struct PlaylistHomeView: View {
       if horizontalSizeClass == .regular { model.selectFirstPlaylistIfNeeded() }
     }
     .task { await playbackModel.observeCurrentEntry() }
+    .task { await catchupModel.observeCurrentEntry() }
     .task(id: nowPlayingModel.isAuthorized) { await nowPlayingModel.observe() }
     .onChange(of: scenePhase) { _, phase in
-      if phase == .active { nowPlayingModel.refreshAuthorization() }
+      if phase == .active {
+        nowPlayingModel.refreshAuthorization()
+        Task { await catchupModel.noteCurrentEntry() }
+      }
     }
     .onChange(of: notesModel.notes) { _, notes in progressModel.updateSavedNotes(notes) }
     .onChange(of: keepModel.keptPlaylistsBySong) { _, keeps in progressModel.updateSavedKeeps(keeps) }
     .task { await reviewsModel.refresh() }
     .onChange(of: model.selection) { _, selection in
       if selection == .catchup {
-        Task { await playbackModel.prepareCatchup(catchupModel.displayedSongs) }
+        Task {
+          await playbackModel.prepareCatchup(catchupModel.displayedSongs,
+            unplayedIDs: Set(catchupModel.unplayedSongs.map(\.id)))
+        }
       }
     }
-    .onChange(of: catchupModel.displayedSongs.map(\.id)) { _, _ in
+    .onChange(of: [catchupModel.displayedSongs.map(\.id), catchupModel.unplayedSongs.map(\.id)]) { _, _ in
       if model.selection == .catchup {
-        Task { await playbackModel.prepareCatchup(catchupModel.displayedSongs) }
+        Task {
+          await playbackModel.prepareCatchup(catchupModel.displayedSongs,
+            unplayedIDs: Set(catchupModel.unplayedSongs.map(\.id)))
+        }
       }
     }
   }
@@ -266,12 +276,13 @@ private struct PlaylistCatchupDetailView: View {
       LazyVStack(alignment: .leading, spacing: 20) {
         VStack(alignment: .leading, spacing: 10) {
           Text("Playlist Catchup").font(.largeTitle.bold())
-          Text("\(model.songs.count) unheard songs from your tracked playlists")
+          Text("\(model.unplayedSongs.count) unheard songs from your tracked playlists")
             .foregroundStyle(.secondary)
           HStack(spacing: 12) {
             Button {
               Task {
-                await playbackModel.prepareCatchup(model.displayedSongs)
+                await playbackModel.prepareCatchup(model.displayedSongs,
+                  unplayedIDs: Set(model.unplayedSongs.map(\.id)))
                 await playbackModel.playAllCatchup()
               }
             } label: {
@@ -279,7 +290,7 @@ private struct PlaylistCatchupDetailView: View {
               else { Label("Play All", systemImage: "play.fill") }
             }
             .buttonStyle(.borderedProminent)
-            .disabled(model.displayedSongs.isEmpty || playbackModel.isPreparingPlayback)
+            .disabled(model.unplayedSongs.isEmpty || playbackModel.isPreparingPlayback)
             Menu {
               Button("All sources") { model.sourceFilter = nil }
               ForEach(model.sources, id: \.self) { source in
@@ -300,10 +311,40 @@ private struct PlaylistCatchupDetailView: View {
             Text(error).font(.callout).foregroundStyle(.red)
           }
         }
-        ForEach(Array(model.displayedSongs.enumerated()), id: \.element.id) { index, song in
+        ForEach(Array(model.unplayedSongs.enumerated()), id: \.element.id) { index, song in
           PlaylistSongView(song: PlaylistShelfSong(catchup: song), playbackModel: playbackModel,
             keepModel: keepModel, notesModel: notesModel, progress: nil, weeklyPresentation: nil)
             .task { await playbackModel.resolveSongs(through: index) }
+            .contextMenu {
+              Button("Mark as Played", systemImage: "checkmark.circle") { model.markPlayed(song.id) }
+              Button("Mark Played Through Here", systemImage: "checkmark.circle.fill") {
+                model.markPlayedThrough(song.id)
+              }
+            }
+        }
+        if model.unplayedSongs.isEmpty && !model.playedSongs.isEmpty {
+          ContentUnavailableView("You're caught up", systemImage: "checkmark.circle",
+            description: Text("New songs from your tracked playlists will appear here."))
+        }
+        if !model.playedSongs.isEmpty {
+          VStack(alignment: .leading, spacing: 8) {
+            Text("Played on this iPhone (\(model.playedSongs.count))")
+              .font(.title3.weight(.semibold))
+              .accessibilityAddTraits(.isHeader)
+            Text("These leave Catchup once your listening history catches up, usually within a day.")
+              .font(.subheadline).foregroundStyle(.secondary)
+            ForEach(Array(model.playedSongs.enumerated()), id: \.element.id) { index, song in
+              PlaylistSongView(song: PlaylistShelfSong(catchup: song), playbackModel: playbackModel,
+                keepModel: keepModel, notesModel: notesModel, progress: nil, weeklyPresentation: nil,
+                isPlayed: true)
+                .task { await playbackModel.resolveSongs(through: model.unplayedSongs.count + index) }
+                .contextMenu {
+                  Button("Mark as Unplayed", systemImage: "arrow.uturn.backward") {
+                    model.markUnplayed(song.id)
+                  }
+                }
+            }
+          }
         }
         if model.isLoading && model.songs.isEmpty { ProgressView("Loading Playlist Catchup…") }
         if model.isAvailable && model.displayedSongs.isEmpty && !model.isLoading {
@@ -314,7 +355,10 @@ private struct PlaylistCatchupDetailView: View {
       .padding()
     }
     .refreshable { await model.refresh() }
-    .task { await playbackModel.prepareCatchup(model.displayedSongs) }
+    .task {
+      await playbackModel.prepareCatchup(model.displayedSongs,
+        unplayedIDs: Set(model.unplayedSongs.map(\.id)))
+    }
   }
 }
 
@@ -781,6 +825,7 @@ private struct PlaylistSongView: View {
   let notesModel: PlaylistTasteNotesModel
   let progress: PlaylistSongProgress?
   let weeklyPresentation: WeeklyPlaylistPresentation?
+  var isPlayed = false
 
   @ViewBuilder
   private var songActionContent: some View {
@@ -832,6 +877,7 @@ private struct PlaylistSongView: View {
       VStack(alignment: .leading, spacing: 9) {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
           Text(song.title).font(.title3.weight(.semibold))
+            .foregroundStyle(isPlayed ? Color.secondary : Color.primary)
           if playbackModel.nowPlayingSongID == song.id {
             Image(systemName: "waveform").foregroundStyle(.tint).accessibilityLabel("Now playing")
           }
@@ -912,6 +958,7 @@ private struct PlaylistSongView: View {
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
+    .opacity(isPlayed ? 0.72 : 1)
   }
 
   private func isKept(_ progress: PlaylistSongProgress?) -> Bool {

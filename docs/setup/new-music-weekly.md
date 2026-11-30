@@ -25,6 +25,9 @@ tracks match.
 
 ## Play Catchup by voice
 
+Songs played on this iPhone sink to **Played on this iPhone** until listening history catches up.
+Long-press a Catchup song to mark it played by hand.
+
 Vinyl Fever offers the **Play Catchup** App Shortcut. Try any of these phrases:
 
 - “Play Catchup in Vinyl Fever”

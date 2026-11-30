@@ -312,6 +312,34 @@ struct MobileShelfCacheTests {
     try? FileManager.default.removeItem(atPath: path)
   }
 
+  @Test
+  func v2DatabaseMigratesCatchupMarksAndPreservesExistingCacheRows() throws {
+    let path = temporaryDatabasePath()
+    let oldDatabase = try DatabaseQueue(path: path)
+    var migrator = DatabaseMigrator()
+    migrator.registerMigration("v1 shelf cache") { db in
+      try db.execute(sql: "CREATE TABLE cachedBatch (\"key\" TEXT PRIMARY KEY NOT NULL, batch TEXT NOT NULL)")
+      try db.execute(sql: "CREATE TABLE cachedCreationEvent (\"key\" TEXT PRIMARY KEY NOT NULL, event TEXT NOT NULL)")
+      try db.execute(sql: "CREATE TABLE cachedLibraryPlaylist (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL)")
+      try db.execute(sql: "CREATE TABLE cachedSongProgress (playlistID TEXT NOT NULL, songID TEXT NOT NULL, status TEXT NOT NULL, keptIn TEXT NOT NULL, PRIMARY KEY (playlistID, songID))")
+    }
+    migrator.registerMigration("v2 catchup cache") { db in
+      try db.execute(sql: "CREATE TABLE cachedCatchupSong (id TEXT PRIMARY KEY NOT NULL, position INTEGER NOT NULL, title TEXT NOT NULL, artist TEXT NOT NULL, album TEXT, releaseDate TEXT, dateAdded REAL, sources TEXT NOT NULL)")
+    }
+    try migrator.migrate(oldDatabase)
+    try oldDatabase.write { db in
+      try db.execute(sql: "INSERT INTO cachedBatch (\"key\", batch) VALUES ('batch', 'payload')")
+      try db.execute(sql: "INSERT INTO cachedCatchupSong VALUES ('song', 0, 'Song', 'Artist', NULL, NULL, NULL, '[\"Tracked\"]')")
+    }
+    try MobileDatabase.migrate(oldDatabase)
+    #expect(try oldDatabase.read { try CachedCatchupSong.all.fetchAll($0).map(\.id) } == ["song"])
+    #expect(try oldDatabase.read { try CachedBatch.all.fetchAll($0).map(\.key) } == ["batch"])
+    #expect(try oldDatabase.read { try CachedCatchupRunSong.all.fetchAll($0).isEmpty })
+    #expect(try oldDatabase.read { try CachedCatchupPlayedMark.all.fetchAll($0).isEmpty })
+    try oldDatabase.close()
+    try? FileManager.default.removeItem(atPath: path)
+  }
+
   private func makeDatabase() throws -> any DatabaseWriter {
     try MobileDatabase.openInMemory()
   }

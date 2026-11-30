@@ -9,6 +9,7 @@ struct PlaylistPlaybackModelTests {
   @Test @MainActor
   func catchupStartsWithOnlyThePreparedStartingSong() async throws {
     let clock = TestClock()
+    let database = try MobileDatabase.openInMemory()
     var requestedBatches: [[String]] = []
     var startedID: String?
     let first = PlaylistCatchupSong(id: "catalog-a", title: "A", artist: "Artist",
@@ -19,6 +20,7 @@ struct PlaylistPlaybackModelTests {
 
     let model = await withDependencies({ dependencies in
       dependencies.continuousClock = clock
+      dependencies.mobileCacheDatabase = database
       dependencies.playlistMusicClient.isAuthorized = { true }
       dependencies.playlistMusicClient.catalogSongsByIDs = { ids in
         requestedBatches.append(ids)
@@ -39,6 +41,39 @@ struct PlaylistPlaybackModelTests {
     #expect(requestedBatches == [["catalog-a"]])
     #expect(model.resolvedSongs.keys.sorted() == ["catalog-a"])
     #expect(startedID == "catalog-a")
+    #expect(try ShelfCache.loadCatchupRun(from: database).map(\.id) == ["catalog-a"])
+  }
+
+  @Test @MainActor
+  func catchupFromAnUnplayedSongQueuesOnlyUnplayedSongs() async throws {
+    let clock = TestClock()
+    let database = try MobileDatabase.openInMemory()
+    let catchup = ["new-1", "new-2", "played-1", "played-2"].map {
+      PlaylistCatchupSong(id: $0, title: $0, artist: "Artist", album: nil, releaseDate: nil,
+        dateAdded: nil, sources: [])
+    }
+    let model = await withDependencies({ dependencies in
+      dependencies.continuousClock = clock
+      dependencies.mobileCacheDatabase = database
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.playlistMusicClient.catalogSongsByIDs = { ids in
+        try ids.map { try song($0, "Artist", id: $0) }
+      }
+      dependencies.playlistMusicClient.startSong = { _ in }
+      dependencies.playlistMusicClient.appendSongs = { _ in }
+    }) {
+      let model = PlaylistPlaybackModel()
+      await model.prepareCatchup(catchup, unplayedIDs: ["new-1", "new-2"])
+      return model
+    }
+    func queuedRun() throws -> [String] { try ShelfCache.loadCatchupRun(from: database).map(\.id) }
+
+    await model.playAllCatchup()
+    #expect(try queuedRun() == ["new-1", "new-2"])
+    await model.play("new-2")
+    #expect(try queuedRun() == ["new-2"])
+    await model.play("played-1")
+    #expect(try queuedRun() == ["played-1", "played-2"])
   }
 
   @Test @MainActor
@@ -101,10 +136,14 @@ struct PlaylistPlaybackModelTests {
   @Test @MainActor
   func catchupWithNoPlayableSongsShowsAnError() async throws {
     let clock = TestClock()
+    let database = try MobileDatabase.openInMemory()
+    let previousRun = [CatchupRunSong(id: "previous", title: "Previous", artist: "Artist")]
+    try ShelfCache.replaceCatchupRun(previousRun, to: database)
     let catchup = [PlaylistCatchupSong(id: "unplayable", title: "Unavailable", artist: "Artist",
       album: nil, releaseDate: nil, dateAdded: nil, sources: [])]
     let model = await withDependencies({ dependencies in
       dependencies.continuousClock = clock
+      dependencies.mobileCacheDatabase = database
       dependencies.playlistMusicClient.isAuthorized = { true }
       dependencies.playlistMusicClient.catalogSongsByIDs = { ids in
         try ids.map { try song("Unavailable", "Artist", id: $0, playable: false) }
@@ -117,11 +156,13 @@ struct PlaylistPlaybackModelTests {
 
     await model.playAllCatchup()
     #expect(model.errorMessage == "None of these songs are playable in Apple Music.")
+    #expect(try ShelfCache.loadCatchupRun(from: database) == previousRun)
   }
 
   @Test @MainActor
   func catchupReportsSkippedStartAndClearsTheNoteOnSuccess() async throws {
     let clock = TestClock()
+    let database = try MobileDatabase.openInMemory()
     let catchup = [
       PlaylistCatchupSong(id: "song-0", title: "Unavailable", artist: "Artist",
         album: nil, releaseDate: nil, dateAdded: nil, sources: []),
@@ -130,6 +171,7 @@ struct PlaylistPlaybackModelTests {
     ]
     let model = await withDependencies({ dependencies in
       dependencies.continuousClock = clock
+      dependencies.mobileCacheDatabase = database
       dependencies.playlistMusicClient.isAuthorized = { true }
       dependencies.playlistMusicClient.catalogSongsByIDs = { ids in
         try ids.map { id in try song(id == "song-0" ? "Unavailable" : "Available", "Artist", id: id) }
@@ -148,6 +190,7 @@ struct PlaylistPlaybackModelTests {
     #expect(model.errorMessage == "Skipped Unavailable: Music couldn't play it.")
     await model.play("song-1")
     #expect(model.errorMessage == nil)
+    #expect(try ShelfCache.loadCatchupRun(from: database).map(\.id) == ["song-1"])
   }
 
   @Test @MainActor

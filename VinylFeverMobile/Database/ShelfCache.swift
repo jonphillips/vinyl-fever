@@ -99,6 +99,24 @@ struct CachedCatchupSong: Equatable, Identifiable, Sendable {
   }
 }
 
+@Table("catchupRunSong")
+struct CachedCatchupRunSong: Equatable, Identifiable, Sendable {
+  @Column(primaryKey: true)
+  var position: Int
+  var id: String
+  var title: String
+  var artist: String
+
+  var song: CatchupRunSong { CatchupRunSong(id: id, title: title, artist: artist) }
+}
+
+@Table("catchupPlayedMark")
+struct CachedCatchupPlayedMark: Equatable, Identifiable, Sendable {
+  @Column(primaryKey: true)
+  var id: String
+  var markedAt: Double
+}
+
 @Selection
 struct CachedSongProgressID: Hashable, Sendable {
   var playlistID: String
@@ -115,6 +133,51 @@ struct MobileShelfCache: Equatable {
 }
 
 enum ShelfCache {
+  static func loadCatchupRun(from database: any DatabaseReader) throws -> [CatchupRunSong] {
+    try database.read { db in
+      try CachedCatchupRunSong.order(by: \.position).fetchAll(db).map(\.song)
+    }
+  }
+
+  static func replaceCatchupRun(_ songs: [CatchupRunSong], to database: any DatabaseWriter) throws {
+    let rows = songs.enumerated().map {
+      CachedCatchupRunSong(position: $0.offset, id: $0.element.id, title: $0.element.title,
+        artist: $0.element.artist)
+    }
+    try database.write { db in
+      try CachedCatchupRunSong.delete().execute(db)
+      try CachedCatchupRunSong.insert { rows }.execute(db)
+    }
+  }
+
+  static func loadCatchupPlayedIDs(from database: any DatabaseReader) throws -> Set<String> {
+    try database.read { db in Set(try CachedCatchupPlayedMark.all.fetchAll(db).map(\.id)) }
+  }
+
+  static func markCatchupPlayed(_ ids: [String], at date: Date, to database: any DatabaseWriter) throws {
+    let rows = Set(ids).sorted().map {
+      CachedCatchupPlayedMark(id: $0, markedAt: date.timeIntervalSince1970)
+    }
+    guard !rows.isEmpty else { return }
+    try database.write { db in
+      try CachedCatchupPlayedMark.insert { rows } onConflictDoUpdate: { _ in }.execute(db)
+    }
+  }
+
+  static func removeCatchupPlayed(_ ids: [String], from database: any DatabaseWriter) throws {
+    let ids = Array(Set(ids))
+    try database.write { db in
+      try CachedCatchupPlayedMark.where { $0.id.in(ids) }.delete().execute(db)
+    }
+  }
+
+  static func pruneCatchupPlayed(keeping ids: Set<String>, in database: any DatabaseWriter) throws {
+    let ids = Array(ids)
+    try database.write { db in
+      try CachedCatchupPlayedMark.where { !$0.id.in(ids) }.delete().execute(db)
+    }
+  }
+
   static func loadCatchup(from database: any DatabaseReader) throws -> [PlaylistCatchupSong] {
     try database.read { db in
       try CachedCatchupSong.order(by: \.position).fetchAll(db).map(\.song)

@@ -20,9 +20,11 @@ final class PlaylistPlaybackModel {
   @Dependency(\.playlistMusicClient) private var client
   @ObservationIgnored
   @Dependency(\.continuousClock) private var clock
+  @ObservationIgnored @Dependency(\.mobileCacheDatabase) private var cacheDatabase
 
   private var activeRoute: PlaylistShelfSelection?
   private var songs: [PlaylistShelfSong] = []
+  private var catchupUnplayedIDs: Set<String>?
   private var didLookUpStagedPlaylist = false
   private var stagedPlaylistLookupTask: Task<Playlist?, Never>?
   private var stagedPlaylistLookupRoute: PlaylistShelfSelection?
@@ -60,10 +62,11 @@ final class PlaylistPlaybackModel {
     beginStagedPlaylistLookup(for: playlist)
   }
 
-  func prepareCatchup(_ catchupSongs: [PlaylistCatchupSong]) async {
+  func prepareCatchup(_ catchupSongs: [PlaylistCatchupSong], unplayedIDs: Set<String>? = nil) async {
     let wasAuthorized = isAuthorized
     isAuthorized = client.isAuthorized()
     let route = PlaylistShelfSelection.catchup
+    catchupUnplayedIDs = unplayedIDs
     guard activeRoute != route || songs.map(\.id) != catchupSongs.map(\.id) else {
       if !wasAuthorized && isAuthorized {
         await resolveCatchupSongs(Array(songs.prefix(Self.catchupQueueLimit).map(\.id)))
@@ -189,7 +192,12 @@ final class PlaylistPlaybackModel {
       }
     }
     if activeRoute == .catchup {
-      let queueIDs = PlaylistCatchup.queueIDs(songs.map(\.id), startingAt: songID,
+      // A run started from an unplayed song stays among the unplayed songs, so the played
+      // section isn't queued behind them. A played row plays on through the played section.
+      let queueSource = catchupUnplayedIDs.flatMap { unplayed in
+        unplayed.contains(songID) ? songs.filter { unplayed.contains($0.id) } : nil
+      } ?? songs
+      let queueIDs = PlaylistCatchup.queueIDs(queueSource.map(\.id), startingAt: songID,
         limit: Self.catchupQueueLimit)
       let resolveStart = ContinuousClock.now
       await resolveCatchupSongs(queueIDs)
@@ -226,6 +234,15 @@ final class PlaylistPlaybackModel {
         // A start that returns after a newer play began (the timeout re-enables the buttons) must
         // not fill Up Next behind the newer song or replace its fill task.
         guard playbackAttemptID == attemptID else { return }
+        do {
+          if let cacheDatabase {
+            try ShelfCache.replaceCatchupRun(([startingSong] + remaining).map {
+              CatchupRunSong(id: $0.id.rawValue, title: $0.title, artist: $0.artistName)
+            }, to: cacheDatabase)
+          }
+        } catch {
+          Self.logger.error("Couldn't save Catchup run: \(error.localizedDescription, privacy: .public)")
+        }
         if skipped.count == 1, let skippedSong = skipped.first {
           errorMessage = "Skipped \(skippedSong.title): Music couldn't play it."
         } else if !skipped.isEmpty {
@@ -280,7 +297,8 @@ final class PlaylistPlaybackModel {
       errorMessage = "Playlist Catchup isn't ready yet."
       return
     }
-    let ids = Array(songs.prefix(Self.catchupQueueLimit).map(\.id))
+    let unplayed = songs.filter { catchupUnplayedIDs?.contains($0.id) ?? true }
+    let ids = Array(unplayed.prefix(Self.catchupQueueLimit).map(\.id))
     guard !ids.isEmpty else {
       errorMessage = "There are no songs in Playlist Catchup."
       return

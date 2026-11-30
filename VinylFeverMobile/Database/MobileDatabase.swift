@@ -97,7 +97,7 @@ enum MobileDatabase {
     try SQLiteData.defaultDatabase(path: path)
   }
 
-  private static func migrate(_ database: any DatabaseWriter) throws {
+  static func migrate(_ database: any DatabaseWriter) throws {
     var migrator = DatabaseMigrator()
     migrator.registerMigration("v1 shelf cache") { db in
       try #sql("""
@@ -139,6 +139,22 @@ enum MobileDatabase {
           "releaseDate" TEXT,
           "dateAdded" REAL,
           "sources" TEXT NOT NULL
+        ) STRICT
+        """).execute(db)
+    }
+    migrator.registerMigration("v3 catchup marks") { db in
+      try #sql("""
+        CREATE TABLE "catchupRunSong" (
+          "position" INTEGER PRIMARY KEY NOT NULL,
+          "id" TEXT NOT NULL,
+          "title" TEXT NOT NULL,
+          "artist" TEXT NOT NULL
+        ) STRICT
+        """).execute(db)
+      try #sql("""
+        CREATE TABLE "catchupPlayedMark" (
+          "id" TEXT PRIMARY KEY NOT NULL,
+          "markedAt" REAL NOT NULL
         ) STRICT
         """).execute(db)
     }

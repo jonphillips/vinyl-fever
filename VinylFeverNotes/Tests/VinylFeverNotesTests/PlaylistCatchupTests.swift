@@ -70,6 +70,18 @@ struct PlaylistCatchupTests {
     #expect(PlaylistCatchup.queueIDs(ids, startingAt: "song-90", limit: 100).count == 35)
   }
 
+  @Test("marks only run songs before the current entry, using listening-log matching")
+  func playedBefore() {
+    let run = [
+      CatchupRunSong(id: "a", title: "First", artist: "Artist"),
+      CatchupRunSong(id: "b", title: "Second", artist: "Artist"),
+      CatchupRunSong(id: "c", title: "Song", artist: "Artist"),
+    ]
+    #expect(PlaylistCatchup.playedBefore(FeedbackSong(title: "Song (feat. Guest)", artist: "Artist"), in: run) == ["a", "b"])
+    #expect(PlaylistCatchup.playedBefore(FeedbackSong(title: "First", artist: "Artist"), in: run).isEmpty)
+    #expect(PlaylistCatchup.playedBefore(FeedbackSong(title: "Elsewhere", artist: "Artist"), in: run).isEmpty)
+  }
+
   @Test("round trips tracked snapshots and ignores unreadable lines")
   func snapshotCodec() throws {
     let value = snapshot("Antidote", id: "playlist", modified: 1,

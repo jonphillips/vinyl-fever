@@ -88,7 +88,9 @@ Use SQLiteData for app state.
 The phone keeps its own device-local SQLiteData database at
 `Application Support/VinylFever/VinylFeverMobile.sqlite`. Today it holds only
 rebuildable caches of the playlist shelf, Music library playlist list, song
-progress, and the Playlist Catchup song list; iCloud and Music remain authoritative.
+progress, and the Playlist Catchup song list. Catchup also stores the last phone
+playback run and device-local played marks; marks expire when listening history
+catches up and refresh prunes the songs. iCloud and Music remain authoritative.
 If this cache-only database cannot open or migrate, including when a newer build
 has superseded a migration, delete it and create a fresh cache. If that also
 fails, use an in-memory cache for the session. This recovery rule ends when the

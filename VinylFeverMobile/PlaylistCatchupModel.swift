@@ -3,6 +3,7 @@ import DependenciesMacros
 import Foundation
 import MusicKit
 import Observation
+import OSLog
 import VinylFeverNotes
 
 @DependencyClient
@@ -44,6 +45,7 @@ final class PlaylistCatchupModel {
   static let earliestListeningDate = Calendar(identifier: .gregorian).date(from: DateComponents(year: 2018, month: 1, day: 1))!
 
   private(set) var songs: [PlaylistCatchupSong] = []
+  private(set) var playedIDs: Set<String> = []
   private(set) var sources: [String] = []
   private(set) var isLoading = false
   private(set) var isAvailable = false
@@ -56,9 +58,19 @@ final class PlaylistCatchupModel {
   @ObservationIgnored @Dependency(\.date.now) private var now
   @ObservationIgnored @Dependency(\.mobileCacheDatabase) private var database
   @ObservationIgnored @Dependency(\.playlistCatchupFolderClient) private var folderClient
+  @ObservationIgnored @Dependency(\.playlistMusicClient) private var musicClient
   private var didLoadCache = false
 
-  var displayedSongs: [PlaylistCatchupSong] { PlaylistCatchup.filtered(songs, source: sourceFilter) }
+  private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.jonphillips.vinylfever.mobile",
+    category: "playback")
+
+  var unplayedSongs: [PlaylistCatchupSong] {
+    PlaylistCatchup.filtered(songs, source: sourceFilter).filter { !playedIDs.contains($0.id) }
+  }
+  var playedSongs: [PlaylistCatchupSong] {
+    PlaylistCatchup.filtered(songs, source: sourceFilter).filter { playedIDs.contains($0.id) }
+  }
+  var displayedSongs: [PlaylistCatchupSong] { unplayedSongs + playedSongs }
 
   func loadCache() {
     guard !didLoadCache else { return }
@@ -66,12 +78,60 @@ final class PlaylistCatchupModel {
     guard keepClient.isAuthorized(), let database else { return }
     do {
       let cached = try ShelfCache.loadCatchup(from: database)
+      playedIDs = try ShelfCache.loadCatchupPlayedIDs(from: database)
       guard !cached.isEmpty else { return }
       songs = cached
       sources = PlaylistCatchup.sources(in: cached)
       isAvailable = true
     } catch {
       errorMessage = error.localizedDescription
+    }
+  }
+
+  func notePlaying(_ entry: FeedbackSong?) {
+    guard let entry, let database else { return }
+    do {
+      let run = try ShelfCache.loadCatchupRun(from: database)
+      let newIDs = PlaylistCatchup.playedBefore(entry, in: run).filter { !playedIDs.contains($0) }
+      guard !newIDs.isEmpty else { return }
+      try ShelfCache.markCatchupPlayed(newIDs, at: now, to: database)
+      playedIDs.formUnion(newIDs)
+    } catch {
+      Self.logger.error("Couldn't mark Catchup songs played: \(error.localizedDescription, privacy: .public)")
+    }
+  }
+
+  func observeCurrentEntry() async {
+    for await entry in musicClient.currentEntry() { notePlaying(entry) }
+  }
+
+  func noteCurrentEntry() async {
+    var entries = musicClient.currentEntry().makeAsyncIterator()
+    notePlaying(await entries.next() ?? nil)
+  }
+
+  func markPlayed(_ id: String) { updateMarks([id], played: true) }
+
+  func markPlayedThrough(_ id: String) {
+    guard let index = unplayedSongs.firstIndex(where: { $0.id == id }) else { return }
+    updateMarks(unplayedSongs.prefix(through: index).map(\.id), played: true)
+  }
+
+  func markUnplayed(_ id: String) { updateMarks([id], played: false) }
+
+  private func updateMarks(_ ids: [String], played: Bool) {
+    guard let database else { return }
+    do {
+      if played {
+        let newIDs = ids.filter { !playedIDs.contains($0) }
+        try ShelfCache.markCatchupPlayed(newIDs, at: now, to: database)
+        playedIDs.formUnion(newIDs)
+      } else {
+        try ShelfCache.removeCatchupPlayed(ids, from: database)
+        playedIDs.subtract(ids)
+      }
+    } catch {
+      Self.logger.error("Couldn't update Catchup marks: \(error.localizedDescription, privacy: .public)")
     }
   }
 
@@ -101,7 +161,12 @@ final class PlaylistCatchupModel {
       songs = PlaylistCatchup.make(snapshots: folderRead.snapshots, heardTrackKeys: heardKeys,
         keeperTrackKeys: keeperTrackKeys, currentWeeklyTrackKeys: currentWeeklyTrackKeys)
       sources = PlaylistCatchup.sources(in: songs)
-      if let database { try ShelfCache.replaceCatchup(songs, to: database) }
+      if let database {
+        try ShelfCache.replaceCatchup(songs, to: database)
+        let currentIDs = Set(songs.map(\.id))
+        try ShelfCache.pruneCatchupPlayed(keeping: currentIDs, in: database)
+        playedIDs.formIntersection(currentIDs)
+      }
       if let sourceFilter, !sources.contains(sourceFilter) { self.sourceFilter = nil }
       hasUnreadableFiles = folderRead.unreadableFileCount > 0
       isAvailable = true

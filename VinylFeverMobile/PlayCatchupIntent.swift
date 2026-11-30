@@ -1,6 +1,7 @@
 import AppIntents
 import Dependencies
 import MusicKit
+import OSLog
 import SQLiteData
 import VinylFeverNotes
 
@@ -16,6 +17,8 @@ struct PlayCatchupIntent: AppIntent {
 }
 
 struct PlayCatchupRunner: Sendable {
+  private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.jonphillips.vinylfever.mobile",
+    category: "playback")
   @Dependency(\.playlistMusicClient) private var musicClient
   @Dependency(\.defaultDatabase) private var database
   private var loadCache: (@Sendable () throws -> [PlaylistCatchupSong])?
@@ -36,7 +39,10 @@ struct PlayCatchupRunner: Sendable {
         cached = try ShelfCache.loadCatchup(from: database)
       }
       guard !cached.isEmpty else { return "Open Vinyl Fever once to build Catchup." }
-      let ids = PlaylistCatchup.queueIDs(cached.map(\.id), startingAt: nil, limit: 100)
+      let playedIDs = try ShelfCache.loadCatchupPlayedIDs(from: database)
+      let unplayed = cached.filter { !playedIDs.contains($0.id) }
+      guard !unplayed.isEmpty else { return "You're caught up on Catchup." }
+      let ids = PlaylistCatchup.queueIDs(unplayed.map(\.id), startingAt: nil, limit: 100)
       let resolved = try await musicClient.catalogSongsByIDs(ids)
       let songsByID: [String: MusicKit.Song] = Dictionary(
         resolved.map { ($0.id.rawValue, $0) }, uniquingKeysWith: { first, _ in first }
@@ -50,6 +56,13 @@ struct PlayCatchupRunner: Sendable {
       }
       switch await CatchupPlayer(client: musicClient).start(playable) {
       case let .started(song, _, remaining):
+        do {
+          try ShelfCache.replaceCatchupRun(([song] + remaining).map {
+            CatchupRunSong(id: $0.id.rawValue, title: $0.title, artist: $0.artistName)
+          }, to: database)
+        } catch {
+          Self.logger.error("Couldn't save Catchup run: \(error.localizedDescription, privacy: .public)")
+        }
         await CatchupPlayer(client: musicClient).fill(remaining)
         return "Playing Catchup, starting with \(song.title)."
       case let .failed(message):
