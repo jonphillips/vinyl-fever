@@ -32,6 +32,19 @@ struct PlayCatchupIntentTests {
   }
 
   @Test
+  func returnsCaughtUpWhenEveryCachedSongIsMarked() async throws {
+    let database = try MobileDatabase.openInMemory()
+    try ShelfCache.markCatchupPlayed(["a", "b"], at: Date(timeIntervalSince1970: 1), to: database)
+    let message = await withDependencies({ dependencies in
+      dependencies.defaultDatabase = database
+      dependencies.playlistMusicClient.isAuthorized = { true }
+    }) {
+      await PlayCatchupRunner(loadCache: { [catchupSong("a"), catchupSong("b")] }).run()
+    }
+    #expect(message == "You're caught up on Catchup.")
+  }
+
+  @Test
   func returnsNothingPlayableDialog() async throws {
     let database = try MobileDatabase.openInMemory()
     let cached = [catchupSong("unplayable")]
@@ -81,6 +94,28 @@ struct PlayCatchupIntentTests {
     }
     #expect(requestedIDs.count == 100)
     #expect(startedID == "song-1")
+    #expect(message == "Playing Catchup, starting with song-1.")
+    #expect(try ShelfCache.loadCatchupRun(from: database).map(\.id) == (1..<100).map { "song-\($0)" })
+  }
+
+  @Test @MainActor
+  func intentDoesNotQueueMarkedSongs() async throws {
+    let database = try MobileDatabase.openInMemory()
+    try ShelfCache.markCatchupPlayed(["song-0", "song-2"], at: Date(timeIntervalSince1970: 1), to: database)
+    var requestedIDs: [String] = []
+    let message = await withDependencies({ dependencies in
+      dependencies.defaultDatabase = database
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.playlistMusicClient.catalogSongsByIDs = { ids in
+        requestedIDs = ids
+        return try ids.map { try song($0, playable: true) }
+      }
+      dependencies.playlistMusicClient.startSong = { _ in }
+      dependencies.playlistMusicClient.appendSongs = { _ in }
+    }) {
+      await PlayCatchupRunner(loadCache: { (0..<4).map { catchupSong("song-\($0)") } }).run()
+    }
+    #expect(requestedIDs == ["song-1", "song-3"])
     #expect(message == "Playing Catchup, starting with song-1.")
   }
 

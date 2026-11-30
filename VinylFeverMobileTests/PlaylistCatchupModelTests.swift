@@ -74,9 +74,72 @@ struct PlaylistCatchupModelTests {
     #expect(model.sources.isEmpty)
   }
 
-  private func song(_ id: String, _ title: String) -> PlaylistCatchupSong {
+  @Test @MainActor
+  func cacheMarksSinkSongsAndApplyAfterSourceFiltering() async throws {
+    let database = try MobileDatabase.openInMemory()
+    let cached = [song("a", "A", sources: ["One"]), song("b", "B", sources: ["Two"]),
+      song("c", "C", sources: ["One", "Two"])]
+    try ShelfCache.replaceCatchup(cached, to: database)
+    try ShelfCache.markCatchupPlayed(["a", "c"], at: Date(timeIntervalSince1970: 10), to: database)
+    let model = withDependencies({ dependencies in
+      dependencies.mobileCacheDatabase = database
+      dependencies.keepLibraryClient.isAuthorized = { true }
+      dependencies.date.now = Date(timeIntervalSince1970: 10)
+    }) { PlaylistCatchupModel() }
+
+    model.loadCache()
+    #expect(model.unplayedSongs.map(\.id) == ["b"])
+    #expect(model.playedSongs.map(\.id) == ["a", "c"])
+    #expect(model.displayedSongs.map(\.id) == ["b", "a", "c"])
+    model.sourceFilter = "One"
+    #expect(model.displayedSongs.map(\.id) == ["a", "c"])
+    #expect(model.unplayedSongs.isEmpty)
+    #expect(model.playedSongs.map(\.id) == ["a", "c"])
+  }
+
+  @Test @MainActor
+  func currentEntryMarksEarlierRunSongsAndNeverUnmarksOnBacktracking() async throws {
+    let database = try MobileDatabase.openInMemory()
+    try ShelfCache.replaceCatchupRun([
+      CatchupRunSong(id: "a", title: "A", artist: "Artist"),
+      CatchupRunSong(id: "b", title: "B", artist: "Artist"),
+      CatchupRunSong(id: "c", title: "C", artist: "Artist"),
+      CatchupRunSong(id: "d", title: "D", artist: "Artist"),
+    ], to: database)
+    let model = withDependencies({ dependencies in
+      dependencies.mobileCacheDatabase = database
+      dependencies.date.now = Date(timeIntervalSince1970: 10)
+    }) { PlaylistCatchupModel() }
+
+    model.notePlaying(FeedbackSong(title: "D", artist: "Artist"))
+    model.notePlaying(FeedbackSong(title: "B", artist: "Artist"))
+    model.notePlaying(FeedbackSong(title: "Outside", artist: "Artist"))
+    #expect(model.playedIDs == ["a", "b", "c"])
+    #expect(try ShelfCache.loadCatchupPlayedIDs(from: database) == ["a", "b", "c"])
+  }
+
+  @Test @MainActor
+  func markPlayedThroughUsesOnlyUnplayedRowsInTheCurrentFilter() async throws {
+    let database = try MobileDatabase.openInMemory()
+    let cached = [song("a", "A", sources: ["One"]), song("b", "B", sources: ["Two"]),
+      song("c", "C", sources: ["One"]), song("d", "D", sources: ["One"])]
+    try ShelfCache.replaceCatchup(cached, to: database)
+    let model = withDependencies({ dependencies in
+      dependencies.mobileCacheDatabase = database
+      dependencies.keepLibraryClient.isAuthorized = { true }
+      dependencies.date.now = Date(timeIntervalSince1970: 10)
+    }) { PlaylistCatchupModel() }
+    model.loadCache()
+    model.sourceFilter = "One"
+    model.markPlayedThrough("c")
+    #expect(model.playedIDs == ["a", "c"])
+    model.markUnplayed("a")
+    #expect(model.playedIDs == ["c"])
+  }
+
+  private func song(_ id: String, _ title: String, sources: [String] = ["Tracked"]) -> PlaylistCatchupSong {
     PlaylistCatchupSong(id: id, title: title, artist: "Artist", album: nil,
-      releaseDate: nil, dateAdded: nil, sources: ["Tracked"])
+      releaseDate: nil, dateAdded: nil, sources: sources)
   }
 
   private func snapshotSong(_ id: String, _ title: String) -> TrackedPlaylistTrack {

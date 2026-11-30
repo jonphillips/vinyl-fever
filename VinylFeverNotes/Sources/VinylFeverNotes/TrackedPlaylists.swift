@@ -96,6 +96,18 @@ public struct PlaylistCatchupSong: Equatable, Sendable, Identifiable {
   }
 }
 
+public struct CatchupRunSong: Equatable, Sendable, Identifiable {
+  public var id: String
+  public var title: String
+  public var artist: String
+
+  public init(id: String, title: String, artist: String) {
+    self.id = id
+    self.title = title
+    self.artist = artist
+  }
+}
+
 public enum PlaylistCatchup {
   /// Returns a bounded run of catalog IDs, starting at `id` or at the top.
   /// An ID that is no longer in the displayed list yields no queue.
@@ -176,6 +188,15 @@ public enum PlaylistCatchup {
 
   public static func sources(in songs: [PlaylistCatchupSong]) -> [String] {
     Array(Set(songs.flatMap(\.sources))).sorted()
+  }
+
+  /// Returns the run songs Music has moved past before the current entry.
+  public static func playedBefore(_ entry: FeedbackSong, in run: [CatchupRunSong]) -> [String] {
+    let entryKey = ListeningTextNormalizer.trackKey(artist: entry.artist, title: entry.title)
+    guard let index = run.firstIndex(where: {
+      ListeningTextNormalizer.trackKey(artist: $0.artist, title: $0.title) == entryKey
+    }) else { return [] }
+    return run.prefix(index).map(\.id)
   }
 
   /// Newest first: the date added where the API gave one, the release date otherwise.
