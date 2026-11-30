@@ -1,6 +1,5 @@
-# Next Up — The phone updates from TestFlight
+# Next Up — nothing dispatched
 
-**Slices:** effort `testflight-for-the-phone`
-**Briefs:** [docs/efforts/testflight-for-the-phone.md](efforts/testflight-for-the-phone.md)
-**Done when:** per the brief
+Nothing dispatched.
+
 **Owed:** see [device-passes.md](device-passes.md)

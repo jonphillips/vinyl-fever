@@ -12,6 +12,7 @@ __pycache__/
 DerivedData/
 *.xcuserstate
 xcuserdata/
+/build/
 .swiftpm/
 *.xcodeproj/project.xcworkspace/xcuserdata/
 *.xcuserdata/

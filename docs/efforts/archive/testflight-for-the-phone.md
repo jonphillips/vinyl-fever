@@ -4,7 +4,7 @@ Status: Ready
 Summary: Updates to the iPhone companion today need Xcode and the phone close by. The house `testflight` script gets a mode for apps without CloudKit, and Vinyl Fever gets what that script needs (CI, version keys, a `testflight.conf`), so Jon can ship `main` to the phone from anywhere with one tap.
 
 Related: M20 *Before S1's gate* (TestFlight) · jon-platform `docs/ios/testflight.md`,
-`docs/ios/drift-control.md`, ADR-0012 (release on request) · [Efforts index](README.md)
+`docs/ios/drift-control.md`, ADR-0012 (release on request) · [Efforts index](../README.md)
 
 Two PRs, in this order (jon-platform `docs/agent-collaboration.md` § *Dispatches whose code lands in
 jon-platform*):
@@ -44,6 +44,9 @@ Nothing about its data changes.
 
 ### PR 1 — jon-platform: `testflight` without CloudKit
 
+- **Explicit empty config values** (added in review, 2026-11-29). The parser also accepts
+  `EXTENSION_BUNDLE_IDS=` and `CLOUDKIT_CONTAINER=`, so a no-CloudKit app states both choices
+  explicitly. Shipped in jon-platform #204.
 - **A config with no CloudKit container.** `CLOUDKIT_CONTAINER` becomes optional. When it's empty,
   `SCHEMA_GATE` must be `0`. When it's set, `SCHEMA_GATE` must be `1`, as today. Any other
   combination dies with exit 10 and says which rule it broke. This isn't a bypass: the gate checks a
