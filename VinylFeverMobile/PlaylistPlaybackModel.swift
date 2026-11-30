@@ -192,7 +192,12 @@ final class PlaylistPlaybackModel {
       }
     }
     if activeRoute == .catchup {
-      let queueIDs = PlaylistCatchup.queueIDs(songs.map(\.id), startingAt: songID,
+      // A run started from an unplayed song stays among the unplayed songs, so the played
+      // section isn't queued behind them. A played row plays on through the played section.
+      let queueSource = catchupUnplayedIDs.flatMap { unplayed in
+        unplayed.contains(songID) ? songs.filter { unplayed.contains($0.id) } : nil
+      } ?? songs
+      let queueIDs = PlaylistCatchup.queueIDs(queueSource.map(\.id), startingAt: songID,
         limit: Self.catchupQueueLimit)
       let resolveStart = ContinuousClock.now
       await resolveCatchupSongs(queueIDs)

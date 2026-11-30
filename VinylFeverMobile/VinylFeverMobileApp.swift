@@ -254,7 +254,7 @@ private struct PlaylistHomeView: View {
         }
       }
     }
-    .onChange(of: catchupModel.displayedSongs.map(\.id)) { _, _ in
+    .onChange(of: [catchupModel.displayedSongs.map(\.id), catchupModel.unplayedSongs.map(\.id)]) { _, _ in
       if model.selection == .catchup {
         Task {
           await playbackModel.prepareCatchup(catchupModel.displayedSongs,

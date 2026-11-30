@@ -45,6 +45,38 @@ struct PlaylistPlaybackModelTests {
   }
 
   @Test @MainActor
+  func catchupFromAnUnplayedSongQueuesOnlyUnplayedSongs() async throws {
+    let clock = TestClock()
+    let database = try MobileDatabase.openInMemory()
+    let catchup = ["new-1", "new-2", "played-1", "played-2"].map {
+      PlaylistCatchupSong(id: $0, title: $0, artist: "Artist", album: nil, releaseDate: nil,
+        dateAdded: nil, sources: [])
+    }
+    let model = await withDependencies({ dependencies in
+      dependencies.continuousClock = clock
+      dependencies.mobileCacheDatabase = database
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.playlistMusicClient.catalogSongsByIDs = { ids in
+        try ids.map { try song($0, "Artist", id: $0) }
+      }
+      dependencies.playlistMusicClient.startSong = { _ in }
+      dependencies.playlistMusicClient.appendSongs = { _ in }
+    }) {
+      let model = PlaylistPlaybackModel()
+      await model.prepareCatchup(catchup, unplayedIDs: ["new-1", "new-2"])
+      return model
+    }
+    func queuedRun() throws -> [String] { try ShelfCache.loadCatchupRun(from: database).map(\.id) }
+
+    await model.playAllCatchup()
+    #expect(try queuedRun() == ["new-1", "new-2"])
+    await model.play("new-2")
+    #expect(try queuedRun() == ["new-2"])
+    await model.play("played-1")
+    #expect(try queuedRun() == ["played-1", "played-2"])
+  }
+
+  @Test @MainActor
   func playAllSkipsAnUnplayableFirstSong() async throws {
     let clock = TestClock()
     var queuedIDs: [String] = []

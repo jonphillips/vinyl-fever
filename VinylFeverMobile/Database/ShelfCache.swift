@@ -140,12 +140,13 @@ enum ShelfCache {
   }
 
   static func replaceCatchupRun(_ songs: [CatchupRunSong], to database: any DatabaseWriter) throws {
+    let rows = songs.enumerated().map {
+      CachedCatchupRunSong(position: $0.offset, id: $0.element.id, title: $0.element.title,
+        artist: $0.element.artist)
+    }
     try database.write { db in
       try CachedCatchupRunSong.delete().execute(db)
-      for (position, song) in songs.enumerated() {
-        try db.execute(sql: "INSERT INTO catchupRunSong (position, id, title, artist) VALUES (?, ?, ?, ?)",
-          arguments: [position, song.id, song.title, song.artist])
-      }
+      try CachedCatchupRunSong.insert { rows }.execute(db)
     }
   }
 
@@ -154,29 +155,26 @@ enum ShelfCache {
   }
 
   static func markCatchupPlayed(_ ids: [String], at date: Date, to database: any DatabaseWriter) throws {
+    let rows = Set(ids).sorted().map {
+      CachedCatchupPlayedMark(id: $0, markedAt: date.timeIntervalSince1970)
+    }
+    guard !rows.isEmpty else { return }
     try database.write { db in
-      let existing = Set(try CachedCatchupPlayedMark.all.fetchAll(db).map(\.id))
-      for id in Set(ids).subtracting(existing) {
-        try db.execute(sql: "INSERT INTO catchupPlayedMark (id, markedAt) VALUES (?, ?)",
-          arguments: [id, date.timeIntervalSince1970])
-      }
+      try CachedCatchupPlayedMark.insert { rows } onConflictDoUpdate: { _ in }.execute(db)
     }
   }
 
   static func removeCatchupPlayed(_ ids: [String], from database: any DatabaseWriter) throws {
+    let ids = Array(Set(ids))
     try database.write { db in
-      for id in Set(ids) {
-        try db.execute(sql: "DELETE FROM catchupPlayedMark WHERE id = ?", arguments: [id])
-      }
+      try CachedCatchupPlayedMark.where { $0.id.in(ids) }.delete().execute(db)
     }
   }
 
   static func pruneCatchupPlayed(keeping ids: Set<String>, in database: any DatabaseWriter) throws {
+    let ids = Array(ids)
     try database.write { db in
-      let existing = try CachedCatchupPlayedMark.all.fetchAll(db)
-      for mark in existing where !ids.contains(mark.id) {
-        try db.execute(sql: "DELETE FROM catchupPlayedMark WHERE id = ?", arguments: [mark.id])
-      }
+      try CachedCatchupPlayedMark.where { !$0.id.in(ids) }.delete().execute(db)
     }
   }
 

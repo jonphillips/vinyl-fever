@@ -137,6 +137,32 @@ struct PlaylistCatchupModelTests {
     #expect(model.playedIDs == ["c"])
   }
 
+  @Test @MainActor
+  func refreshPrunesMarksForSongsThatLeftCatchup() async throws {
+    let database = try MobileDatabase.openInMemory()
+    try ShelfCache.replaceCatchup([song("kept", "Kept"), song("heard", "Heard")], to: database)
+    try ShelfCache.markCatchupPlayed(["kept", "heard"], at: Date(timeIntervalSince1970: 1), to: database)
+    let model = withDependencies({ dependencies in
+      dependencies.mobileCacheDatabase = database
+      dependencies.date.now = Date(timeIntervalSince1970: 1_800_000_000)
+      dependencies.keepLibraryClient.isAuthorized = { true }
+      dependencies.keepLibraryClient.libraryPlaylists = { [] }
+      dependencies.keepLibraryClient.readRoles = { nil }
+      dependencies.playlistListeningLogClient.read = { _, _ in [] }
+      dependencies.playlistCatchupFolderClient.read = {
+        TrackedPlaylistFolderRead(snapshots: [snapshot([snapshotSong("kept", "Kept")])],
+          unreadableFileCount: 0, totalFileCount: 1)
+      }
+    }) { PlaylistCatchupModel() }
+
+    model.loadCache()
+    #expect(model.playedIDs == ["kept", "heard"])
+    await model.refresh()
+    #expect(model.playedIDs == ["kept"])
+    #expect(try ShelfCache.loadCatchupPlayedIDs(from: database) == ["kept"])
+    #expect(model.playedSongs.map(\.id) == ["kept"])
+  }
+
   private func song(_ id: String, _ title: String, sources: [String] = ["Tracked"]) -> PlaylistCatchupSong {
     PlaylistCatchupSong(id: id, title: title, artist: "Artist", album: nil,
       releaseDate: nil, dateAdded: nil, sources: sources)
