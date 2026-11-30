@@ -1,5 +1,11 @@
 # Done log
 
+## 2026-11-29 — The phone updates from TestFlight (`effort/testflight-for-the-phone`)
+
+- **Result:** Adds a no-CloudKit iPhone TestFlight configuration, versioned build metadata, CI, focused lint, and setup instructions.
+- **Verification:** Ran against bcd935b (pushed to origin/effort/testflight-for-the-phone). Passed: swift test --package-path VinylFeverCore; swift test --package-path VinylFeverListening; xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation test; xcodebuild -scheme VinylFeverMobile -destination generic/platform=iOS Simulator -skipMacroValidation build; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation test; swift test --package-path VinylFeverNotes. Failed: none. Package, macOS, iOS, and performance suites passed. SwiftLint 0.65.1 passed; 0.63.3 was unavailable locally. testflight --dry-run stopped at configuration validation because the installed jon-platform script rejects the empty EXTENSION_BUNDLE_IDS required here; origin/main remains CloudKit-only and the prerequisite PR is missing.
+- **Owed:** testflight-for-the-phone's device gate, in [device-passes.md](device-passes.md).
+
 ## 2026-11-29 — Catchup starts from one song (`effort/catchup-starts-from-one-song`)
 
 - **Result:** Catchup starts Music with the selected song alone, then fills Up Next in cancellable batches with single-song fallback and a visible note for skipped starts. The Siri intent uses the same playback path.

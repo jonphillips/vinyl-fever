@@ -4,7 +4,7 @@ Status: Ready
 Summary: Updates to the iPhone companion today need Xcode and the phone close by. The house `testflight` script gets a mode for apps without CloudKit, and Vinyl Fever gets what that script needs (CI, version keys, a `testflight.conf`), so Jon can ship `main` to the phone from anywhere with one tap.
 
 Related: M20 *Before S1's gate* (TestFlight) · jon-platform `docs/ios/testflight.md`,
-`docs/ios/drift-control.md`, ADR-0012 (release on request) · [Efforts index](README.md)
+`docs/ios/drift-control.md`, ADR-0012 (release on request) · [Efforts index](../README.md)
 
 Two PRs, in this order (jon-platform `docs/agent-collaboration.md` § *Dispatches whose code lands in
 jon-platform*):
