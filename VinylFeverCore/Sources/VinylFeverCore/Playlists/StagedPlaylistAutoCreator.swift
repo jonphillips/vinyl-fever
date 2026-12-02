@@ -12,8 +12,8 @@ public struct StagedPlaylistRouteClient: Sendable {
   }
 
   public static let liveValue = Self { host, recordedAt in
-    let root = FileManager.default.homeDirectoryForCurrentUser
-      .appending(path: "Library/Mobile Documents/com~apple~CloudDocs/Vinyl Fever/Taste Intelligence/recommendations", directoryHint: .isDirectory)
+    let root = VinylFeverListeningPaths.iCloudRoot
+      .appending(path: "Taste Intelligence/recommendations", directoryHint: .isDirectory)
     guard FileManager.default.fileExists(atPath: root.path(percentEncoded: false)) else { return nil }
     let files = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
       .filter { $0.pathExtension == "jsonl" }.sorted { $0.lastPathComponent < $1.lastPathComponent }

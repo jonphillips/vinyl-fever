@@ -3,7 +3,7 @@
 Status: Ready
 Summary: Everything Vinyl Fever writes to iCloud Drive (Backups, Listening, Probes, Taste Intelligence) moves from the top-level *Vinyl Fever* folder to `jon-platform/Vinyl Fever/`, with the path named once instead of seven times. The architect moves the folder on the mini at deploy. No schema, sync, or sharing change.
 
-**Implements:** jon-platform [ADR-0013](../../../jon-platform/docs/adr/0013-one-jon-platform-folder-in-icloud-drive.md)
+**Implements:** jon-platform [ADR-0013](../../../../jon-platform/docs/adr/0013-one-jon-platform-folder-in-icloud-drive.md)
 Rollout step 3, per D5 and D6. Read the ADR first. Fit Happens and Yes Chef went first. They are iOS apps with
 migration code; Vinyl Fever is the simpler case. Its Mac writers change one path, and the existing folder moves
 by hand, once.

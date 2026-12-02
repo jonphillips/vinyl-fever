@@ -9,7 +9,7 @@ CarPlay.
 ## One-time setup
 
 1. Run `scripts/setup-mac --role chat --apply` on the chat Mac. This creates the empty
-   `iCloud Drive/Vinyl Fever/Taste Intelligence/notes.jsonl` file if it is missing. Shortcuts
+   `iCloud Drive/jon-platform/Vinyl Fever/Taste Intelligence/notes.jsonl` file if it is missing. Shortcuts
    cannot reliably create a `.jsonl` file itself.
 2. In Shortcuts, create a shortcut named **Music Feedback**.
 3. Add **Get Current Song**. If its title is empty, run **Recognize Music** and use that result
@@ -20,7 +20,7 @@ CarPlay.
    `artist`, `album`, `playCount`, `releaseDate`, `duration`, `note`, `source`, and `device`.
    Set `source` to `current-song` or `shazam` to show which identification path found it.
 6. Use **Get Text from Input** on the Dictionary, then **Append to Text File** at
-   `iCloud Drive/Vinyl Fever/Taste Intelligence/notes.jsonl`, with **Make New Line** enabled.
+   `iCloud Drive/jon-platform/Vinyl Fever/Taste Intelligence/notes.jsonl`, with **Make New Line** enabled.
 
 Shortcuts writes one JSON object per line. The reader accepts UTF-8, a missing final newline,
 blank lines, and iCloud conflict copies such as `notes 2.jsonl`. It ignores an incomplete final

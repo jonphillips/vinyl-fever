@@ -48,7 +48,7 @@ enum ProbeBookmarkError: LocalizedError {
 
   var errorDescription: String? {
     switch self {
-    case .folderNotSelected: "Choose the Vinyl Fever folder first."
+    case .folderNotSelected: "Choose jon-platform → Vinyl Fever first."
     case .accessRefused: "Folder access was refused. Choose the folder again."
     }
   }

@@ -72,10 +72,9 @@ func shouldRunDailyBackup(in context: DependencyContext) -> Bool {
 }
 
 private func runDailyBackup() {
-  let home = FileManager.default.homeDirectoryForCurrentUser
   let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
   let dailyRoot = DailyBackup.dailyRoot(in: support)
-  let iCloudRoot = home.appending(path: "Library/Mobile Documents/com~apple~CloudDocs/Vinyl Fever", directoryHint: .isDirectory)
+  let iCloudRoot = VinylFeverListeningPaths.iCloudRoot
   let input = DailyBackupInput(
     databaseURL: VinylFeverDatabase.liveDatabaseURL,
     dailyRoot: dailyRoot,

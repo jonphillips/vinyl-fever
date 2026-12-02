@@ -130,7 +130,7 @@ explains its choices. Vinyl Fever checks novelty, keeps history, and measures ou
 Music.app ──snapshot v2 (laptop)──▶ tracks + every playlist's members + disliked   (derived)
                 │ diff vs previous snapshot
                 ▼
-   iCloud Drive / Vinyl Fever /
+   iCloud Drive / jon-platform / Vinyl Fever /
      Listening/   (M13 log: starts, every device)
      Curation/    playlist adds/removals, favorite/dislike changes      (append-only)
      Exposure/    weekly New Music contents, saved by the mini via API  (append-only)
@@ -321,7 +321,7 @@ and AppleScript against Music.app.
 *The shortcut is now named Music Feedback (2026-10-25). These results are kept as recorded.*
 
 Jon built **VF Note** in Shortcuts. It writes one JSON object per line to
-`iCloud Drive/Vinyl Fever/Taste Intelligence/notes.jsonl`, next to `Listening/`.
+`iCloud Drive/jon-platform/Vinyl Fever/Taste Intelligence/notes.jsonl`, next to `Listening/`.
 
 **Format `vf-taste-note` v1** (one line; key order isn't fixed):
 
@@ -396,7 +396,7 @@ Jon built **VF Note** in Shortcuts. It writes one JSON object per line to
    VF Note. It covers CarPlay, Siri, and the Action button with nothing to build or maintain,
    and it never writes to Apple Music, so Vinyl Fever's "propose, never write" rule is
    untouched.
-4. **Append-only JSONL in the iCloud Drive Vinyl Fever folder** for the curation, exposure, and
+4. **Append-only JSONL in the iCloud Drive `jon-platform/Vinyl Fever/` folder** for the curation, exposure, and
    feedback logs, as for listening (M13 Decision 1): `vf-mcp` reads them with no app running.
    `playlist-roles.json` lives there too, so the mini and `vf-mcp` can read it.
 5. **The mini saves New Music weekly** through the API rather than relying on laptop snapshots.

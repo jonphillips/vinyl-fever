@@ -242,6 +242,8 @@ if has_role build; then
   else result failed "Vinyl Fever installed" build-mac "run setup-mac --apply"; fi
 fi
 
+vinyl_fever_icloud_root="$HOME/Library/Mobile Documents/iCloud~com~jonphillips~platform/Documents/Vinyl Fever"
+
 if has_role chat; then
   mcp_tunnel="$platform_root/scripts/mcp-tunnel"
   if [[ ! -x "$mcp_tunnel" ]]; then
@@ -349,7 +351,7 @@ EOF
     result passed "Codex MCP server entry" chat-host "added"
   else result failed "Codex MCP server entry" chat-host "run setup-mac --apply"; fi
 
-  taste_root="$HOME/Library/Mobile Documents/com~apple~CloudDocs/Vinyl Fever/Taste Intelligence"
+  taste_root="$vinyl_fever_icloud_root/Taste Intelligence"
   taste_notes="$taste_root/notes.jsonl"
   if [[ -f "$taste_notes" ]]; then
     result passed "Music Feedback file" chat-host
@@ -384,7 +386,7 @@ if has_role poll; then
       "run: sudo pmset -a sleep 0; sudo pmset -a autorestart 1"
   fi
 
-  listening_root="$HOME/Library/Mobile Documents/com~apple~CloudDocs/Vinyl Fever/Listening"
+  listening_root="$vinyl_fever_icloud_root/Listening"
   poll_host="$(scutil --get ComputerName 2>/dev/null || hostname -s)"
   lease_host="$(plutil -extract host raw -o - "$listening_root/lease.json" 2>/dev/null || true)"
   latest_fetch="$(find "$listening_root/fetches" -type f -name '*.jsonl' -exec stat -f '%m' {} + 2>/dev/null | sort -nr | head -n 1)"

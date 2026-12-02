@@ -1,6 +1,7 @@
 import Dependencies
 import DependenciesMacros
 import Foundation
+import VinylFeverListening
 
 @DependencyClient
 public struct PlaylistRolesStore: Sendable {
@@ -18,8 +19,8 @@ extension PlaylistRolesStore: TestDependencyKey {
 
 extension PlaylistRolesStore: DependencyKey {
   public static var liveValue: Self {
-    let url = FileManager.default.homeDirectoryForCurrentUser
-      .appending(path: "Library/Mobile Documents/com~apple~CloudDocs/Vinyl Fever/Taste Intelligence/playlist-roles.json")
+    let url = VinylFeverListeningPaths.iCloudRoot
+      .appending(path: "Taste Intelligence/playlist-roles.json")
     return Self(
       read: {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }

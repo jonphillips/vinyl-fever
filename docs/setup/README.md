@@ -163,7 +163,7 @@ Apple-silicon Mac. A new Mac mini needs Vinyl Fever, not the separate poller app
    General → **Login Items**.
    The LaunchAgent's `WatchPaths` inbox path is set for Jon's account; update it in
    `VinylFeverListeningAgent.plist` before installing under a different macOS username.
-7. On any Mac, confirm a `baseline` record in iCloud Drive → Vinyl Fever → Listening →
+7. On any Mac, confirm a `baseline` record in iCloud Drive → jon-platform → Vinyl Fever → Listening →
    `fetches/<poller-id>/`. The next hourly fetches should be `none` or `plays`.
 8. Turn off polling on the previous Mac. The lease already moved, so its runs write nothing, but
    turning it off unregisters its agent.
@@ -183,9 +183,9 @@ Vinyl Fever makes one daily set after the listening poll and at app launch. A se
 only after it appears in both locations:
 
 - On this Mac: `~/Library/Application Support/VinylFever/Backups/Daily/<yyyy-MM-dd>/`
-- In iCloud Drive: `Vinyl Fever/Backups/<host>/VinylFever-<yyyy-MM-dd>.sqlite` (database only)
+- In iCloud Drive: `jon-platform/Vinyl Fever/Backups/<host>/VinylFever-<yyyy-MM-dd>.sqlite` (database only)
 
-The local set contains `VinylFever.sqlite`, files from iCloud Drive's `Vinyl Fever/` folder
+The local set contains `VinylFever.sqlite`, files from iCloud Drive's `jon-platform/Vinyl Fever/` folder
 (except `Backups/` and `.DS_Store`), the processed playlist inbox, and `manifest.json`. The
 manifest records each file's size and SHA-256, plus line counts for JSONL logs. Unchanged files
 share storage with the previous set through hard links. Settings → Backups shows the newest set,

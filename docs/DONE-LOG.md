@@ -1,5 +1,11 @@
 # Done log
 
+## 2026-12-02 — Vinyl Fever iCloud Drive folder moves under jon-platform (`effort/vinyl-fever-s-icloud-drive-folde`)
+
+- **Result:** Centralized the Mac iCloud root under jon-platform/Vinyl Fever, updated every Mac writer, setup-mac, the iPhone folder prompt, and live setup guidance. Added the ordered mini deployment runbook to PR #230.
+- **Verification:** Ran against 0954c14 (pushed to origin/effort/vinyl-fever-s-icloud-drive-folde). Passed: xcodebuild -scheme VF Listening Poller -destination generic/platform=macOS -skipMacroValidation CODE_SIGNING_ALLOWED=NO build; swift test --package-path VinylFeverCore; swift test --package-path VinylFeverListening; xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation test; xcodebuild -scheme VinylFeverMobile -destination generic/platform=iOS Simulator -skipMacroValidation build; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation test; swift test --package-path VinylFeverNotes. Failed: xcodebuild -scheme VF Listening Poller -destination platform=macOS -skipMacroValidation build (exit 65); xcodebuild -scheme VinylFeverListeningPoller -destination platform=macOS -skipMacroValidation build (exit 65). The poller also built for generic macOS with code signing disabled. Its signed build cannot run on this Mac because the local development profile omits this Mac certificate and device UDID.
+- **Owed:** shared-icloud-folder Dispatch 1's device gate, in [device-passes.md](device-passes.md).
+
 ## 2026-11-30 — Catchup remembers where you left off (`effort/catchup-remembers-where-you-left-off`)
 
 - **Result:** The iPhone now stores Catchup playback runs and device-local played marks, moves played songs to a separate section, and excludes them from Play All and Siri playback.

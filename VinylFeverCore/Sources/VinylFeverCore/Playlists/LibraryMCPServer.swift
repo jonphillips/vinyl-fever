@@ -313,13 +313,13 @@ private actor LibraryMCPContext {
     )
   }
   static var defaultListeningRootURL: URL {
-    URL(fileURLWithPath: NSHomeDirectory())
-      .appending(path: "Library/Mobile Documents/com~apple~CloudDocs/Vinyl Fever/Listening", directoryHint: .isDirectory)
+    VinylFeverListeningPaths.iCloudRoot
+      .appending(path: "Listening", directoryHint: .isDirectory)
   }
 
   static var defaultTasteRootURL: URL {
-    FileManager.default.homeDirectoryForCurrentUser
-      .appending(path: "Library/Mobile Documents/com~apple~CloudDocs/Vinyl Fever/Taste Intelligence", directoryHint: .isDirectory)
+    VinylFeverListeningPaths.iCloudRoot
+      .appending(path: "Taste Intelligence", directoryHint: .isDirectory)
   }
 
   func playlistData() throws -> (LibrarySnapshot, PlaylistRoles, PlaylistIndex, Date, ArtistIdentity) {
