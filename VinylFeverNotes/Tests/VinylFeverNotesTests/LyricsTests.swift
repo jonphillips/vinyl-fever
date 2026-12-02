@@ -42,6 +42,7 @@ struct LyricsTests {
       syncedLyrics: "[00:01]Words")
     #expect(LyricsMatch.best([syncedFar, syncedNear], title: "Song", artist: "Artist",
       duration: 100)?.id == 3)
+    #expect(LyricsMatch.best([syncedFar], title: "Song", artist: "Artist", duration: 100)?.id == 2)
     let synced = LRCLIBRecord(id: 4, trackName: "Song", artistName: "Artist", duration: 100,
       syncedLyrics: "[00:01]Words")
     #expect(LyricsMatch.best([plain, synced], title: "Song", artist: "Artist", duration: 100)?.id == 4)

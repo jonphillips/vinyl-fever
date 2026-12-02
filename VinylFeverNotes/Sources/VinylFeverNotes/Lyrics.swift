@@ -74,7 +74,7 @@ public enum LyricsMatch {
     let key = ListeningTextNormalizer.trackKey(artist: artist, title: title)
     return records.filter { record in
       guard ListeningTextNormalizer.trackKey(artist: record.artistName, title: record.trackName) == key,
-        hasLyrics(record) else { return false }
+        record.hasLyrics else { return false }
       return duration.map { abs(record.duration - $0) <= 2 } ?? true
     }.sorted { lhs, rhs in
       let lhsRank = hasText(lhs.syncedLyrics) ? 0 : hasText(lhs.plainLyrics) ? 1 : 2
@@ -84,12 +84,15 @@ public enum LyricsMatch {
     }.first
   }
 
-  private static func hasLyrics(_ record: LRCLIBRecord) -> Bool {
-    record.instrumental || hasText(record.syncedLyrics) || hasText(record.plainLyrics)
-  }
-
-  private static func hasText(_ value: String?) -> Bool {
+  static func hasText(_ value: String?) -> Bool {
     guard let value else { return false }
     return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+}
+
+extension LRCLIBRecord {
+  /// Synced or plain lyrics with text, or marked instrumental. A record with none is a miss.
+  public var hasLyrics: Bool {
+    instrumental || LyricsMatch.hasText(syncedLyrics) || LyricsMatch.hasText(plainLyrics)
   }
 }

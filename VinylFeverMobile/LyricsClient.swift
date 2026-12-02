@@ -44,7 +44,7 @@ private enum LyricsClientKey: DependencyKey {
     guard let http = response.1 as? HTTPURLResponse else { throw URLError(.badServerResponse) }
     guard (200..<300).contains(http.statusCode) else { throw HTTPStatusError(status: http.statusCode) }
     let record = try JSONDecoder().decode(LRCLIBRecord.self, from: response.0)
-    return hasLyrics(record) ? record : nil
+    return record.hasLyrics ? record : nil
   }
 
   private static func search(_ query: LyricsQuery, session: URLSession) async throws -> LRCLIBRecord? {
@@ -57,7 +57,7 @@ private enum LyricsClientKey: DependencyKey {
     }
     let records = try JSONDecoder().decode([LRCLIBRecord].self, from: data)
     guard let record = LyricsMatch.best(records, title: query.title, artist: query.artist, duration: query.duration),
-      hasLyrics(record) else { return nil }
+      record.hasLyrics else { return nil }
     return record
   }
 
@@ -80,15 +80,6 @@ private enum LyricsClientKey: DependencyKey {
       if http.statusCode == 404 { throw HTTPStatusError(status: 404) }
       return (data, response)
     }
-  }
-
-  private static func hasLyrics(_ record: LRCLIBRecord) -> Bool {
-    record.instrumental || hasText(record.syncedLyrics) || hasText(record.plainLyrics)
-  }
-
-  private static func hasText(_ value: String?) -> Bool {
-    guard let value else { return false }
-    return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
   private static func retryDelay(_ value: String?) -> TimeInterval {
