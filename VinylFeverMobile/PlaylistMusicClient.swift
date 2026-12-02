@@ -7,6 +7,10 @@ import VinylFeverNotes
 
 struct NowPlayingItem: Equatable, Sendable {
   var song: FeedbackSong
+  var album: String? = nil
+  var catalogID: String? = nil
+  var catalogURL: URL? = nil
+  var duration: TimeInterval? = nil
   var artwork: Artwork?
   var isPlaying: Bool
 }
@@ -16,6 +20,7 @@ struct PlaylistMusicClient: Sendable {
   var isAuthorized: @MainActor @Sendable () -> Bool = { false }
   var hasCurrentEntry: @MainActor @Sendable () -> Bool = { false }
   var playbackTime: @MainActor @Sendable () -> TimeInterval = { 0 }
+  var seek: @MainActor @Sendable (TimeInterval) -> Void
   var currentEntry: @MainActor @Sendable () -> AsyncStream<FeedbackSong?> = {
     AsyncStream { $0.finish() }
   }
@@ -48,6 +53,7 @@ private enum PlaylistMusicClientKey: DependencyKey {
     isAuthorized: { MusicAuthorization.currentStatus == .authorized },
     hasCurrentEntry: { SystemMusicPlayer.shared.queue.currentEntry != nil },
     playbackTime: { SystemMusicPlayer.shared.playbackTime },
+    seek: { time in SystemMusicPlayer.shared.playbackTime = time },
     currentEntry: {
       AsyncStream { continuation in
         let queue = SystemMusicPlayer.shared.queue
@@ -83,7 +89,13 @@ private enum PlaylistMusicClientKey: DependencyKey {
             } else {
               artist = entry.subtitle ?? ""
             }
-            return NowPlayingItem(song: FeedbackSong(title: entry.title, artist: artist),
+            let song: Song?
+            if case let .song(value)? = entry.item { song = value } else { song = nil }
+            return NowPlayingItem(song: FeedbackSong(title: entry.title, artist: artist,
+              album: song?.albumTitle, catalogID: song?.id.rawValue,
+              duration: song?.duration.map { "\(Int($0.rounded()))" }),
+              album: song?.albumTitle, catalogID: song?.id.rawValue, catalogURL: song?.url,
+              duration: song?.duration,
               artwork: entry.artwork, isPlaying: player.state.playbackStatus == .playing)
           }
           let firstItem = currentItem()

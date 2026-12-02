@@ -5,29 +5,75 @@ import Observation
 @MainActor
 @Observable
 final class NowPlayingModel {
+  enum Destination: Hashable, Identifiable {
+    case player
+    var id: Self { self }
+  }
+
   private(set) var isAuthorized = false
   private(set) var item: NowPlayingItem?
   private(set) var errorMessage: String?
+  var destination: Destination?
+  private(set) var elapsedTime: TimeInterval = 0
 
   @ObservationIgnored @Dependency(\.playlistMusicClient) private var client
   @ObservationIgnored @Dependency(\.continuousClock) private var clock
   private var errorTask: Task<Void, Never>?
   private var errorID = UUID()
 
+  var isPlayerOpen: Bool { destination == .player }
+
+  func openPlayer() {
+    guard item != nil else { return }
+    destination = .player
+    elapsedTime = max(0, client.playbackTime())
+  }
+
+  func closePlayer() { destination = nil }
+
+  func pollPlaybackTime() async {
+    guard isPlayerOpen else { return }
+    while !Task.isCancelled, isPlayerOpen {
+      elapsedTime = max(0, client.playbackTime())
+      do {
+        try await clock.sleep(for: .milliseconds(500))
+      } catch {
+        return
+      }
+    }
+  }
+
+  var scrubberDuration: TimeInterval? {
+    guard let duration = item?.duration, duration.isFinite, duration > 0 else { return nil }
+    return duration
+  }
+
+  func seek(to time: TimeInterval) {
+    guard let duration = scrubberDuration else { return }
+    let clamped = min(max(time, 0), duration)
+    elapsedTime = clamped
+    client.seek(clamped)
+  }
+
   func refreshAuthorization() {
     let wasAuthorized = isAuthorized
     isAuthorized = client.isAuthorized()
-    if wasAuthorized && !isAuthorized { item = nil }
+    if wasAuthorized && !isAuthorized {
+      item = nil
+      destination = nil
+    }
   }
 
   func observe() async {
     refreshAuthorization()
     guard isAuthorized else {
       item = nil
+      destination = nil
       return
     }
     for await item in client.nowPlaying() {
       self.item = item
+      if item == nil { destination = nil }
     }
   }
 

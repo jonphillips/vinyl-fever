@@ -86,8 +86,68 @@ struct NowPlayingModelTests {
     #expect(model.errorMessage == nil)
   }
 
-  private func item(isPlaying: Bool) -> NowPlayingItem {
-    NowPlayingItem(song: FeedbackSong(title: "Song", artist: "Artist"), artwork: nil,
+  @Test @MainActor
+  func playerOpensPollsAndClampsSeeking() async {
+    let clock = TestClock()
+    var playbackTime: TimeInterval = 12
+    var playbackReads = 0
+    var seeks: [TimeInterval] = []
+    let model = withDependencies({ dependencies in
+      dependencies.continuousClock = clock
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.playlistMusicClient.nowPlaying = { stream(item(isPlaying: true, duration: 90)) }
+      dependencies.playlistMusicClient.playbackTime = { playbackReads += 1; return playbackTime }
+      dependencies.playlistMusicClient.seek = { seeks.append($0) }
+    }) { NowPlayingModel() }
+    await model.observe()
+    model.openPlayer()
+    #expect(model.destination == .player)
+    #expect(model.elapsedTime == 12)
+    model.seek(to: -5)
+    model.seek(to: 120)
+    #expect(seeks == [0, 90])
+    #expect(model.scrubberDuration == 90)
+    let poll = Task { await model.pollPlaybackTime() }
+    await Task.yield()
+    playbackTime = 18
+    await clock.advance(by: .milliseconds(500))
+    #expect(model.elapsedTime == 18)
+    let readsBeforeClose = playbackReads
+    model.closePlayer()
+    await clock.advance(by: .milliseconds(500))
+    await poll.value
+    #expect(playbackReads == readsBeforeClose)
+  }
+
+  @Test @MainActor
+  func aNilStreamValueClosesTheOpenPlayer() async {
+    let streams = NowPlayingStreamSequence([[item(isPlaying: true)], [nil]])
+    let model = withDependencies({ dependencies in
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.playlistMusicClient.nowPlaying = { streams.next() }
+    }) { NowPlayingModel() }
+    await model.observe()
+    model.openPlayer()
+    #expect(model.destination == .player)
+    await model.observe()
+    #expect(model.item == nil)
+    #expect(model.destination == nil)
+  }
+
+  @Test @MainActor
+  func noDurationHidesScrubber() async {
+    let model = withDependencies({ dependencies in
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.playlistMusicClient.nowPlaying = { stream(item(isPlaying: true)) }
+    }) { NowPlayingModel() }
+    await model.observe()
+    model.openPlayer()
+    #expect(model.destination == .player)
+    #expect(model.scrubberDuration == nil)
+  }
+
+  private func item(isPlaying: Bool, duration: TimeInterval? = nil) -> NowPlayingItem {
+    NowPlayingItem(song: FeedbackSong(title: "Song", artist: "Artist"), duration: duration, artwork: nil,
       isPlaying: isPlaying)
   }
 
@@ -99,4 +159,19 @@ struct NowPlayingModelTests {
   }
 
   private enum TestError: Error { case failed }
+}
+
+@MainActor
+private final class NowPlayingStreamSequence {
+  private var streams: [[NowPlayingItem?]]
+
+  init(_ streams: [[NowPlayingItem?]]) { self.streams = streams }
+
+  func next() -> AsyncStream<NowPlayingItem?> {
+    let values = streams.removeFirst()
+    return AsyncStream<NowPlayingItem?> { continuation in
+      values.forEach { value in continuation.yield(value) }
+      continuation.finish()
+    }
+  }
 }

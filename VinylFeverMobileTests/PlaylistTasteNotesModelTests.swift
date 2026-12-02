@@ -112,6 +112,21 @@ struct PlaylistTasteNotesModelTests {
   }
 
   @Test @MainActor
+  func nowPlayingNoteUsesNowPlayingSourceAndCatalogID() async throws {
+    let saved = TasteNoteCapture()
+    let model = withDependencies({ dependencies in
+      dependencies.date.now = Date(timeIntervalSince1970: 100)
+      dependencies.playlistTasteNotesClient.deviceName = { "Test iPhone" }
+      dependencies.playlistTasteNotesClient.save = { note, _ in await saved.store(note) }
+    }) { PlaylistTasteNotesModel() }
+    model.nowPlayingNoteButtonTapped(FeedbackSong(title: "Song", artist: "Artist", catalogID: "123"))
+    model.draft = "A live note."
+    await model.save()
+    #expect(await saved.value?.source == "now-playing")
+    #expect(await saved.value?.catalogID == "123")
+  }
+
+  @Test @MainActor
   func emptyAndCancelTextWriteNothing() async {
     let saveCount = SaveCounter()
     let model = withDependencies({ dependencies in
@@ -231,6 +246,11 @@ struct PlaylistTasteNotesModelTests {
 private actor SaveCounter {
   private(set) var value = 0
   func increment() { value += 1 }
+}
+
+private actor TasteNoteCapture {
+  private(set) var value: TasteNote?
+  func store(_ note: TasteNote) { value = note }
 }
 
 private actor TasteNotesReadGate {

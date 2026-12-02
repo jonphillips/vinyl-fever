@@ -1,5 +1,11 @@
 # Done log
 
+## 2026-12-02 — The phone’s full-screen player, with lyrics (`effort/the-phone-s-full-screen-player-w`)
+
+- **Result:** Added the full-screen SystemMusicPlayer remote with seeking, volume, AirPlay, Note, and Why This Song, plus on-demand LRCLIB lyrics with synced scrolling and Music fallback.
+- **Verification:** Ran against 3d621c0 (pushed to origin/effort/the-phone-s-full-screen-player-w). Passed: xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation test; xcodebuild -scheme VinylFeverMobile -destination generic/platform=iOS Simulator -skipMacroValidation build; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation test; swift test --package-path VinylFeverCore; swift test --package-path VinylFeverNotes; swift test --package-path VinylFeverListening. Failed: none. 139 iPhone simulator tests, 90 VinylFeverNotes tests, 57 VinylFeverListening tests, 354 VinylFeverCore tests, and 105 Mac app tests passed; iOS simulator build and Mac app build passed.
+- **Owed:** M26 S1 + S2's device gate, in [device-passes.md](device-passes.md).
+
 ## 2026-12-02 — Vinyl Fever iCloud Drive folder moves under jon-platform (`effort/vinyl-fever-s-icloud-drive-folde`)
 
 - **Result:** Centralized the Mac iCloud root under jon-platform/Vinyl Fever, updated every Mac writer, setup-mac, the iPhone folder prompt, and live setup guidance. Added the ordered mini deployment runbook to PR #230.
