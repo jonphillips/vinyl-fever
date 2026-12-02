@@ -126,7 +126,10 @@ private final class ListeningPollerSettingsModel {
   }
 
   var folderPath: String {
-    "~/Library/Mobile Documents/iCloud~com~jonphillips~platform/Documents/Vinyl Fever/Listening/"
+    let path = VinylFeverListeningPaths.iCloudRoot
+      .appendingPathComponent("Listening", isDirectory: true).path
+    let homePath = FileManager.default.homeDirectoryForCurrentUser.path
+    return "~\(path.dropFirst(homePath.count))/"
   }
 
   func authorize() async {
