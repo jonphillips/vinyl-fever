@@ -8,7 +8,7 @@ jon-platform `docs/ios/ui-and-platforms.md` (§ Controls) apply. Where this doc 
 conflict, stop and flag it.*
 
 Status: Dispatched
-Summary: S1 turns the now-playing bar into the door to a full-screen player with artwork, a scrubber, transport, volume, AirPlay, and Note and Why This Song buttons; S2 adds lyrics from LRCLIB, time-synced when LRCLIB has timings, with an "Open in Music" fallback; S3 adds Up Next with shuffle and repeat.
+Summary: S1 turns the now-playing bar into the door to a full-screen player with artwork, a scrubber, transport, volume, AirPlay, and Note and Why This Song buttons; S2 adds lyrics from LRCLIB, time-synced when LRCLIB has timings, with an "Open in Music" fallback; S3 adds an Up Next panel with shuffle and repeat, and points to Music for the queue itself.
 
 Jon asked for this on 2026-12-02: "How close can we get to Apple Music, the fullscreen player. Can
 I Airplay from it? Can I see lyrics?" He chose LRCLIB for lyrics the same day. This supersedes the
@@ -248,35 +248,38 @@ Each completing PR advances `NEXT_UP.md`. Neither waits on Jon's gates.
     6. Note, for the record, how many of a New Music Weekly's songs had synced lyrics, plain
        lyrics, or none. That tells us whether LRCLIB covers new releases well enough.
 
-- [ ] **S3 — Up Next.**
+- [ ] **S3 — Up Next.** (Amended 2026-12-02, Decision 7: `SystemMusicPlayer` can't read Music's
+  queue, so there's no list.)
   - **What it shows.** The bottom-right Up Next button (`list.bullet`) swaps the artwork area for
-    the queue, as Lyrics does, and the two are exclusive.
+    the Up Next panel, as Lyrics does, and the two are exclusive. The button shows filled while
+    the panel is on.
     - A header with **Shuffle** (`shuffle`) and **Repeat** (`repeat`, and `repeat.1` for one)
       toggles, reading and setting `SystemMusicPlayer.shared.state.shuffleMode` and
-      `.repeatMode`. Repeat cycles off → all → one → off, as in Music.
-    - Then the entries after the current one, from `SystemMusicPlayer.shared.queue.entries`, with
-      a 40-point artwork, title, and subtitle. Tapping one plays it: set
-      `queue.currentEntry` to it, the same as a tap in Music's Up Next.
-  - **If Music won't show us the queue.** If `queue.entries` holds only the current entry while
-    Music has more queued, the list shows "Music doesn't share its queue with other apps. Open
-    Music to see Up Next." and an Open in Music button, and shuffle and repeat still work. The PR
-    says which happened on the simulator, if it can tell, and the gate settles it on a device.
-  - **Client fields:** `upNext: @MainActor @Sendable () -> [QueueEntry]` (a small value type with
-    id, title, subtitle, artwork), `playEntry: @MainActor @Sendable (String) async throws -> Void`,
-    and getters and setters for shuffle and repeat as two small enums of our own, so tests don't
-    need MusicKit types. Up Next refreshes from the existing `nowPlaying` stream's changes.
+      `.repeatMode`. Shuffle on is `.songs`. Repeat cycles off → all → one → off, as in Music.
+      Each toggle shows filled when on.
+    - Under it, centered and secondary: "Music doesn't share its queue with other apps. Open
+      Music to see Up Next." and an **Open in Music** button, the same one Lyrics uses.
+  - **Why there's no list.** In the iOS 27.2 SDK, `SystemMusicPlayer.Queue` has `currentEntry`
+    and `insert`, but no `entries`. Only `ApplicationMusicPlayer` has one, and Decision 2 keeps
+    Music as the player. MediaPlayer's `systemMusicPlayer` can't read the queue either (Decision 7).
+  - **Client fields:** getters and setters for shuffle and repeat, as two small enums of our own
+    (`MusicShuffleMode`, `MusicRepeatMode`), so tests don't need MusicKit types. No `upNext`,
+    `playEntry`, or `QueueEntry`.
+  - **Refreshing.** The model reads shuffle and repeat when the panel opens and again after each
+    tap, so it shows what Music holds even if the set didn't take. Keep the `nowPlaying` stream's
+    duplicate check: the panel doesn't need the stream.
   - **DoD:**
-    - model tests: the list excludes the current entry and keeps queue order; tapping an entry
-      calls `playEntry` with its ID; repeat cycles off → all → one → off; shuffle toggles; an
-      empty list with a current entry shows the "doesn't share" message.
+    - model tests: opening Up Next reads shuffle and repeat from the client; shuffle toggles and
+      calls the setter; repeat cycles off → all → one → off through the setter; the panel shows
+      what the getter returns after a tap (a stub that ignores the set leaves it unchanged);
+      Lyrics and Up Next are exclusive.
     - The iOS build and tests pass, and the Mac app builds.
   - **Gate** (iPhone, after install):
-    1. Start a Vinyl Fever playlist from its third song. Open Up Next: the songs after it are
-       listed in order. If the "doesn't share" message shows instead, record that, and steps 2–3
-       are moot.
-    2. Tap the fifth entry: Music plays it, and the list now starts after it.
-    3. Turn shuffle on: Music's own player shows shuffle on, and the list reorders. Turn it off.
-    4. Cycle repeat to one: Music shows repeat-one. Cycle back to off.
+    1. Play a Vinyl Fever playlist. Open the player and tap Up Next: the header and the
+       explanation show. Open in Music opens Music.
+    2. Turn shuffle on: Music's own player shows shuffle on. Turn it off.
+    3. Cycle repeat to one: Music shows repeat-one. Cycle back to off.
+    4. Turn shuffle on in Music, come back, and reopen Up Next: the toggle shows it on.
 
 ## Out of scope — with destinations
 
@@ -292,6 +295,9 @@ Each completing PR advances `NEXT_UP.md`. Neither waits on Jon's gates.
   It stays in `open-questions.md`.
 - **Motion artwork, Dolby Atmos and lossless badges, and Music's animated backgrounds.** → Not
   planned. They're Apple's assets, or not in MusicKit.
+- **A list in Up Next.** → If Apple adds `entries` to `SystemMusicPlayer.Queue`. Until then the
+  only way is a mirror of what Vinyl Fever queued, and that goes wrong as soon as Music shuffles
+  or Jon edits the queue in Music (Decision 7).
 - **Lyrics in Music Feedback or the chat** ("what's this line about?"). → A separate idea, if Jon
   wants it once lyrics are in the player.
 
@@ -319,3 +325,11 @@ Added 2026-12-02 with M26. Merging this plan PR approves them.
    `Lrclib-App-Id` registered by Jon.
 6. **Lyrics replace the artwork, as in Music (architect, 2026-12-02).** It's where Jon already
    looks, and it keeps the transport under his thumb while he reads.
+7. **Up Next has no list (architect, 2026-12-02, from the executor's question on #233).**
+   `SystemMusicPlayer` can't read Music's queue: in the iOS 27.2 SDK its `Queue` has no `entries`,
+   and MediaPlayer's `systemMusicPlayer` has no item list either. Two ways round it were
+   rejected. `ApplicationMusicPlayer` breaks Decision 2. Mirroring what Vinyl Fever queued would
+   mean tracking four ways playback starts (a playlist, Catchup with its background appends, the
+   intents, and Play Next). It would also show a wrong list once Music shuffles or Jon edits the
+   queue in Music. A wrong list is worse than none. So S3 ships shuffle, repeat, and the
+   explanation with Open in Music.
