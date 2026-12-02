@@ -126,7 +126,7 @@ private final class ListeningPollerSettingsModel {
   }
 
   var folderPath: String {
-    "~/Library/Mobile Documents/com~apple~CloudDocs/Vinyl Fever/Listening/"
+    "~/Library/Mobile Documents/iCloud~com~jonphillips~platform/Documents/Vinyl Fever/Listening/"
   }
 
   func authorize() async {

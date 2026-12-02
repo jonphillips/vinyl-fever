@@ -2,6 +2,7 @@ import Dependencies
 import DependenciesMacros
 import Foundation
 import VinylFeverNotes
+import VinylFeverListening
 
 @DependencyClient
 public struct PlaylistCreationClient: Sendable {
@@ -15,8 +16,8 @@ extension PlaylistCreationClient: TestDependencyKey {
 
 extension PlaylistCreationClient: DependencyKey {
   public static var liveValue: Self {
-    let root = FileManager.default.homeDirectoryForCurrentUser
-      .appending(path: "Library/Mobile Documents/com~apple~CloudDocs/Vinyl Fever/Taste Intelligence/playlist-creations", directoryHint: .isDirectory)
+    let root = VinylFeverListeningPaths.iCloudRoot
+      .appending(path: "Taste Intelligence/playlist-creations", directoryHint: .isDirectory)
     return live(root: root)
   }
 }

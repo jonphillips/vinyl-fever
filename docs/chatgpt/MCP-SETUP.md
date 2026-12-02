@@ -9,7 +9,7 @@ Vinyl Fever bundles the `vf-mcp` stdio helper at:
 Use the resolved path shown in **Settings → Chat Access (MCP)** if the app is installed elsewhere.
 The helper reads `~/Library/Application Support/VinylFever/LibrarySnapshot/library-snapshot.json`
 and stages playlist proposals in `~/Library/Application Support/VinylFever/PlaylistInbox/`. It reads
-listening history from `iCloud Drive/Vinyl Fever/Listening/` when polling has been set up.
+listening history from `iCloud Drive/jon-platform/Vinyl Fever/Listening/` when polling has been set up.
 Only Create in Vinyl Fever writes a playlist to Apple Music.
 
 For ChatGPT, connect the Secure MCP Tunnel and install the `Vinyl Fever` plugin. The tunnel ID and the per-Mac steps for a new or replacement Mac are in [Setting up a Mac](../setup/README.md#chat-host). The

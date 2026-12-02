@@ -54,15 +54,15 @@ Shazam.
 - **The packages are macOS-only today.** `VinylFeverCore` declares `.macOS(.v26)`, and
   `VinylFeverListening` `.macOS(.v15)`. `TasteNotesCodec` is in Core, which imports neither
   AppKit nor ScriptingBridge. There's no iOS target in `project.yml`.
-- **The notes folder isn't in an app container.** `Vinyl Fever/Taste Intelligence/` is in the
-  root of Jon's iCloud Drive. A sandboxed iOS app can write there only with access Jon grants
+- **The notes folder isn't in an app container.** `jon-platform/Vinyl Fever/Taste Intelligence/`
+  is in Jon's iCloud Drive. A sandboxed iOS app can write there only with access Jon grants
   once, through the folder picker, kept as a security-scoped bookmark.
 - **The Mac app's App ID, `com.jonphillips.vinylfever`, already has MusicKit,** and the Mac app
   is authorized against it.
 
 ## S0 results (architect, 2026-10-29)
 
-From #154 and #155, and 11 probe lines in `Vinyl Fever/Probes/` (iPad 5, iPhone 6), with
+From #154 and #155, and 11 probe lines in `jon-platform/Vinyl Fever/Probes/` (iPad 5, iPhone 6), with
 Jon's account of each run.
 
 - **The player is the source to trust.** `SystemMusicPlayer.shared` named the song Jon was
@@ -119,11 +119,11 @@ S1. **Dispatch 3: S2** ("Why this song?"; Jon's device gate). Jon moved it ahead
   - **The target.** Add `VinylFeverMobile` to `project.yml`. It's a SwiftUI app for iPhone and
     iPad (iOS and iPadOS 27), with the bundle ID `com.jonphillips.VinylFever` (Decision 4) and the
     MusicKit capability. It starts with one setup screen:
-    - **Grant folder access…** opens the folder picker. Jon picks `iCloud Drive/Vinyl Fever`, and
+    - **Grant folder access…** opens the folder picker. Jon picks `iCloud Drive/jon-platform/Vinyl Fever`, and
       the app keeps a security-scoped bookmark to it.
     - It shows the MusicKit authorization status, with a button to request it.
   - **The probe intent,** "Vinyl Fever Probe", is exposed through `AppShortcutsProvider`. Each
-    run appends one JSON line to `Vinyl Fever/Probes/m20-s0-<device>.jsonl` through the bookmark,
+    run appends one JSON line to `jon-platform/Vinyl Fever/Probes/m20-s0-<device>.jsonl` through the bookmark,
     with file coordination. The file name doesn't start with `notes`, so nothing reads it as a
     note. Each line records:
     - the time, the device, and how the intent was started, where the intent can tell;
@@ -186,7 +186,7 @@ S1. **Dispatch 3: S2** ("Why this song?"; Jon's device gate). Jon moved it ahead
     5. **Empty or "Cancel" writes nothing,** and Siri says so. This is the guard Decision 16
        asked the shortcut for, built in.
     6. **Keep the evidence.** After each run that writes a note, append the run's snapshot to
-       `Vinyl Fever/Probes/feedback-<device>.jsonl`: S0's probe line, plus the stale reason (or
+       `jon-platform/Vinyl Fever/Probes/feedback-<device>.jsonl`: S0's probe line, plus the stale reason (or
        none), the choices offered, and the song saved. The file name doesn't start with
        `notes`. If the rule misjudges a song, this file shows what the player and recently
        played said.
@@ -315,7 +315,7 @@ S1. **Dispatch 3: S2** ("Why this song?"; Jon's device gate). Jon moved it ahead
        The `request` isn't spoken (Decision 13). The date is in the device's time zone, with the
        year only when it isn't this year.
     6. **Keep the evidence.** After each run that reaches an answer, append one line to
-       `Vinyl Fever/Probes/why-<device>.jsonl`: S0's probe line, plus the stale reason (or none),
+       `jon-platform/Vinyl Fever/Probes/why-<device>.jsonl`: S0's probe line, plus the stale reason (or none),
        the choices offered, the song asked about, the answer's kind, the batch's `recordedAt`
        and `playlist` when found, and how many ledger files were read and unreadable. The file
        name doesn't start with `notes`. If a live version or a remaster misses, this file shows

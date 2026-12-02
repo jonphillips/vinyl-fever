@@ -11,8 +11,8 @@ extension ListeningStore {
     let localFolder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("VinylFever", isDirectory: true)
       .appendingPathComponent("Listening", isDirectory: true)
-    let iCloudFolder = URL(fileURLWithPath: NSHomeDirectory())
-      .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/Vinyl Fever/Listening", isDirectory: true)
+    let iCloudFolder = VinylFeverListeningPaths.iCloudRoot
+      .appendingPathComponent("Listening", isDirectory: true)
     return live(iCloudFolder: iCloudFolder, localFolder: localFolder)
   }
 

@@ -1,5 +1,6 @@
 import Foundation
 import VinylFeverCore
+import VinylFeverListening
 
 extension LibrarySnapshotStore {
   static var liveValue: Self {
@@ -7,8 +8,8 @@ extension LibrarySnapshotStore {
       0
     ]
     .appending(path: "VinylFever/LibrarySnapshot/library-snapshot.json")
-    let mirrorURL = FileManager.default.homeDirectoryForCurrentUser
-      .appending(path: "Library/Mobile Documents/com~apple~CloudDocs/Vinyl Fever/Taste Intelligence/artist-aliases.json")
+    let mirrorURL = VinylFeverListeningPaths.iCloudRoot
+      .appending(path: "Taste Intelligence/artist-aliases.json")
     return live(fileURL: fileURL, mirrorURL: mirrorURL)
   }
 
