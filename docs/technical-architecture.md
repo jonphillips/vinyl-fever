@@ -85,7 +85,7 @@ Per-feature tier targeting and no-key behavior:
 
 - MusicKit gives third-party apps no lyrics, so the phone's player reads them from
   LRCLIB (`https://lrclib.net`), a free, open lyrics database with no key or account
-  ([M26](milestones/M26-full-screen-player.md) S2). Only the phone calls it, and only
+  ([M26](milestones/archive/M26-full-screen-player.md) S2). Only the phone calls it, and only
   when Jon turns lyrics on.
 - A request carries the song's title, artist, album, and duration, and a `User-Agent`
   naming Vinyl Fever and its version. Nothing else about Jon or the device. Honor

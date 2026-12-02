@@ -33,7 +33,7 @@ Related source material:
 - [Done listening, and taste that travels (M23)](milestones/archive/M23-done-listening.md)
 - [The phone finishes what the chat starts (M24)](milestones/archive/M24-phone-finishes-playlists.md)
 - [Weekly triage on the phone: New Music Weekly, Playlist Catchup, and auto-create (M25)](milestones/archive/M25-weekly-triage.md)
-- [The phone's full-screen player, with lyrics (M26)](milestones/M26-full-screen-player.md)
+- [The phone's full-screen player, with lyrics (M26)](milestones/archive/M26-full-screen-player.md)
 - [reference/MusicWorkbench_Codex_Handoff.md](reference/MusicWorkbench_Codex_Handoff.md)
 - [reference/apple_music_library_strategy.md](reference/apple_music_library_strategy.md)
 - [reference/duplicate-detection-strategy.md](reference/duplicate-detection-strategy.md)

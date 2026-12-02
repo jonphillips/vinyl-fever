@@ -3,7 +3,7 @@
 *Tapping the now-playing bar opens a full-screen player modelled on Apple Music's: big artwork, a
 scrubber, transport, volume, AirPlay, time-synced lyrics from LRCLIB, and Up Next. It also carries
 the two buttons Music can't have, Note and Why This Song. Rules in
-[../technical-architecture.md](../technical-architecture.md), jon-platform `AGENTS.md`, and
+[../technical-architecture.md](../../technical-architecture.md), jon-platform `AGENTS.md`, and
 jon-platform `docs/ios/ui-and-platforms.md` (§ Controls) apply. Where this doc and those
 conflict, stop and flag it.*
 
@@ -248,7 +248,7 @@ Each completing PR advances `NEXT_UP.md`. Neither waits on Jon's gates.
     6. Note, for the record, how many of a New Music Weekly's songs had synced lyrics, plain
        lyrics, or none. That tells us whether LRCLIB covers new releases well enough.
 
-- [ ] **S3 — Up Next.** (Amended 2026-12-02, Decision 7: `SystemMusicPlayer` can't read Music's
+- [x] **S3 — Up Next.** (Amended 2026-12-02, Decision 7: `SystemMusicPlayer` can't read Music's
   queue, so there's no list.)
   - **What it shows.** The bottom-right Up Next button (`list.bullet`) swaps the artwork area for
     the Up Next panel, as Lyrics does, and the two are exclusive. The button shows filled while
