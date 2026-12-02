@@ -34,6 +34,7 @@ final class PlaylistKeepModel {
 
   @ObservationIgnored
   @Dependency(\.keepLibraryClient) private var client
+  @ObservationIgnored @Dependency(\.networkPathClient) private var network
   private var cachedEditablePlaylists: [KeepLibraryPlaylist]?
   private var cachedRoles: PlaylistRoles?
   private var didReadRoles = false
@@ -70,6 +71,10 @@ final class PlaylistKeepModel {
     errorMessage = nil
     isLoading = true
     defer { isLoading = false }
+    guard network.isOnline() else {
+      errorMessage = "Keeping needs a connection. Try again when you're back online."
+      return
+    }
     do {
       if cachedEditablePlaylists == nil { cachedEditablePlaylists = try await client.editablePlaylists() }
       if !didReadRoles {
@@ -99,7 +104,9 @@ final class PlaylistKeepModel {
       }
       playlists = rows
     } catch {
-      if let playlistFailure = error as? KeepPlaylistTracksReadError {
+      if !network.isOnline() {
+        errorMessage = "Keeping needs a connection. Try again when you're back online."
+      } else if let playlistFailure = error as? KeepPlaylistTracksReadError {
         errorMessage = "\(playlistFailure.name): \(playlistFailure.underlying.localizedDescription)"
       } else {
         errorMessage = error.localizedDescription
@@ -109,6 +116,10 @@ final class PlaylistKeepModel {
 
   func save() async {
     guard let request, !isSaving else { return }
+    guard network.isOnline() else {
+      errorMessage = "Keeping needs a connection. Try again when you're back online."
+      return
+    }
     isSaving = true
     defer { isSaving = false }
     errorMessage = nil
@@ -133,7 +144,9 @@ final class PlaylistKeepModel {
         failures.append("\(playlist.name): \(error.localizedDescription)")
       }
     }
-    errorMessage = failures.isEmpty ? nil : failures.joined(separator: "\n")
+    errorMessage = !network.isOnline()
+      ? "Keeping needs a connection. Try again when you're back online."
+      : failures.isEmpty ? nil : failures.joined(separator: "\n")
     if failures.isEmpty { destination = nil }
   }
 

@@ -134,6 +134,7 @@ final class PlaylistCreateModel {
   @ObservationIgnored @Dependency(\.keepLibraryClient) private var library
   @ObservationIgnored @Dependency(\.playlistCreateSupportClient) private var support
   @ObservationIgnored @Dependency(\.date.now) private var now
+  @ObservationIgnored @Dependency(\.networkPathClient) private var network
 
   var unresolvedChoiceCount: Int {
     rows.filter { if case .ambiguous = $0.status { return $0.choice == nil && !$0.isSkipped }; return false }.count
@@ -166,6 +167,10 @@ final class PlaylistCreateModel {
     playlistName = nil
     rows = []
     gate = nil
+    guard network.isOnline() else {
+      setGate("Creating a playlist needs a connection.", for: playlist)
+      return
+    }
     isResolving = true
     defer { isResolving = false }
 
@@ -175,7 +180,10 @@ final class PlaylistCreateModel {
     guard granted else { setGate("Allow Apple Music access in Settings to create this playlist.", for: playlist); return }
     let subscription: AppleMusicSubscriptionStatus
     do { subscription = try await appleMusic.subscriptionStatus() }
-    catch { setGate(error.localizedDescription, for: playlist); return }
+    catch {
+      setGate(network.isOnline() ? error.localizedDescription : "Creating a playlist needs a connection.", for: playlist)
+      return
+    }
     guard subscription.canPlayCatalogContent else {
       setGate("An Apple Music subscription is needed to create this playlist.", for: playlist); return
     }
@@ -189,7 +197,10 @@ final class PlaylistCreateModel {
     let creationEvents: [PlaylistCreationEvent]
     let support = self.support
     do { creationEvents = try await Task.detached { try support.readCreations().events }.value }
-    catch { setGate(error.localizedDescription, for: playlist); return }
+    catch {
+      setGate(network.isOnline() ? error.localizedDescription : "Creating a playlist needs a connection.", for: playlist)
+      return
+    }
     let key = PlaylistCreationsCodec.batchKey(host: playlist.batch.host, recordedAt: playlist.batch.recordedAt)
     if let event = PlaylistCreationsCodec.latestEvents(creationEvents)[key], event.kind == .created {
       setGate("Already created on \(event.writerName).", for: playlist); return
@@ -227,6 +238,10 @@ final class PlaylistCreateModel {
 
   func create() async {
     guard canCreate, let playlist, let name = playlistName, !isCreating else { return }
+    guard network.isOnline() else {
+      setOutcome(playlist, error: "Creating a playlist needs a connection.")
+      return
+    }
     isCreating = true
     defer { isCreating = false }
     outcome = nil
@@ -234,7 +249,10 @@ final class PlaylistCreateModel {
       if try await library.libraryPlaylists().contains(where: { $0.name == name }) {
         setOutcome(playlist, error: "Already in Music"); return
       }
-    } catch { setOutcome(playlist, error: error.localizedDescription); return }
+    } catch {
+      setOutcome(playlist, error: network.isOnline() ? error.localizedDescription : "Creating a playlist needs a connection.")
+      return
+    }
 
     let resolved = rows.filter { duplicateOf($0) == nil }.compactMap(\.resolvedCandidate)
     let references = resolved.map { PlaylistSongReference(id: $0.id, source: $0.source) }
@@ -256,7 +274,9 @@ final class PlaylistCreateModel {
         message: successText(name, actual: partial.createdPlaylist.trackCount, requested: references.count,
           skippedCount: allSkipped.count), skipped: allSkipped, recordError: recordError, error: nil)
       destination = nil
-    } catch { setOutcome(playlist, error: error.localizedDescription) }
+    } catch {
+      setOutcome(playlist, error: network.isOnline() ? error.localizedDescription : "Creating a playlist needs a connection.")
+    }
   }
 
   private func resolve(_ playlist: PlaylistShelfPlaylist, identity: ArtistIdentity, isPreS3: Bool) async {

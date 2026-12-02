@@ -5,6 +5,19 @@ import VinylFeverNotes
 
 struct LyricsModelTests {
   @Test @MainActor
+  func uncachedLyricsShowConnectionRequirementOffline() async {
+    let model = withDependencies({ dependencies in
+      dependencies.networkPathClient.isOnline = { false }
+    }) { LyricsModel() }
+    let item = NowPlayingItem(song: FeedbackSong(title: "Song", artist: "Artist"), isPlaying: true)
+
+    await model.load(for: item)
+
+    #expect(model.state == .failed("Lyrics need a connection."))
+    #expect(!model.isLoadingVisible)
+  }
+
+  @Test @MainActor
   func cachesFoundAndNotFoundResults() async {
     let calls = LyricsCallCounter()
     let clock = TestClock()

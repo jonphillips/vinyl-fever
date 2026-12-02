@@ -7,6 +7,20 @@ import VinylFeverNotes
 
 struct PlaylistKeepModelTests {
   @Test @MainActor
+  func offlineKeepExplainsConnectionRequirementWithoutSaving() async throws {
+    let model = withDependencies({ dependencies in
+      dependencies.keepLibraryClient.isAuthorized = { true }
+      dependencies.networkPathClient.isOnline = { false }
+    }) { PlaylistKeepModel() }
+
+    await model.keepButtonTapped(for: shelfSong(), resolvedSong: try song(id: "catalog"))
+    await model.save()
+
+    #expect(model.playlists.isEmpty)
+    #expect(model.errorMessage == "Keeping needs a connection. Try again when you're back online.")
+  }
+
+  @Test @MainActor
   func savesCatalogAndLibraryReferencesToCheckedPlaylists() async throws {
     for (id, expected) in [("catalog-id", PlaylistSongSource.catalog), ("i.library-id", .libraryUpload)] {
       let appended = AppendRecorder()

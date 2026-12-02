@@ -7,6 +7,24 @@ import VinylFeverNotes
 
 struct PlaylistPlaybackModelTests {
   @Test @MainActor
+  func catchupDoesNotResolveOrPlayWhileOffline() async {
+    let catchup = [PlaylistCatchupSong(id: "catalog-a", title: "A", artist: "Artist",
+      album: nil, releaseDate: nil, dateAdded: nil, sources: ["One"])]
+    let model = withDependencies({ dependencies in
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.networkPathClient.isOnline = { false }
+    }) { PlaylistPlaybackModel() }
+
+    await model.prepareCatchup(catchup)
+    await model.playAllCatchup()
+
+    #expect(model.resolvedSongs.isEmpty)
+    #expect(model.notFoundSongIDs.isEmpty)
+    #expect(model.errorMessage == PlaylistPlaybackModel.offlinePlaybackMessage)
+    #expect(!model.isPreparingPlayback)
+  }
+
+  @Test @MainActor
   func catchupStartsWithOnlyThePreparedStartingSong() async throws {
     let clock = TestClock()
     let database = try MobileDatabase.openInMemory()

@@ -7,6 +7,20 @@ import VinylFeverNotes
 
 struct PlaylistCreateModelTests {
   @Test @MainActor
+  func offlineCreationStopsBeforeAuthorizationOrMatching() async {
+    let batch = playlist()
+    let model = withDependencies({ dependencies in
+      dependencies.networkPathClient.isOnline = { false }
+    }) { PlaylistCreateModel() }
+
+    await model.createButtonTapped(batch)
+
+    #expect(model.gate(for: batch.id) == "Creating a playlist needs a connection.")
+    #expect(model.rows.isEmpty)
+    #expect(model.destination == nil)
+  }
+
+  @Test @MainActor
   func subscriptionAndSyncLibraryGatesRunBeforeMatching() async {
     for subscription in [AppleMusicSubscriptionStatus(canPlayCatalogContent: false, hasCloudLibraryEnabled: true),
       AppleMusicSubscriptionStatus(canPlayCatalogContent: true, hasCloudLibraryEnabled: false)] {

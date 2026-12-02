@@ -19,6 +19,7 @@ struct VinylFeverMobileApp: App {
   @State private var reviewsModel: PlaylistReviewsModel
   @State private var createModel: PlaylistCreateModel
   @State private var catchupModel: PlaylistCatchupModel
+  @State private var connectivityModel: ConnectivityModel
 
   init() {
     MobileDatabase.prepareDefaultDependencies()
@@ -36,13 +37,15 @@ struct VinylFeverMobileApp: App {
     _reviewsModel = State(initialValue: PlaylistReviewsModel())
     _createModel = State(initialValue: PlaylistCreateModel())
     _catchupModel = State(initialValue: PlaylistCatchupModel())
+    _connectivityModel = State(initialValue: ConnectivityModel())
   }
 
   var body: some Scene {
     WindowGroup {
       PlaylistHomeView(model: shelfModel, playbackModel: playbackModel, nowPlayingModel: nowPlayingModel,
         keepModel: keepModel, notesModel: notesModel, progressModel: progressModel,
-        reviewsModel: reviewsModel, createModel: createModel, catchupModel: catchupModel)
+        reviewsModel: reviewsModel, createModel: createModel, catchupModel: catchupModel,
+        connectivityModel: connectivityModel)
     }
   }
 }
@@ -60,6 +63,7 @@ private struct PlaylistHomeView: View {
   @Bindable var reviewsModel: PlaylistReviewsModel
   @Bindable var createModel: PlaylistCreateModel
   @Bindable var catchupModel: PlaylistCatchupModel
+  let connectivityModel: ConnectivityModel
 
   private var selectedPlaylist: PlaylistShelfPlaylist? {
     guard case let .playlist(id) = model.selection else { return nil }
@@ -146,6 +150,7 @@ private struct PlaylistHomeView: View {
       Group {
         if model.selection == .catchup {
           PlaylistCatchupDetailView(model: catchupModel, playbackModel: playbackModel,
+            connectivityModel: connectivityModel,
             keepModel: keepModel, notesModel: notesModel)
         } else if let playlist = selectedPlaylist {
           let weeklyPresentation = playlist.batch.kind == "new-music-weekly"
@@ -158,7 +163,8 @@ private struct PlaylistHomeView: View {
             archiveStatus: model.archiveStatusText(for: playlist),
             hasUnreadableFiles: model.hasUnreadableFiles || notesModel.hasUnreadableFiles ||
               progressModel.hasUnreadableListeningLog || reviewsModel.hasUnreadableFiles,
-            playbackModel: playbackModel, keepModel: keepModel, notesModel: notesModel,
+            playbackModel: playbackModel, connectivityModel: connectivityModel,
+            keepModel: keepModel, notesModel: notesModel,
             progressModel: progressModel, reviewsModel: reviewsModel, createModel: createModel,
             creationStatusText: model.creationStatusText(for: playlist)) {
             await model.refresh()
@@ -237,6 +243,7 @@ private struct PlaylistHomeView: View {
       if horizontalSizeClass == .regular { model.selectFirstPlaylistIfNeeded() }
     }
     .task { await playbackModel.observeCurrentEntry() }
+    .task { await connectivityModel.observe() }
     .task { await catchupModel.observeCurrentEntry() }
     .task(id: nowPlayingModel.isAuthorized) { await nowPlayingModel.observe() }
     .onChange(of: scenePhase) { _, phase in
@@ -256,6 +263,19 @@ private struct PlaylistHomeView: View {
         }
       }
     }
+    .onChange(of: connectivityModel.isOnline) { wasOnline, isOnline in
+      guard !wasOnline, isOnline else { return }
+      Task {
+        playbackModel.clearOfflinePlaybackError()
+        if catchupModel.needsRefreshWhenOnline {
+          await catchupModel.refresh(currentWeeklyTrackKeys: model.weeklyTrackKeys)
+        }
+        if model.selection == .catchup {
+          await playbackModel.prepareCatchup(catchupModel.displayedSongs,
+            unplayedIDs: Set(catchupModel.unplayedSongs.map(\.id)))
+        }
+      }
+    }
     .onChange(of: [catchupModel.displayedSongs.map(\.id), catchupModel.unplayedSongs.map(\.id)]) { _, _ in
       if model.selection == .catchup {
         Task {
@@ -270,6 +290,7 @@ private struct PlaylistHomeView: View {
 private struct PlaylistCatchupDetailView: View {
   @Bindable var model: PlaylistCatchupModel
   let playbackModel: PlaylistPlaybackModel
+  let connectivityModel: ConnectivityModel
   let keepModel: PlaylistKeepModel
   let notesModel: PlaylistTasteNotesModel
 
@@ -306,11 +327,21 @@ private struct PlaylistCatchupDetailView: View {
             }
             .buttonStyle(.bordered)
           }
-          if let error = model.errorMessage {
-            Text(error).font(.callout).foregroundStyle(.secondary)
-          }
-          if let error = playbackModel.errorMessage {
+          if !connectivityModel.isOnline {
+            Label("Offline · showing what this iPhone saved", systemImage: "wifi.slash")
+              .font(.callout).foregroundStyle(.secondary)
+            if let error = playbackModel.errorMessage, error == PlaylistPlaybackModel.offlinePlaybackMessage {
+              Text(error).font(.callout).foregroundStyle(.secondary)
+            }
+          } else if let error = model.errorMessage, error == playbackModel.errorMessage {
             Text(error).font(.callout).foregroundStyle(.red)
+          } else {
+            if let error = model.errorMessage {
+              Text(error).font(.callout).foregroundStyle(.secondary)
+            }
+            if let error = playbackModel.errorMessage {
+              Text(error).font(.callout).foregroundStyle(.red)
+            }
           }
         }
         ForEach(Array(model.unplayedSongs.enumerated()), id: \.element.id) { index, song in
@@ -482,6 +513,7 @@ private struct PlaylistDetailView: View {
   let archiveStatus: String?
   let hasUnreadableFiles: Bool
   let playbackModel: PlaylistPlaybackModel
+  let connectivityModel: ConnectivityModel
   let keepModel: PlaylistKeepModel
   let notesModel: PlaylistTasteNotesModel
   let progressModel: PlaylistProgressModel
@@ -680,7 +712,8 @@ private struct PlaylistDetailView: View {
             .disabled(reviewsModel.isSaving)
           }
           if let errorMessage = playbackModel.errorMessage {
-            Text(errorMessage).font(.callout).foregroundStyle(.red)
+            Text(errorMessage).font(.callout)
+              .foregroundStyle(connectivityModel.isOnline ? .red : .secondary)
           }
         }
 

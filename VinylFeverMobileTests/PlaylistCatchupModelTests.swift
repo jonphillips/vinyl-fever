@@ -6,6 +6,55 @@ import VinylFeverNotes
 
 struct PlaylistCatchupModelTests {
   @Test @MainActor
+  func offlineRefreshKeepsCachedCatchupAndRequestsRefreshWhenOnline() async throws {
+    let database = try MobileDatabase.openInMemory()
+    let cached = [song("cached", "Cached")]
+    try ShelfCache.replaceCatchup(cached, to: database)
+    let model = withDependencies({ dependencies in
+      dependencies.mobileCacheDatabase = database
+      dependencies.keepLibraryClient.isAuthorized = { true }
+      dependencies.networkPathClient.isOnline = { false }
+    }) { PlaylistCatchupModel() }
+
+    model.loadCache()
+    await model.refresh()
+
+    #expect(model.songs == cached)
+    #expect(model.sources == ["Tracked"])
+    #expect(model.errorMessage == nil)
+    #expect(!model.hasUnreadableFiles)
+    #expect(model.needsRefreshWhenOnline)
+  }
+
+  @Test @MainActor
+  func requestFailureAfterGoingOfflineKeepsCachedCatchupQuiet() async throws {
+    let database = try MobileDatabase.openInMemory()
+    let cached = [song("cached", "Cached")]
+    try ShelfCache.replaceCatchup(cached, to: database)
+    let network = MutableNetworkStatus(true)
+    let model = withDependencies({ dependencies in
+      dependencies.mobileCacheDatabase = database
+      dependencies.keepLibraryClient.isAuthorized = { true }
+      dependencies.keepLibraryClient.libraryPlaylists = {
+        network.set(false)
+        throw URLError(.networkConnectionLost)
+      }
+      dependencies.playlistCatchupFolderClient.read = {
+        TrackedPlaylistFolderRead(snapshots: [], unreadableFileCount: 0, totalFileCount: 0)
+      }
+      dependencies.networkPathClient.isOnline = { network.value }
+    }) { PlaylistCatchupModel() }
+
+    model.loadCache()
+    await model.refresh()
+
+    #expect(model.songs == cached)
+    #expect(model.errorMessage == nil)
+    #expect(!model.hasUnreadableFiles)
+    #expect(model.needsRefreshWhenOnline)
+  }
+
+  @Test @MainActor
   func cachedCatchupShowsBeforeFolderReadAndFreshRowsReplaceIt() async throws {
     let database = try MobileDatabase.openInMemory()
     let cached = [song("cached", "Cached"), song("cached-2", "Second cached")]
@@ -201,5 +250,24 @@ private actor CatchupFolderReadGate {
   func release(_ result: TrackedPlaylistFolderRead) {
     continuation?.resume(returning: result)
     continuation = nil
+  }
+}
+
+private final class MutableNetworkStatus: @unchecked Sendable {
+  private let lock = NSLock()
+  private var online: Bool
+
+  init(_ online: Bool) { self.online = online }
+
+  var value: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return online
+  }
+
+  func set(_ online: Bool) {
+    lock.lock()
+    self.online = online
+    lock.unlock()
   }
 }

@@ -20,6 +20,7 @@ struct PlayCatchupRunner: Sendable {
   private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.jonphillips.vinylfever.mobile",
     category: "playback")
   @Dependency(\.playlistMusicClient) private var musicClient
+  @Dependency(\.networkPathClient) private var network
   @Dependency(\.defaultDatabase) private var database
   private var loadCache: (@Sendable () throws -> [PlaylistCatchupSong])?
 
@@ -30,6 +31,9 @@ struct PlayCatchupRunner: Sendable {
   func run() async -> String {
     guard await musicClient.isAuthorized() else {
       return "Allow Apple Music in Vinyl Fever first."
+    }
+    guard network.isOnline() else {
+      return "You're offline, so Catchup can't play right now."
     }
     do {
       let cached: [PlaylistCatchupSong]
@@ -69,7 +73,7 @@ struct PlayCatchupRunner: Sendable {
         return message
       }
     } catch {
-      return error.localizedDescription
+      return network.isOnline() ? error.localizedDescription : "You're offline, so Catchup can't play right now."
     }
   }
 }

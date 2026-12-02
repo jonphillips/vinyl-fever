@@ -8,6 +8,19 @@ import VinylFeverNotes
 
 struct PlayCatchupIntentTests {
   @Test
+  func returnsOfflineDialogBeforeReadingOrResolvingCatchup() async throws {
+    let database = try MobileDatabase.openInMemory()
+    let message = await withDependencies({ dependencies in
+      dependencies.defaultDatabase = database
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.networkPathClient.isOnline = { false }
+    }) {
+      await PlayCatchupRunner(loadCache: { [catchupSong("a")] }).run()
+    }
+    #expect(message == "You're offline, so Catchup can't play right now.")
+  }
+
+  @Test
   func returnsAuthorizationDialog() async throws {
     let database = try MobileDatabase.openInMemory()
     let message = await withDependencies({ dependencies in

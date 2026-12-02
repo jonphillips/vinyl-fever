@@ -20,6 +20,7 @@ final class LyricsModel {
   private(set) var isLoadingVisible = false
   @ObservationIgnored @Dependency(\.lyricsClient) private var client
   @ObservationIgnored @Dependency(\.continuousClock) private var clock
+  @ObservationIgnored @Dependency(\.networkPathClient) private var network
   private var cache: [String: State] = [:]
   private var activeKey: String?
   private var requestID = UUID()
@@ -29,6 +30,11 @@ final class LyricsModel {
     let key = key(for: item)
     activeKey = key
     if let cached = cache[key] { isLoadingVisible = false; state = cached; return }
+    guard network.isOnline() else {
+      isLoadingVisible = false
+      state = .failed("Lyrics need a connection.")
+      return
+    }
     let id = UUID()
     requestID = id
     loadingDelayTask?.cancel()
@@ -64,7 +70,7 @@ final class LyricsModel {
       state = resolved
     } catch {
       guard requestID == id, activeKey == key else { return }
-      state = .failed(error.localizedDescription)
+      state = .failed(network.isOnline() ? error.localizedDescription : "Lyrics need a connection.")
     }
   }
 
