@@ -832,6 +832,7 @@ private struct FullScreenPlayerView: View {
   @State private var isScrubbing = false
   @State private var whyText: String?
   @State private var isAutoScrollPaused = false
+  @State private var isUpNextVisible = false
   @State private var resumeAutoScrollTask: Task<Void, Never>?
 
   private var item: NowPlayingItem? { model.item }
@@ -859,8 +860,9 @@ private struct FullScreenPlayerView: View {
               HStack(spacing: 36) {
                 artworkImage(item, size: min(geometry.size.height * 0.62, geometry.size.width * 0.42))
                 VStack(spacing: 18) {
-                  if lyricsModel.isVisible {
-                    lyricsContent(item).frame(maxWidth: .infinity, maxHeight: .infinity)
+                  if lyricsModel.isVisible || isUpNextVisible {
+                    playerPanel(item, size: min(geometry.size.height * 0.62, 420))
+                      .frame(maxWidth: .infinity, maxHeight: .infinity)
                   }
                   playerControls(item)
                 }
@@ -890,6 +892,9 @@ private struct FullScreenPlayerView: View {
           guard lyricsModel.isVisible else { return }
           await lyricsModel.load(for: item)
         }
+        .task(id: isUpNextVisible) {
+          if isUpNextVisible { model.refreshUpNext() }
+        }
         .onChange(of: model.elapsedTime) { _, time in if !isScrubbing { scrubberValue = time } }
         .onAppear { scrubberValue = model.elapsedTime }
         .onChange(of: model.item == nil) { _, gone in if gone { close() } }
@@ -906,10 +911,19 @@ private struct FullScreenPlayerView: View {
 
   @ViewBuilder
   private func artworkOrLyrics(_ item: NowPlayingItem, size: CGFloat) -> some View {
-    if lyricsModel.isVisible {
-      lyricsContent(item).frame(width: size, height: size)
+    if lyricsModel.isVisible || isUpNextVisible {
+      playerPanel(item, size: size).frame(width: size, height: size)
     } else {
       artworkImage(item, size: size)
+    }
+  }
+
+  @ViewBuilder
+  private func playerPanel(_ item: NowPlayingItem, size: CGFloat) -> some View {
+    if isUpNextVisible {
+      upNextContent(item).frame(maxWidth: .infinity, maxHeight: .infinity)
+    } else {
+      lyricsContent(item).frame(width: size, height: size)
     }
   }
 
@@ -943,7 +957,7 @@ private struct FullScreenPlayerView: View {
 
   private func titleRow(_ item: NowPlayingItem) -> some View {
     HStack(spacing: 14) {
-      if lyricsModel.isVisible {
+      if lyricsModel.isVisible || isUpNextVisible {
         Group {
           if let artwork = item.artwork {
             ArtworkImage(artwork, width: 42).frame(width: 42, height: 42)
@@ -1011,8 +1025,71 @@ private struct FullScreenPlayerView: View {
       Spacer()
       AirPlayPicker().frame(width: 54, height: 44)
       Spacer()
-      Color.clear.frame(width: 48, height: 44).accessibilityHidden(true)
+      Button { toggleUpNext() } label: {
+        Image(systemName: "list.bullet")
+          .frame(width: 48, height: 44)
+      }.accessibilityLabel(isUpNextVisible ? "Hide Up Next" : "Up Next")
     }
+  }
+
+  private func upNextContent(_ item: NowPlayingItem) -> some View {
+    VStack(spacing: 14) {
+      HStack {
+        Button { model.toggleShuffle() } label: {
+          Image(systemName: "shuffle")
+            .foregroundStyle(model.shuffleMode == .on ? Color.green : Color.white)
+            .frame(width: 44, height: 44)
+        }
+        .accessibilityLabel(model.shuffleMode == .on ? "Turn Shuffle off" : "Turn Shuffle on")
+        Spacer()
+        Text("Up Next").font(.headline)
+        Spacer()
+        Button { model.cycleRepeat() } label: {
+          Image(systemName: model.repeatMode == .one ? "repeat.1" : "repeat")
+            .foregroundStyle(model.repeatMode == .off ? Color.white : Color.green)
+            .frame(width: 44, height: 44)
+        }
+        .accessibilityLabel("Repeat \(model.repeatMode.accessibilityName)")
+      }
+      if model.upNextEntries.isEmpty {
+        VStack(spacing: 12) {
+          Text("Music doesn’t share its queue with other apps. Open Music to see Up Next.")
+            .multilineTextAlignment(.center)
+          Button("Open Music") {
+            if let url = URL(string: "music://") { openURL(url) }
+          }.buttonStyle(.bordered)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else {
+        ScrollView {
+          LazyVStack(spacing: 8) {
+            ForEach(model.upNextEntries) { entry in
+              Button { Task { await model.playQueueEntry(entry) } } label: {
+                HStack(spacing: 12) {
+                  if let artwork = entry.artwork {
+                    ArtworkImage(artwork, width: 40).frame(width: 40, height: 40)
+                      .clipShape(.rect(cornerRadius: 5))
+                  } else {
+                    Image(systemName: "music.note")
+                      .frame(width: 40, height: 40).background(.white.opacity(0.12), in: .rect(cornerRadius: 5))
+                  }
+                  VStack(alignment: .leading, spacing: 3) {
+                    Text(entry.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(entry.subtitle).font(.caption).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                  }
+                  Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+              .accessibilityLabel("Play \(entry.title) by \(entry.subtitle)")
+            }
+          }
+        }
+      }
+    }
+    .padding(.horizontal, 4)
+    .task(id: item.catalogID ?? item.song.id) { model.refreshUpNext() }
   }
 
   @ViewBuilder
@@ -1091,7 +1168,14 @@ private struct FullScreenPlayerView: View {
   }
 
   private func toggleLyrics() {
+    isUpNextVisible = false
     lyricsModel.isVisible.toggle()
+  }
+
+  private func toggleUpNext() {
+    isUpNextVisible.toggle()
+    if isUpNextVisible { lyricsModel.isVisible = false }
+    if isUpNextVisible { model.refreshUpNext() }
   }
 
   private func whyThisSongText(for song: FeedbackSong) -> String {
@@ -1127,6 +1211,16 @@ private struct VolumeSlider: UIViewRepresentable {
     return view
   }
   func updateUIView(_ uiView: MPVolumeView, context: Context) {}
+}
+
+private extension MusicRepeatMode {
+  var accessibilityName: String {
+    switch self {
+    case .off: "off"
+    case .all: "all"
+    case .one: "one"
+    }
+  }
 }
 
 private struct PlaylistSongView: View {

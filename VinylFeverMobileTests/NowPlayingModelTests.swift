@@ -146,6 +146,56 @@ struct NowPlayingModelTests {
     #expect(model.scrubberDuration == nil)
   }
 
+  @Test @MainActor
+  func upNextPreservesClientOrderAndPlaysSelectedEntry() async {
+    var played: [String] = []
+    let expected = [
+      QueueEntry(id: "next", title: "Next", subtitle: "Artist", artwork: nil),
+      QueueEntry(id: "later", title: "Later", subtitle: "Artist", artwork: nil)
+    ]
+    let model = withDependencies({ dependencies in
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.playlistMusicClient.nowPlaying = { stream(item(isPlaying: true)) }
+      dependencies.playlistMusicClient.upNext = { expected }
+      dependencies.playlistMusicClient.playEntry = { played.append($0) }
+    }) { NowPlayingModel() }
+    await model.observe()
+
+    #expect(model.upNextEntries == expected)
+    await model.playQueueEntry(expected[0])
+    #expect(played == ["next"])
+  }
+
+  @Test @MainActor
+  func shuffleTogglesAndRepeatCycles() async {
+    var shuffle: MusicShuffleMode = .off
+    var repeatMode: MusicRepeatMode = .off
+    let model = withDependencies({ dependencies in
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.playlistMusicClient.nowPlaying = { stream(item(isPlaying: true)) }
+      dependencies.playlistMusicClient.shuffleMode = { shuffle }
+      dependencies.playlistMusicClient.setShuffleMode = { shuffle = $0 }
+      dependencies.playlistMusicClient.repeatMode = { repeatMode }
+      dependencies.playlistMusicClient.setRepeatMode = { repeatMode = $0 }
+    }) { NowPlayingModel() }
+    await model.observe()
+
+    model.toggleShuffle()
+    #expect(shuffle == .on)
+    #expect(model.shuffleMode == .on)
+    model.toggleShuffle()
+    #expect(shuffle == .off)
+    model.cycleRepeat()
+    #expect(model.repeatMode == .all)
+    #expect(repeatMode == .all)
+    model.cycleRepeat()
+    #expect(model.repeatMode == .one)
+    #expect(repeatMode == .one)
+    model.cycleRepeat()
+    #expect(repeatMode == .off)
+    #expect(model.repeatMode == .off)
+  }
+
   private func item(isPlaying: Bool, duration: TimeInterval? = nil) -> NowPlayingItem {
     NowPlayingItem(song: FeedbackSong(title: "Song", artist: "Artist"), duration: duration, artwork: nil,
       isPlaying: isPlaying)

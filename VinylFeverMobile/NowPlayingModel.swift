@@ -15,6 +15,9 @@ final class NowPlayingModel {
   private(set) var errorMessage: String?
   var destination: Destination?
   private(set) var elapsedTime: TimeInterval = 0
+  private(set) var upNextEntries: [QueueEntry] = []
+  private(set) var shuffleMode: MusicShuffleMode = .off
+  private(set) var repeatMode: MusicRepeatMode = .off
 
   @ObservationIgnored @Dependency(\.playlistMusicClient) private var client
   @ObservationIgnored @Dependency(\.continuousClock) private var clock
@@ -55,6 +58,35 @@ final class NowPlayingModel {
     client.seek(clamped)
   }
 
+  func refreshUpNext() {
+    upNextEntries = client.upNext()
+    shuffleMode = client.shuffleMode()
+    repeatMode = client.repeatMode()
+  }
+
+  func playQueueEntry(_ entry: QueueEntry) async {
+    do {
+      try await client.playEntry(entry.id)
+      clearError()
+    } catch {
+      showError(error.localizedDescription)
+    }
+  }
+
+  func toggleShuffle() {
+    shuffleMode = shuffleMode == .on ? .off : .on
+    client.setShuffleMode(shuffleMode)
+  }
+
+  func cycleRepeat() {
+    switch repeatMode {
+    case .off: repeatMode = .all
+    case .all: repeatMode = .one
+    case .one: repeatMode = .off
+    }
+    client.setRepeatMode(repeatMode)
+  }
+
   func refreshAuthorization() {
     let wasAuthorized = isAuthorized
     isAuthorized = client.isAuthorized()
@@ -73,6 +105,7 @@ final class NowPlayingModel {
     }
     for await item in client.nowPlaying() {
       self.item = item
+      refreshUpNext()
       if item == nil { destination = nil }
     }
   }
