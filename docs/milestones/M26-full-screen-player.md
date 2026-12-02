@@ -74,7 +74,7 @@ next, and leave a note on the song, all without switching apps.
 **Dispatch 1: S1 + S2** (the player and lyrics, what Jon asked for). **Dispatch 2: S3** (Up Next).
 Each completing PR advances `NEXT_UP.md`. Neither waits on Jon's gates.
 
-- [ ] **S1 — The full-screen player.**
+- [x] **S1 — The full-screen player.**
   - **Opening it.** Tapping the bar's artwork or text opens the player. Its transport buttons stay
     buttons. `NowPlayingModel` gets `enum Destination { case player }` and
     `var destination: Destination?`. Present it with `.fullScreenCover` and a zoom transition from
@@ -154,7 +154,7 @@ Each completing PR advances `NEXT_UP.md`. Neither waits on Jon's gates.
     7. Tap Why This Song on a song from a Vinyl Fever playlist: the reason shows.
     8. On the iPad, the player shows artwork and controls side by side.
 
-- [ ] **S2 — Lyrics from LRCLIB.**
+- [x] **S2 — Lyrics from LRCLIB.**
   - **The rules, in `VinylFeverNotes` (`Lyrics.swift`):**
     - `SyncedLyrics.parse(_ lrc: String) -> [LyricLine]?`, where `LyricLine` is `time` (seconds)
       and `text`.
