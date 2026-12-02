@@ -859,8 +859,8 @@ private struct FullScreenPlayerView: View {
               HStack(spacing: 36) {
                 artworkImage(item, size: min(geometry.size.height * 0.62, geometry.size.width * 0.42))
                 VStack(spacing: 18) {
-                  if lyricsModel.isVisible {
-                    lyricsContent(item).frame(maxWidth: .infinity, maxHeight: .infinity)
+                  if model.playerPanel != nil {
+                    playerPanel(item).frame(maxWidth: .infinity, maxHeight: .infinity)
                   }
                   playerControls(item)
                 }
@@ -886,8 +886,8 @@ private struct FullScreenPlayerView: View {
             startPoint: .topLeading, endPoint: .bottomTrailing).ignoresSafeArea())
         }
         .task(id: model.isPlayerOpen) { if model.isPlayerOpen { await model.pollPlaybackTime() } }
-        .task(id: lyricsModel.isVisible ? lyricsTaskID : nil) {
-          guard lyricsModel.isVisible else { return }
+        .task(id: model.playerPanel == .lyrics ? lyricsTaskID : nil) {
+          guard model.playerPanel == .lyrics else { return }
           await lyricsModel.load(for: item)
         }
         .onChange(of: model.elapsedTime) { _, time in if !isScrubbing { scrubberValue = time } }
@@ -906,10 +906,19 @@ private struct FullScreenPlayerView: View {
 
   @ViewBuilder
   private func artworkOrLyrics(_ item: NowPlayingItem, size: CGFloat) -> some View {
-    if lyricsModel.isVisible {
-      lyricsContent(item).frame(width: size, height: size)
+    if model.playerPanel != nil {
+      playerPanel(item).frame(width: size, height: size)
     } else {
       artworkImage(item, size: size)
+    }
+  }
+
+  @ViewBuilder
+  private func playerPanel(_ item: NowPlayingItem) -> some View {
+    if model.playerPanel == .upNext {
+      upNextContent(item)
+    } else {
+      lyricsContent(item)
     }
   }
 
@@ -943,7 +952,7 @@ private struct FullScreenPlayerView: View {
 
   private func titleRow(_ item: NowPlayingItem) -> some View {
     HStack(spacing: 14) {
-      if lyricsModel.isVisible {
+      if model.playerPanel != nil {
         Group {
           if let artwork = item.artwork {
             ArtworkImage(artwork, width: 42).frame(width: 42, height: 42)
@@ -1005,14 +1014,52 @@ private struct FullScreenPlayerView: View {
   private var bottomControls: some View {
     HStack {
       Button { toggleLyrics() } label: {
-        Image(systemName: lyricsModel.isVisible ? "quote.bubble.fill" : "quote.bubble")
+        Image(systemName: model.playerPanel == .lyrics ? "quote.bubble.fill" : "quote.bubble")
           .frame(width: 48, height: 44)
-      }.accessibilityLabel(lyricsModel.isVisible ? "Hide lyrics" : "Lyrics")
+      }.accessibilityLabel(model.playerPanel == .lyrics ? "Hide lyrics" : "Lyrics")
       Spacer()
       AirPlayPicker().frame(width: 54, height: 44)
       Spacer()
-      Color.clear.frame(width: 48, height: 44).accessibilityHidden(true)
+      Button { toggleUpNext() } label: {
+        Image(systemName: "list.bullet")
+          .frame(width: 44, height: 44)
+          .background(model.playerPanel == .upNext ? .white.opacity(0.16) : .clear, in: Circle())
+          .frame(width: 48, height: 44)
+      }.accessibilityLabel(model.playerPanel == .upNext ? "Hide Up Next" : "Up Next")
     }
+  }
+
+  private func upNextContent(_ item: NowPlayingItem) -> some View {
+    VStack(spacing: 14) {
+      HStack {
+        Button { model.toggleShuffle() } label: {
+          Image(systemName: "shuffle")
+            .foregroundStyle(.white.opacity(model.shuffleMode == .on ? 1 : 0.6))
+            .frame(width: 44, height: 44)
+            .background(model.shuffleMode == .on ? .white.opacity(0.16) : .clear, in: Circle())
+        }
+        .accessibilityLabel(model.shuffleMode == .on ? "Turn Shuffle off" : "Turn Shuffle on")
+        Spacer()
+        Text("Up Next").font(.headline)
+        Spacer()
+        Button { model.cycleRepeat() } label: {
+          Image(systemName: model.repeatMode == .one ? "repeat.1" : "repeat")
+            .foregroundStyle(.white.opacity(model.repeatMode == .off ? 0.6 : 1))
+            .frame(width: 44, height: 44)
+            .background(model.repeatMode == .off ? .clear : .white.opacity(0.16), in: Circle())
+        }
+        .accessibilityLabel("Repeat \(model.repeatMode.accessibilityName)")
+      }
+      VStack(spacing: 12) {
+        Text("Music doesn’t share its queue with other apps. Open Music to see Up Next.")
+          .multilineTextAlignment(.center)
+          .foregroundStyle(.white.opacity(0.72))
+        Button("Open in Music") { openMusic(for: item) }
+          .buttonStyle(.bordered)
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+    .padding(.horizontal, 4)
   }
 
   @ViewBuilder
@@ -1080,18 +1127,26 @@ private struct FullScreenPlayerView: View {
       if retry {
         Button("Try Again") { Task { await lyricsModel.retry(for: item) } }.buttonStyle(.bordered)
       }
-      Button("Open in Music") {
-        if let url = item.catalogURL {
-          openURL(url)
-        } else if let id = item.catalogID, let url = URL(string: "https://music.apple.com/song/\(id)") {
-          openURL(url)
-        } else if let url = URL(string: "music://") { openURL(url) }
-      }.buttonStyle(.bordered)
+      Button("Open in Music") { openMusic(for: item) }.buttonStyle(.bordered)
     }
   }
 
   private func toggleLyrics() {
-    lyricsModel.isVisible.toggle()
+    model.togglePlayerPanel(.lyrics)
+  }
+
+  private func toggleUpNext() {
+    model.togglePlayerPanel(.upNext)
+  }
+
+  private func openMusic(for item: NowPlayingItem) {
+    if let url = item.catalogURL {
+      openURL(url)
+    } else if let id = item.catalogID, let url = URL(string: "https://music.apple.com/song/\(id)") {
+      openURL(url)
+    } else if let url = URL(string: "music://") {
+      openURL(url)
+    }
   }
 
   private func whyThisSongText(for song: FeedbackSong) -> String {
@@ -1127,6 +1182,16 @@ private struct VolumeSlider: UIViewRepresentable {
     return view
   }
   func updateUIView(_ uiView: MPVolumeView, context: Context) {}
+}
+
+private extension MusicRepeatMode {
+  var accessibilityName: String {
+    switch self {
+    case .off: "off"
+    case .all: "all"
+    case .one: "one"
+    }
+  }
 }
 
 private struct PlaylistSongView: View {

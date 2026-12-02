@@ -146,6 +146,120 @@ struct NowPlayingModelTests {
     #expect(model.scrubberDuration == nil)
   }
 
+  @Test @MainActor
+  func openingUpNextReadsMusicShuffleAndRepeatModes() async {
+    var shuffleReads = 0
+    var repeatReads = 0
+    let model = withDependencies({ dependencies in
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.playlistMusicClient.nowPlaying = { stream(item(isPlaying: true)) }
+      dependencies.playlistMusicClient.shuffleMode = { shuffleReads += 1; return .on }
+      dependencies.playlistMusicClient.repeatMode = { repeatReads += 1; return .one }
+    }) { NowPlayingModel() }
+    await model.observe()
+    model.togglePlayerPanel(.upNext)
+
+    #expect(model.playerPanel == .upNext)
+    #expect(model.shuffleMode == .on)
+    #expect(model.repeatMode == .one)
+    #expect(shuffleReads == 1)
+    #expect(repeatReads == 1)
+  }
+
+  @Test @MainActor
+  func reopeningPlayerRefreshesModesWhenUpNextWasLeftSelected() async {
+    var shuffle: MusicShuffleMode = .off
+    var repeatMode: MusicRepeatMode = .off
+    var shuffleReads = 0
+    var repeatReads = 0
+    let model = withDependencies({ dependencies in
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.playlistMusicClient.nowPlaying = { stream(item(isPlaying: true)) }
+      dependencies.playlistMusicClient.shuffleMode = { shuffleReads += 1; return shuffle }
+      dependencies.playlistMusicClient.repeatMode = { repeatReads += 1; return repeatMode }
+    }) { NowPlayingModel() }
+    await model.observe()
+
+    model.togglePlayerPanel(.upNext)
+    model.closePlayer()
+    shuffle = .on
+    repeatMode = .all
+    model.openPlayer()
+
+    #expect(model.shuffleMode == .on)
+    #expect(model.repeatMode == .all)
+    #expect(shuffleReads == 2)
+    #expect(repeatReads == 2)
+  }
+
+  @Test @MainActor
+  func shuffleAndRepeatRefreshFromMusicAfterEachTap() async {
+    var shuffle: MusicShuffleMode = .off
+    var repeatMode: MusicRepeatMode = .off
+    let model = withDependencies({ dependencies in
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.playlistMusicClient.nowPlaying = { stream(item(isPlaying: true)) }
+      dependencies.playlistMusicClient.shuffleMode = { shuffle }
+      dependencies.playlistMusicClient.setShuffleMode = { shuffle = $0 }
+      dependencies.playlistMusicClient.repeatMode = { repeatMode }
+      dependencies.playlistMusicClient.setRepeatMode = { repeatMode = $0 }
+    }) { NowPlayingModel() }
+    await model.observe()
+    model.togglePlayerPanel(.upNext)
+
+    model.toggleShuffle()
+    #expect(shuffle == .on)
+    #expect(model.shuffleMode == .on)
+    model.toggleShuffle()
+    #expect(shuffle == .off)
+    model.cycleRepeat()
+    #expect(model.repeatMode == .all)
+    #expect(repeatMode == .all)
+    model.cycleRepeat()
+    #expect(model.repeatMode == .one)
+    #expect(repeatMode == .one)
+    model.cycleRepeat()
+    #expect(repeatMode == .off)
+    #expect(model.repeatMode == .off)
+  }
+
+  @Test @MainActor
+  func ignoredModeSettersLeaveTheDisplayedModeUnchanged() async {
+    let model = withDependencies({ dependencies in
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.playlistMusicClient.nowPlaying = { stream(item(isPlaying: true)) }
+      dependencies.playlistMusicClient.shuffleMode = { .off }
+      dependencies.playlistMusicClient.setShuffleMode = { _ in }
+      dependencies.playlistMusicClient.repeatMode = { .off }
+      dependencies.playlistMusicClient.setRepeatMode = { _ in }
+    }) { NowPlayingModel() }
+    await model.observe()
+    model.togglePlayerPanel(.upNext)
+
+    model.toggleShuffle()
+    #expect(model.shuffleMode == .off)
+    model.cycleRepeat()
+    #expect(model.repeatMode == .off)
+  }
+
+  @Test @MainActor
+  func lyricsAndUpNextPanelsAreExclusive() {
+    let model = withDependencies({ dependencies in
+      dependencies.playlistMusicClient.shuffleMode = { .off }
+      dependencies.playlistMusicClient.repeatMode = { .off }
+    }) { NowPlayingModel() }
+
+    model.togglePlayerPanel(.lyrics)
+    #expect(model.playerPanel == .lyrics)
+    model.togglePlayerPanel(.upNext)
+    #expect(model.playerPanel == .upNext)
+    model.togglePlayerPanel(.upNext)
+    #expect(model.playerPanel == nil)
+    model.togglePlayerPanel(.lyrics)
+    model.togglePlayerPanel(.upNext)
+    #expect(model.playerPanel == .upNext)
+  }
+
   private func item(isPlaying: Bool, duration: TimeInterval? = nil) -> NowPlayingItem {
     NowPlayingItem(song: FeedbackSong(title: "Song", artist: "Artist"), duration: duration, artwork: nil,
       isPlaying: isPlaying)

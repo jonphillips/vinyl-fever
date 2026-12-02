@@ -18,7 +18,6 @@ final class LyricsModel {
 
   private(set) var state: State = .idle
   private(set) var isLoadingVisible = false
-  var isVisible = false
   @ObservationIgnored @Dependency(\.lyricsClient) private var client
   @ObservationIgnored @Dependency(\.continuousClock) private var clock
   private var cache: [String: State] = [:]

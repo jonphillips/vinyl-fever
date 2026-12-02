@@ -15,6 +15,9 @@ struct NowPlayingItem: Equatable, Sendable {
   var isPlaying: Bool
 }
 
+enum MusicShuffleMode: Equatable, Sendable { case off, on }
+enum MusicRepeatMode: Equatable, Sendable { case off, all, one }
+
 @DependencyClient
 struct PlaylistMusicClient: Sendable {
   var isAuthorized: @MainActor @Sendable () -> Bool = { false }
@@ -42,6 +45,10 @@ struct PlaylistMusicClient: Sendable {
   var skipToPrevious: @MainActor @Sendable () async throws -> Void
   var seekToStart: @MainActor @Sendable () async throws -> Void
   var skipToNext: @MainActor @Sendable () async throws -> Void
+  var shuffleMode: @MainActor @Sendable () -> MusicShuffleMode = { .off }
+  var setShuffleMode: @MainActor @Sendable (MusicShuffleMode) -> Void
+  var repeatMode: @MainActor @Sendable () -> MusicRepeatMode = { .off }
+  var setRepeatMode: @MainActor @Sendable (MusicRepeatMode) -> Void
 }
 
 extension PlaylistMusicClient: TestDependencyKey {
@@ -95,8 +102,8 @@ private enum PlaylistMusicClientKey: DependencyKey {
               album: song?.albumTitle, catalogID: song?.id.rawValue,
               duration: song?.duration.map { "\(Int($0.rounded()))" }),
               album: song?.albumTitle, catalogID: song?.id.rawValue, catalogURL: song?.url,
-              duration: song?.duration,
-              artwork: entry.artwork, isPlaying: player.state.playbackStatus == .playing)
+              duration: song?.duration, artwork: entry.artwork,
+              isPlaying: player.state.playbackStatus == .playing)
           }
           let firstItem = currentItem()
           continuation.yield(firstItem)
@@ -171,7 +178,28 @@ private enum PlaylistMusicClientKey: DependencyKey {
     pause: { SystemMusicPlayer.shared.pause() },
     skipToPrevious: { try await SystemMusicPlayer.shared.skipToPreviousEntry() },
     seekToStart: { SystemMusicPlayer.shared.restartCurrentEntry() },
-    skipToNext: { try await SystemMusicPlayer.shared.skipToNextEntry() }
+    skipToNext: { try await SystemMusicPlayer.shared.skipToNextEntry() },
+    shuffleMode: {
+      SystemMusicPlayer.shared.state.shuffleMode == .songs ? .on : .off
+    },
+    setShuffleMode: { mode in
+      SystemMusicPlayer.shared.state.shuffleMode = mode == .on ? .songs : .off
+    },
+    repeatMode: {
+      switch SystemMusicPlayer.shared.state.repeatMode {
+      case nil, .some(.none): .off
+      case .some(.all): .all
+      case .some(.one): .one
+      @unknown default: .off
+      }
+    },
+    setRepeatMode: { mode in
+      switch mode {
+      case .off: SystemMusicPlayer.shared.state.repeatMode = MusicPlayer.RepeatMode.none
+      case .all: SystemMusicPlayer.shared.state.repeatMode = .all
+      case .one: SystemMusicPlayer.shared.state.repeatMode = .one
+      }
+    }
   )
 }
 
