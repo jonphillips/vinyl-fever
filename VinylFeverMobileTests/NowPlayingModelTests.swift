@@ -167,6 +167,32 @@ struct NowPlayingModelTests {
   }
 
   @Test @MainActor
+  func reopeningPlayerRefreshesModesWhenUpNextWasLeftSelected() async {
+    var shuffle: MusicShuffleMode = .off
+    var repeatMode: MusicRepeatMode = .off
+    var shuffleReads = 0
+    var repeatReads = 0
+    let model = withDependencies({ dependencies in
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.playlistMusicClient.nowPlaying = { stream(item(isPlaying: true)) }
+      dependencies.playlistMusicClient.shuffleMode = { shuffleReads += 1; return shuffle }
+      dependencies.playlistMusicClient.repeatMode = { repeatReads += 1; return repeatMode }
+    }) { NowPlayingModel() }
+    await model.observe()
+
+    model.togglePlayerPanel(.upNext)
+    model.closePlayer()
+    shuffle = .on
+    repeatMode = .all
+    model.openPlayer()
+
+    #expect(model.shuffleMode == .on)
+    #expect(model.repeatMode == .all)
+    #expect(shuffleReads == 2)
+    #expect(repeatReads == 2)
+  }
+
+  @Test @MainActor
   func shuffleAndRepeatRefreshFromMusicAfterEachTap() async {
     var shuffle: MusicShuffleMode = .off
     var repeatMode: MusicRepeatMode = .off
