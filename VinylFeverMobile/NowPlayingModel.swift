@@ -5,6 +5,8 @@ import Observation
 @MainActor
 @Observable
 final class NowPlayingModel {
+  enum PlayerPanel: Equatable, Sendable { case lyrics, upNext }
+
   enum Destination: Hashable, Identifiable {
     case player
     var id: Self { self }
@@ -15,7 +17,7 @@ final class NowPlayingModel {
   private(set) var errorMessage: String?
   var destination: Destination?
   private(set) var elapsedTime: TimeInterval = 0
-  private(set) var upNextEntries: [QueueEntry] = []
+  private(set) var playerPanel: PlayerPanel?
   private(set) var shuffleMode: MusicShuffleMode = .off
   private(set) var repeatMode: MusicRepeatMode = .off
 
@@ -30,6 +32,7 @@ final class NowPlayingModel {
     guard item != nil else { return }
     destination = .player
     elapsedTime = max(0, client.playbackTime())
+    if playerPanel == .upNext { refreshPlayerModes() }
   }
 
   func closePlayer() { destination = nil }
@@ -58,33 +61,31 @@ final class NowPlayingModel {
     client.seek(clamped)
   }
 
-  func refreshUpNext() {
-    upNextEntries = client.upNext()
+  func togglePlayerPanel(_ panel: PlayerPanel) {
+    playerPanel = playerPanel == panel ? nil : panel
+    if playerPanel == .upNext { refreshPlayerModes() }
+  }
+
+  func refreshPlayerModes() {
     shuffleMode = client.shuffleMode()
     repeatMode = client.repeatMode()
   }
 
-  func playQueueEntry(_ entry: QueueEntry) async {
-    do {
-      try await client.playEntry(entry.id)
-      clearError()
-    } catch {
-      showError(error.localizedDescription)
-    }
-  }
-
   func toggleShuffle() {
-    shuffleMode = shuffleMode == .on ? .off : .on
-    client.setShuffleMode(shuffleMode)
+    let nextMode: MusicShuffleMode = shuffleMode == .on ? .off : .on
+    client.setShuffleMode(nextMode)
+    refreshPlayerModes()
   }
 
   func cycleRepeat() {
+    let nextMode: MusicRepeatMode
     switch repeatMode {
-    case .off: repeatMode = .all
-    case .all: repeatMode = .one
-    case .one: repeatMode = .off
+    case .off: nextMode = .all
+    case .all: nextMode = .one
+    case .one: nextMode = .off
     }
-    client.setRepeatMode(repeatMode)
+    client.setRepeatMode(nextMode)
+    refreshPlayerModes()
   }
 
   func refreshAuthorization() {
@@ -105,7 +106,6 @@ final class NowPlayingModel {
     }
     for await item in client.nowPlaying() {
       self.item = item
-      refreshUpNext()
       if item == nil { destination = nil }
     }
   }
