@@ -58,6 +58,7 @@ final class PlaylistTasteNotesModel {
   var draft = ""
   private(set) var currentSong: FeedbackSong?
   private(set) var currentPlaylist: String?
+  private var currentSource = "playlist"
   private var sessionSavedNotes: [TasteNote] = []
 
   @ObservationIgnored
@@ -96,6 +97,7 @@ final class PlaylistTasteNotesModel {
   }
 
   func playlistNoteButtonTapped(_ name: String) {
+    currentSource = "playlist"
     currentSong = nil
     currentPlaylist = name
     draft = ""
@@ -104,6 +106,7 @@ final class PlaylistTasteNotesModel {
   }
 
   func noteButtonTapped(for song: PlaylistShelfSong, resolvedSong: Song?) {
+    currentSource = "playlist"
     currentSong = FeedbackSong(
       title: song.title,
       artist: song.artist,
@@ -119,6 +122,15 @@ final class PlaylistTasteNotesModel {
     destination = .note
   }
 
+  func nowPlayingNoteButtonTapped(_ song: FeedbackSong) {
+    currentSong = song
+    currentPlaylist = nil
+    currentSource = "now-playing"
+    draft = ""
+    errorMessage = nil
+    destination = .note
+  }
+
   func cancel() {
     guard !isSaving else { return }
     destination = nil
@@ -129,7 +141,7 @@ final class PlaylistTasteNotesModel {
 
   func save() async {
     guard !isSaving else { return }
-    guard var note = MusicFeedback.makeNote(draft, selected: currentSong, source: "playlist", at: now,
+    guard var note = MusicFeedback.makeNote(draft, selected: currentSong, source: currentSource, at: now,
       device: await client.deviceName()) else {
       cancel()
       return

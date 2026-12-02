@@ -1,4 +1,6 @@
 import Dependencies
+import AVKit
+import MediaPlayer
 import MusicKit
 import SQLiteData
 import SwiftUI
@@ -186,7 +188,7 @@ private struct PlaylistHomeView: View {
       }
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
-      NowPlayingBar(model: nowPlayingModel)
+      NowPlayingBar(model: nowPlayingModel, notesModel: notesModel)
     }
     .sheet(item: $model.destination, onDismiss: {
       Task {
@@ -738,47 +740,36 @@ private extension TasteNote {
 }
 
 private struct NowPlayingBar: View {
-  let model: NowPlayingModel
+  @Bindable var model: NowPlayingModel
+  let notesModel: PlaylistTasteNotesModel
+  @Namespace private var artworkTransition
+  @State private var lyricsModel = LyricsModel()
 
   var body: some View {
     if model.isAuthorized, let item = model.item {
       HStack(spacing: 12) {
-        if let artwork = item.artwork {
-          ArtworkImage(artwork, width: 40)
-          .clipShape(.rect(cornerRadius: 6))
-          .accessibilityHidden(true)
-        } else {
-          artworkPlaceholder
+        Button { model.openPlayer() } label: {
+          HStack(spacing: 12) {
+            artwork(item, size: 40)
+              .matchedTransitionSource(id: "player-artwork", in: artworkTransition)
+            VStack(alignment: .leading, spacing: 2) {
+              Text(item.song.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+              Text(item.song.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+          }
+          .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Open player for \(item.song.title) by \(item.song.artist)")
 
         if let errorMessage = model.errorMessage {
-          Text(errorMessage)
-            .font(.callout)
-            .foregroundStyle(.red)
-            .lineLimit(2)
-            .frame(maxWidth: .infinity, alignment: .leading)
+          Text(errorMessage).font(.callout).foregroundStyle(.red).lineLimit(2)
         } else {
-          VStack(alignment: .leading, spacing: 2) {
-            Text(item.song.title)
-              .font(.subheadline.weight(.semibold))
-              .lineLimit(1)
-            Text(item.song.artist)
-              .font(.caption)
-              .foregroundStyle(.secondary)
-              .lineLimit(1)
-          }
-          .frame(maxWidth: .infinity, alignment: .leading)
-
-          transportButton("Previous", systemImage: "backward.fill") {
-            await model.previous()
-          }
+          transportButton("Previous", systemImage: "backward.fill") { await model.previous() }
           transportButton(item.isPlaying ? "Pause" : "Play",
-            systemImage: item.isPlaying ? "pause.fill" : "play.fill") {
-            await model.togglePlayback()
-          }
-          transportButton("Next", systemImage: "forward.fill") {
-            await model.next()
-          }
+            systemImage: item.isPlaying ? "pause.fill" : "play.fill") { await model.togglePlayback() }
+          transportButton("Next", systemImage: "forward.fill") { await model.next() }
         }
       }
       .padding(.horizontal, 12)
@@ -786,6 +777,14 @@ private struct NowPlayingBar: View {
       .padding(.horizontal, 8)
       .glassEffect(in: .rect(cornerRadius: 16))
       .accessibilityElement(children: .contain)
+      .fullScreenCover(item: $model.destination) { destination in
+        switch destination {
+        case .player:
+          FullScreenPlayerView(model: model, notesModel: notesModel, lyricsModel: lyricsModel,
+            artworkTransition: artworkTransition)
+            .navigationTransition(.zoom(sourceID: "player-artwork", in: artworkTransition))
+        }
+      }
     } else if model.isAuthorized, let errorMessage = model.errorMessage {
       Text(errorMessage)
         .font(.callout)
@@ -797,12 +796,15 @@ private struct NowPlayingBar: View {
     }
   }
 
-  private var artworkPlaceholder: some View {
-    Image(systemName: "music.note")
-      .font(.title3)
-      .foregroundStyle(.secondary)
-      .frame(width: 40, height: 40)
-      .background(.quaternary, in: .rect(cornerRadius: 6))
+  @ViewBuilder
+  private func artwork(_ item: NowPlayingItem, size: CGFloat) -> some View {
+    if let artwork = item.artwork {
+      ArtworkImage(artwork, width: size).scaledToFill()
+        .frame(width: size, height: size).clipShape(.rect(cornerRadius: 6)).accessibilityHidden(true)
+    } else {
+      Image(systemName: "music.note").font(.title3).foregroundStyle(.secondary)
+        .frame(width: size, height: size).background(.quaternary, in: .rect(cornerRadius: 6))
+    }
   }
 
   private func transportButton(_ label: String, systemImage: String, action: @escaping () async -> Void) -> some View {
@@ -816,6 +818,305 @@ private struct NowPlayingBar: View {
     .buttonStyle(.plain)
     .accessibilityLabel(label)
   }
+}
+
+private struct FullScreenPlayerView: View {
+  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+  @Environment(\.openURL) private var openURL
+  @Environment(\.dismiss) private var dismiss
+  @Bindable var model: NowPlayingModel
+  @Bindable var notesModel: PlaylistTasteNotesModel
+  @Bindable var lyricsModel: LyricsModel
+  let artworkTransition: Namespace.ID
+  @State private var scrubberValue: TimeInterval = 0
+  @State private var isScrubbing = false
+  @State private var whyText: String?
+  @State private var isAutoScrollPaused = false
+  @State private var resumeAutoScrollTask: Task<Void, Never>?
+
+  private var item: NowPlayingItem? { model.item }
+  private var isRegular: Bool { horizontalSizeClass == .regular }
+  private var lyricsTaskID: String { item?.catalogID ?? "\(item?.song.title ?? "")|\(item?.song.artist ?? "")" }
+  private var backgroundColor: Color { item?.artwork?.backgroundColor.map(Color.init(cgColor:)) ?? .black }
+
+  var body: some View {
+    Group {
+      if let item {
+        GeometryReader { geometry in
+          VStack(spacing: 0) {
+            HStack {
+              Button { close() } label: {
+                Image(systemName: "chevron.down").font(.title3.weight(.semibold))
+                  .frame(width: 44, height: 44).contentShape(Rectangle())
+              }
+              .accessibilityLabel("Close player")
+              Spacer()
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 8)
+
+            if isRegular {
+              HStack(spacing: 36) {
+                artworkOrLyrics(item, size: min(geometry.size.height * 0.62, geometry.size.width * 0.42))
+                playerControls(item)
+              }
+              .padding(.horizontal, 44)
+              .frame(maxHeight: .infinity)
+            } else {
+              VStack(spacing: 22) {
+                artworkOrLyrics(item, size: min(geometry.size.width - 48, geometry.size.height * 0.40))
+                titleRow(item)
+                scrubber
+                transport
+                VolumeSlider().frame(height: 32)
+                bottomControls
+              }
+              .padding(.horizontal, 24)
+              .frame(maxHeight: .infinity)
+            }
+          }
+          .foregroundStyle(.white)
+          .background(LinearGradient(colors: [backgroundColor, backgroundColor.opacity(0.68), .black],
+            startPoint: .topLeading, endPoint: .bottomTrailing).ignoresSafeArea())
+        }
+        .task(id: model.isPlayerOpen) { if model.isPlayerOpen { await model.pollPlaybackTime() } }
+        .task(id: lyricsModel.isVisible ? lyricsTaskID : nil) {
+          guard lyricsModel.isVisible else { return }
+          await lyricsModel.load(for: item)
+        }
+        .onChange(of: model.elapsedTime) { _, time in if !isScrubbing { scrubberValue = time } }
+        .onAppear { scrubberValue = model.elapsedTime }
+        .onChange(of: model.item == nil) { _, gone in if gone { close() } }
+        .sheet(item: $notesModel.destination) { destination in
+          switch destination { case .note: PlaylistNoteSheet(model: notesModel) }
+        }
+        .alert("Why this song?", isPresented: Binding(get: { whyText != nil }, set: { if !$0 { whyText = nil } })) {
+          Button("OK", role: .cancel) { whyText = nil }
+        } message: { Text(whyText ?? "") }
+        .task { model.openPlayer() }
+      }
+    }
+    .preferredColorScheme(.dark)
+  }
+
+  @ViewBuilder
+  private func artworkOrLyrics(_ item: NowPlayingItem, size: CGFloat) -> some View {
+    if lyricsModel.isVisible {
+      lyricsContent(item).frame(width: size, height: size)
+    } else {
+      Group {
+        if let artwork = item.artwork {
+          ArtworkImage(artwork, width: size).scaledToFit()
+        } else {
+          Image(systemName: "music.note").resizable().scaledToFit().padding(size * 0.3)
+            .foregroundStyle(.white.opacity(0.65)).background(.white.opacity(0.08))
+        }
+      }
+      .frame(width: size, height: size)
+      .clipShape(.rect(cornerRadius: 14))
+      .scaleEffect(item.isPlaying ? 1 : 0.85)
+      .animation(.easeInOut(duration: 0.35), value: item.isPlaying)
+    }
+  }
+
+  @ViewBuilder
+  private func playerControls(_ item: NowPlayingItem) -> some View {
+    VStack(spacing: 22) {
+      titleRow(item)
+      scrubber
+      transport
+      VolumeSlider().frame(height: 32)
+      bottomControls
+    }
+    .frame(maxWidth: 420)
+  }
+
+  private func titleRow(_ item: NowPlayingItem) -> some View {
+    HStack(spacing: 14) {
+      if lyricsModel.isVisible {
+        Group {
+          if let artwork = item.artwork {
+            ArtworkImage(artwork, width: 42).frame(width: 42, height: 42)
+          } else {
+            Image(systemName: "music.note").frame(width: 42, height: 42)
+              .background(.white.opacity(0.12), in: .rect(cornerRadius: 5))
+          }
+        }.clipShape(.rect(cornerRadius: 5)).accessibilityHidden(true)
+      }
+      VStack(alignment: .leading, spacing: 5) {
+        Text(item.song.title).font(.title3.weight(.semibold)).lineLimit(1)
+        Text(item.song.artist).font(.subheadline).foregroundStyle(.white.opacity(0.72)).lineLimit(1)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      Button { notesModel.nowPlayingNoteButtonTapped(item.song) } label: {
+        Image(systemName: "square.and.pencil").font(.title3).frame(width: 44, height: 44)
+      }.accessibilityLabel("Note on this song")
+      Button { whyText = whyThisSongText(for: item.song) } label: {
+        Image(systemName: "questionmark.bubble").font(.title3).frame(width: 44, height: 44)
+      }.accessibilityLabel("Why this song?")
+    }
+  }
+
+  @ViewBuilder
+  private var scrubber: some View {
+    if let duration = model.scrubberDuration {
+      VStack(spacing: 2) {
+        Slider(value: $scrubberValue, in: 0...duration, onEditingChanged: { editing in
+          isScrubbing = editing
+          if !editing { model.seek(to: scrubberValue) }
+        })
+        HStack {
+          Text(timeString(scrubberValue))
+          Spacer()
+          Text("−\(timeString(max(0, duration - scrubberValue)))")
+        }.font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.7))
+      }
+    }
+  }
+
+  private var transport: some View {
+    VStack(spacing: 8) {
+      HStack(spacing: 38) {
+      Button { Task { await model.previous() } } label: { Image(systemName: "backward.fill").font(.title2) }
+        .accessibilityLabel("Previous")
+      Button { Task { await model.togglePlayback() } } label: {
+        Image(systemName: item?.isPlaying == true ? "pause.fill" : "play.fill").font(.system(size: 32))
+          .frame(width: 72, height: 72).background(.white.opacity(0.16), in: Circle())
+      }.accessibilityLabel(item?.isPlaying == true ? "Pause" : "Play")
+      Button { Task { await model.next() } } label: { Image(systemName: "forward.fill").font(.title2) }
+        .accessibilityLabel("Next")
+      }.frame(maxWidth: .infinity)
+      if let error = model.errorMessage {
+        Text(error).font(.callout).foregroundStyle(.red).multilineTextAlignment(.center)
+      }
+    }
+  }
+
+  private var bottomControls: some View {
+    HStack {
+      Button { toggleLyrics() } label: {
+        Image(systemName: lyricsModel.isVisible ? "quote.bubble.fill" : "quote.bubble")
+          .frame(width: 48, height: 44)
+      }.accessibilityLabel(lyricsModel.isVisible ? "Hide lyrics" : "Lyrics")
+      Spacer()
+      AirPlayPicker().frame(width: 54, height: 44)
+      Spacer()
+      Image(systemName: "list.bullet").frame(width: 48, height: 44).opacity(0.38)
+        .accessibilityLabel("Up Next, coming in a later update")
+    }
+  }
+
+  @ViewBuilder
+  private func lyricsContent(_ item: NowPlayingItem) -> some View {
+    switch lyricsModel.state {
+    case .idle, .loading:
+      if lyricsModel.isLoadingVisible { ProgressView().tint(.white) }
+      else { Color.clear }
+    case let .synced(lines):
+      ScrollViewReader { proxy in
+        VStack(spacing: 10) {
+          ScrollView {
+            LazyVStack(spacing: 24) {
+              ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                Button {
+                  model.seek(to: line.time)
+                } label: {
+                  Text(line.text.isEmpty ? "♪" : line.text)
+                    .font(.title2.bold()).multilineTextAlignment(.leading)
+                    .foregroundStyle(index == lyricsModel.currentIndex(at: model.elapsedTime)
+                      ? Color.white : Color.white.opacity(0.35))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }.buttonStyle(.plain).id(index)
+              }
+            }.padding(.vertical, 32)
+          }
+          .onScrollPhaseChange { _, phase in
+            if phase == .interacting {
+              isAutoScrollPaused = true
+              resumeAutoScrollTask?.cancel()
+            } else if phase == .idle, isAutoScrollPaused {
+              resumeAutoScrollTask?.cancel()
+              resumeAutoScrollTask = Task { @MainActor in
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                isAutoScrollPaused = false
+              }
+            }
+          }
+          Text("Lyrics from LRCLIB").font(.caption).foregroundStyle(.white.opacity(0.6))
+        }
+        .onChange(of: lyricsModel.currentIndex(at: model.elapsedTime)) { _, index in
+          guard !isAutoScrollPaused, let index else { return }
+          withAnimation(.easeInOut) { proxy.scrollTo(index, anchor: UnitPoint(x: 0.5, y: 0.33)) }
+        }
+      }
+    case let .plain(text):
+      VStack(spacing: 10) {
+        ScrollView { Text(text).font(.title2.bold()).frame(maxWidth: .infinity, alignment: .leading) }
+        Text("These lyrics aren’t time-synced.").font(.caption).foregroundStyle(.white.opacity(0.6))
+        Text("Lyrics from LRCLIB").font(.caption).foregroundStyle(.white.opacity(0.6))
+      }
+    case .instrumental:
+      Text("Instrumental").font(.title2.bold())
+    case .notFound:
+      lyricsFallback("No lyrics found for this song.", item: item)
+    case .failed:
+      lyricsFallback("Lyrics couldn’t load.", item: item, retry: true)
+    }
+  }
+
+  private func lyricsFallback(_ message: String, item: NowPlayingItem, retry: Bool = false) -> some View {
+    VStack(spacing: 14) {
+      Text(message).multilineTextAlignment(.center)
+      if retry {
+        Button("Try Again") { Task { await lyricsModel.retry(for: item) } }.buttonStyle(.bordered)
+      }
+      Button("Open in Music") {
+        if let url = item.catalogURL {
+          openURL(url)
+        } else if let id = item.catalogID, let url = URL(string: "https://music.apple.com/song/\(id)") {
+          openURL(url)
+        } else if let url = URL(string: "music://") { openURL(url) }
+      }.buttonStyle(.bordered)
+    }
+  }
+
+  private func toggleLyrics() {
+    lyricsModel.isVisible.toggle()
+  }
+
+  private func whyThisSongText(for song: FeedbackSong) -> String {
+    do { return try WhyThisSongPreview.read(song: song) }
+    catch ProbeBookmarkError.folderNotSelected, ProbeBookmarkError.accessRefused {
+      return "Open Vinyl Fever to grant folder access."
+    } catch { return "Recommendations could not be read: \(error.localizedDescription)" }
+  }
+
+  private func close() { model.closePlayer(); dismiss() }
+  private func timeString(_ time: TimeInterval) -> String {
+    let seconds = max(0, Int(time.rounded()))
+    return "\(seconds / 60):\(String(format: "%02d", seconds % 60))"
+  }
+}
+
+private struct AirPlayPicker: UIViewRepresentable {
+  func makeUIView(context: Context) -> AVRoutePickerView {
+    let view = AVRoutePickerView()
+    view.prioritizesVideoDevices = false
+    view.tintColor = .white
+    view.activeTintColor = .white
+    return view
+  }
+  func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+}
+
+private struct VolumeSlider: UIViewRepresentable {
+  func makeUIView(context: Context) -> MPVolumeView {
+    let view = MPVolumeView()
+    view.showsRouteButton = false
+    view.tintColor = .white
+    return view
+  }
+  func updateUIView(_ uiView: MPVolumeView, context: Context) {}
 }
 
 private struct PlaylistSongView: View {
@@ -1227,20 +1528,26 @@ private struct MobileSetupView: View {
   @MainActor
   private func previewWhyThisSong(for song: FeedbackSong) async {
     do {
-      let text = try ProbeBookmarkStore.withFolder { folder in
-        let read = RecommendationLedgerFolderReader.read(folder: folder)
-        let answer = WhyThisSong.answer(
-          for: song, ledger: read.ledger, unreadableFileCount: read.unreadableFileCount
-        )
-        return WhyThisSong.spokenText(
-          for: song, answer: answer, now: .now, calendar: .current, timeZone: .current
-        )
-      }
+      let text = try WhyThisSongPreview.read(song: song)
       whyCheck = "\(text) Nothing was saved."
     } catch ProbeBookmarkError.folderNotSelected, ProbeBookmarkError.accessRefused {
       whyCheck = "Open Vinyl Fever to grant folder access."
     } catch {
       whyCheck = "Recommendations could not be read: \(error.localizedDescription)"
+    }
+  }
+}
+
+private enum WhyThisSongPreview {
+  static func read(song: FeedbackSong) throws -> String {
+    try ProbeBookmarkStore.withFolder { folder in
+      let read = RecommendationLedgerFolderReader.read(folder: folder)
+      let answer = WhyThisSong.answer(
+        for: song, ledger: read.ledger, unreadableFileCount: read.unreadableFileCount
+      )
+      return WhyThisSong.spokenText(
+        for: song, answer: answer, now: .now, calendar: .current, timeZone: .current
+      )
     }
   }
 }
