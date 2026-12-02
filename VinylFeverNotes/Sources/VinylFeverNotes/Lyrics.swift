@@ -15,11 +15,11 @@ public enum SyncedLyrics {
     let stamp = /\[(\d+):(\d{2})(?:\.(\d{2,3}))?\]/
     var lines: [LyricLine] = []
     for rawLine in lrc.split(whereSeparator: \.isNewline) {
-      let line = String(rawLine)
-      let matches = line.matches(of: stamp)
-      guard !matches.isEmpty else { continue }
-      let text = String(line[matches.last!.range.upperBound...]).trimmingCharacters(in: .whitespaces)
-      for match in matches {
+      var remainder = rawLine[...]
+      var times: [TimeInterval] = []
+      while true {
+        remainder = remainder.drop(while: \.isWhitespace)
+        guard let match = remainder.prefixMatch(of: stamp) else { break }
         let minutes = TimeInterval(match.1) ?? 0
         let seconds = TimeInterval(match.2) ?? 0
         let fraction: TimeInterval
@@ -28,8 +28,12 @@ public enum SyncedLyrics {
         } else {
           fraction = 0
         }
-        lines.append(LyricLine(time: minutes * 60 + seconds + fraction, text: text))
+        times.append(minutes * 60 + seconds + fraction)
+        remainder = remainder[match.range.upperBound...]
       }
+      guard !times.isEmpty else { continue }
+      let text = String(remainder).trimmingCharacters(in: .whitespaces)
+      lines.append(contentsOf: times.map { LyricLine(time: $0, text: text) })
     }
     let sorted = lines.sorted { $0.time < $1.time }
     return sorted.isEmpty ? nil : sorted
@@ -70,13 +74,22 @@ public enum LyricsMatch {
     let key = ListeningTextNormalizer.trackKey(artist: artist, title: title)
     return records.filter { record in
       guard ListeningTextNormalizer.trackKey(artist: record.artistName, title: record.trackName) == key,
-        record.syncedLyrics != nil || record.plainLyrics != nil || record.instrumental else { return false }
+        hasLyrics(record) else { return false }
       return duration.map { abs(record.duration - $0) <= 2 } ?? true
     }.sorted { lhs, rhs in
-      let lhsRank = lhs.syncedLyrics != nil ? 0 : lhs.plainLyrics != nil ? 1 : 2
-      let rhsRank = rhs.syncedLyrics != nil ? 0 : rhs.plainLyrics != nil ? 1 : 2
+      let lhsRank = hasText(lhs.syncedLyrics) ? 0 : hasText(lhs.plainLyrics) ? 1 : 2
+      let rhsRank = hasText(rhs.syncedLyrics) ? 0 : hasText(rhs.plainLyrics) ? 1 : 2
       if lhsRank != rhsRank { return lhsRank < rhsRank }
       return abs(lhs.duration - (duration ?? lhs.duration)) < abs(rhs.duration - (duration ?? rhs.duration))
     }.first
+  }
+
+  private static func hasLyrics(_ record: LRCLIBRecord) -> Bool {
+    record.instrumental || hasText(record.syncedLyrics) || hasText(record.plainLyrics)
+  }
+
+  private static func hasText(_ value: String?) -> Bool {
+    guard let value else { return false }
+    return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 }

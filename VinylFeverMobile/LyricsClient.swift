@@ -83,7 +83,12 @@ private enum LyricsClientKey: DependencyKey {
   }
 
   private static func hasLyrics(_ record: LRCLIBRecord) -> Bool {
-    record.instrumental || record.syncedLyrics?.isEmpty == false || record.plainLyrics?.isEmpty == false
+    record.instrumental || hasText(record.syncedLyrics) || hasText(record.plainLyrics)
+  }
+
+  private static func hasText(_ value: String?) -> Bool {
+    guard let value else { return false }
+    return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
   private static func retryDelay(_ value: String?) -> TimeInterval {

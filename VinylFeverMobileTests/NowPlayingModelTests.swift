@@ -90,12 +90,13 @@ struct NowPlayingModelTests {
   func playerOpensPollsAndClampsSeeking() async {
     let clock = TestClock()
     var playbackTime: TimeInterval = 12
+    var playbackReads = 0
     var seeks: [TimeInterval] = []
     let model = withDependencies({ dependencies in
       dependencies.continuousClock = clock
       dependencies.playlistMusicClient.isAuthorized = { true }
       dependencies.playlistMusicClient.nowPlaying = { stream(item(isPlaying: true, duration: 90)) }
-      dependencies.playlistMusicClient.playbackTime = { playbackTime }
+      dependencies.playlistMusicClient.playbackTime = { playbackReads += 1; return playbackTime }
       dependencies.playlistMusicClient.seek = { seeks.append($0) }
     }) { NowPlayingModel() }
     await model.observe()
@@ -111,7 +112,26 @@ struct NowPlayingModelTests {
     playbackTime = 18
     await clock.advance(by: .milliseconds(500))
     #expect(model.elapsedTime == 18)
-    poll.cancel()
+    let readsBeforeClose = playbackReads
+    model.closePlayer()
+    await clock.advance(by: .milliseconds(500))
+    await poll.value
+    #expect(playbackReads == readsBeforeClose)
+  }
+
+  @Test @MainActor
+  func aNilStreamValueClosesTheOpenPlayer() async {
+    let streams = NowPlayingStreamSequence([[item(isPlaying: true)], [nil]])
+    let model = withDependencies({ dependencies in
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.playlistMusicClient.nowPlaying = { streams.next() }
+    }) { NowPlayingModel() }
+    await model.observe()
+    model.openPlayer()
+    #expect(model.destination == .player)
+    await model.observe()
+    #expect(model.item == nil)
+    #expect(model.destination == nil)
   }
 
   @Test @MainActor
@@ -139,4 +159,19 @@ struct NowPlayingModelTests {
   }
 
   private enum TestError: Error { case failed }
+}
+
+@MainActor
+private final class NowPlayingStreamSequence {
+  private var streams: [[NowPlayingItem?]]
+
+  init(_ streams: [[NowPlayingItem?]]) { self.streams = streams }
+
+  func next() -> AsyncStream<NowPlayingItem?> {
+    let values = streams.removeFirst()
+    return AsyncStream<NowPlayingItem?> { continuation in
+      values.forEach { value in continuation.yield(value) }
+      continuation.finish()
+    }
+  }
 }

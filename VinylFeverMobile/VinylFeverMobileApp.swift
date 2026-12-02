@@ -857,8 +857,14 @@ private struct FullScreenPlayerView: View {
 
             if isRegular {
               HStack(spacing: 36) {
-                artworkOrLyrics(item, size: min(geometry.size.height * 0.62, geometry.size.width * 0.42))
-                playerControls(item)
+                artworkImage(item, size: min(geometry.size.height * 0.62, geometry.size.width * 0.42))
+                VStack(spacing: 18) {
+                  if lyricsModel.isVisible {
+                    lyricsContent(item).frame(maxWidth: .infinity, maxHeight: .infinity)
+                  }
+                  playerControls(item)
+                }
+                .frame(maxWidth: 450, maxHeight: .infinity)
               }
               .padding(.horizontal, 44)
               .frame(maxHeight: .infinity)
@@ -893,7 +899,6 @@ private struct FullScreenPlayerView: View {
         .alert("Why this song?", isPresented: Binding(get: { whyText != nil }, set: { if !$0 { whyText = nil } })) {
           Button("OK", role: .cancel) { whyText = nil }
         } message: { Text(whyText ?? "") }
-        .task { model.openPlayer() }
       }
     }
     .preferredColorScheme(.dark)
@@ -904,19 +909,24 @@ private struct FullScreenPlayerView: View {
     if lyricsModel.isVisible {
       lyricsContent(item).frame(width: size, height: size)
     } else {
-      Group {
-        if let artwork = item.artwork {
-          ArtworkImage(artwork, width: size).scaledToFit()
-        } else {
-          Image(systemName: "music.note").resizable().scaledToFit().padding(size * 0.3)
-            .foregroundStyle(.white.opacity(0.65)).background(.white.opacity(0.08))
-        }
-      }
-      .frame(width: size, height: size)
-      .clipShape(.rect(cornerRadius: 14))
-      .scaleEffect(item.isPlaying ? 1 : 0.85)
-      .animation(.easeInOut(duration: 0.35), value: item.isPlaying)
+      artworkImage(item, size: size)
     }
+  }
+
+  @ViewBuilder
+  private func artworkImage(_ item: NowPlayingItem, size: CGFloat) -> some View {
+    Group {
+      if let artwork = item.artwork {
+        ArtworkImage(artwork, width: size).scaledToFit()
+      } else {
+        Image(systemName: "music.note").resizable().scaledToFit().padding(size * 0.3)
+          .foregroundStyle(.white.opacity(0.65)).background(.white.opacity(0.08))
+      }
+    }
+    .frame(width: size, height: size)
+    .clipShape(.rect(cornerRadius: 14))
+    .scaleEffect(item.isPlaying ? 1 : 0.85)
+    .animation(.easeInOut(duration: 0.35), value: item.isPlaying)
   }
 
   @ViewBuilder
@@ -1001,8 +1011,7 @@ private struct FullScreenPlayerView: View {
       Spacer()
       AirPlayPicker().frame(width: 54, height: 44)
       Spacer()
-      Image(systemName: "list.bullet").frame(width: 48, height: 44).opacity(0.38)
-        .accessibilityLabel("Up Next, coming in a later update")
+      Color.clear.frame(width: 48, height: 44).accessibilityHidden(true)
     }
   }
 
@@ -1013,6 +1022,7 @@ private struct FullScreenPlayerView: View {
       if lyricsModel.isLoadingVisible { ProgressView().tint(.white) }
       else { Color.clear }
     case let .synced(lines):
+      let currentIndex = lyricsModel.currentIndex(at: model.elapsedTime)
       ScrollViewReader { proxy in
         VStack(spacing: 10) {
           ScrollView {
@@ -1023,7 +1033,7 @@ private struct FullScreenPlayerView: View {
                 } label: {
                   Text(line.text.isEmpty ? "♪" : line.text)
                     .font(.title2.bold()).multilineTextAlignment(.leading)
-                    .foregroundStyle(index == lyricsModel.currentIndex(at: model.elapsedTime)
+                    .foregroundStyle(index == currentIndex
                       ? Color.white : Color.white.opacity(0.35))
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }.buttonStyle(.plain).id(index)
@@ -1044,7 +1054,7 @@ private struct FullScreenPlayerView: View {
           }
           Text("Lyrics from LRCLIB").font(.caption).foregroundStyle(.white.opacity(0.6))
         }
-        .onChange(of: lyricsModel.currentIndex(at: model.elapsedTime)) { _, index in
+        .onChange(of: currentIndex) { _, index in
           guard !isAutoScrollPaused, let index else { return }
           withAnimation(.easeInOut) { proxy.scrollTo(index, anchor: UnitPoint(x: 0.5, y: 0.33)) }
         }

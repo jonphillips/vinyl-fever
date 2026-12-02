@@ -27,8 +27,7 @@ final class LyricsModel {
   private var loadingDelayTask: Task<Void, Never>?
 
   func load(for item: NowPlayingItem) async {
-    let key = item.catalogID.map { "id:\($0)" } ??
-      "text:\(ListeningTextNormalizer.trackKey(artist: item.song.artist, title: item.song.title))"
+    let key = key(for: item)
     activeKey = key
     if let cached = cache[key] { isLoadingVisible = false; state = cached; return }
     let id = UUID()
@@ -42,9 +41,11 @@ final class LyricsModel {
       isLoadingVisible = true
     }
     defer {
-      loadingDelayTask?.cancel()
-      loadingDelayTask = nil
-      isLoadingVisible = false
+      if requestID == id {
+        loadingDelayTask?.cancel()
+        loadingDelayTask = nil
+        isLoadingVisible = false
+      }
     }
     do {
       let record = try await client.lookup(LyricsQuery(title: item.song.title, artist: item.song.artist,
@@ -69,10 +70,13 @@ final class LyricsModel {
   }
 
   func retry(for item: NowPlayingItem) async {
-    let key = item.catalogID.map { "id:\($0)" } ??
-      "text:\(ListeningTextNormalizer.trackKey(artist: item.song.artist, title: item.song.title))"
-    cache[key] = nil
+    cache[key(for: item)] = nil
     await load(for: item)
+  }
+
+  private func key(for item: NowPlayingItem) -> String {
+    item.catalogID.map { "id:\($0)" } ??
+      "text:\(ListeningTextNormalizer.trackKey(artist: item.song.artist, title: item.song.title))"
   }
 
   func currentIndex(at time: TimeInterval) -> Int? {

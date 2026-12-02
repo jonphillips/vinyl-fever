@@ -89,6 +89,37 @@ struct LyricsModelTests {
     #expect(model.state == .notFound)
   }
 
+  @Test @MainActor
+  func aSupersededLoadCannotCancelTheNewSongsLoadingIndicator() async {
+    let firstGate = LyricsLookupGate()
+    let secondGate = LyricsLookupGate()
+    let clock = TestClock()
+    let model = withDependencies({ dependencies in
+      dependencies.continuousClock = clock
+      dependencies.lyricsClient.lookup = { query in
+        if query.title == "First" { return await firstGate.lookup() }
+        return await secondGate.lookup()
+      }
+    }) { LyricsModel() }
+    let first = NowPlayingItem(song: FeedbackSong(title: "First", artist: "Artist"), isPlaying: true)
+    let second = NowPlayingItem(song: FeedbackSong(title: "Second", artist: "Artist"), isPlaying: true)
+
+    let firstLoad = Task { await model.load(for: first) }
+    await firstGate.waitUntilStarted()
+    let secondLoad = Task { await model.load(for: second) }
+    await secondGate.waitUntilStarted()
+    await firstGate.resume(with: LRCLIBRecord(id: 20, trackName: "First", artistName: "Artist",
+      duration: 30, plainLyrics: "Old"))
+    await firstLoad.value
+
+    await clock.advance(by: .milliseconds(300))
+    #expect(model.isLoadingVisible)
+
+    await secondGate.resume(with: LRCLIBRecord(id: 21, trackName: "Second", artistName: "Artist",
+      duration: 30, plainLyrics: "Current"))
+    await secondLoad.value
+  }
+
   private enum TestError: Error { case failed }
 }
 

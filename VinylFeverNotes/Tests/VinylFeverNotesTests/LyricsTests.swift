@@ -9,12 +9,14 @@ struct LyricsTests {
       [ar:Artist]
       [100:01.12]Later
       [00:12.00][01:30.00]Chorus
+      [00:30]Meet me at [12:30]
       [00:20.123]
       Plain text
       """))
     #expect(lines == [
       LyricLine(time: 12, text: "Chorus"),
       LyricLine(time: 20.123, text: ""),
+      LyricLine(time: 30, text: "Meet me at [12:30]"),
       LyricLine(time: 90, text: "Chorus"),
       LyricLine(time: 6001.12, text: "Later"),
     ])
@@ -35,12 +37,17 @@ struct LyricsTests {
     let plain = LRCLIBRecord(id: 1, trackName: "Song", artistName: "Artist", duration: 100,
       plainLyrics: "Words")
     let syncedFar = LRCLIBRecord(id: 2, trackName: "Song (feat. Guest)", artistName: "Artist",
-      duration: 99, syncedLyrics: "[00:01]Words")
+      duration: 98, syncedLyrics: "[00:01]Words")
     let syncedNear = LRCLIBRecord(id: 3, trackName: "Song", artistName: "Artist", duration: 101,
       syncedLyrics: "[00:01]Words")
-    #expect(LyricsMatch.best([plain, syncedFar, syncedNear], title: "Song", artist: "Artist",
-      duration: 100)?.id == 2)
+    #expect(LyricsMatch.best([syncedFar, syncedNear], title: "Song", artist: "Artist",
+      duration: 100)?.id == 3)
+    let synced = LRCLIBRecord(id: 4, trackName: "Song", artistName: "Artist", duration: 100,
+      syncedLyrics: "[00:01]Words")
+    #expect(LyricsMatch.best([plain, synced], title: "Song", artist: "Artist", duration: 100)?.id == 4)
     #expect(LyricsMatch.best([syncedNear], title: "Song", artist: "Artist", duration: 104) == nil)
+    let empty = LRCLIBRecord(id: 5, trackName: "Song", artistName: "Artist", duration: 100, syncedLyrics: "")
+    #expect(LyricsMatch.best([empty], title: "Song", artist: "Artist", duration: 100) == nil)
   }
 
   @Test
