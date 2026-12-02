@@ -860,8 +860,7 @@ private struct FullScreenPlayerView: View {
                 artworkImage(item, size: min(geometry.size.height * 0.62, geometry.size.width * 0.42))
                 VStack(spacing: 18) {
                   if model.playerPanel != nil {
-                    playerPanel(item, size: min(geometry.size.height * 0.62, 420))
-                      .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    playerPanel(item).frame(maxWidth: .infinity, maxHeight: .infinity)
                   }
                   playerControls(item)
                 }
@@ -908,18 +907,18 @@ private struct FullScreenPlayerView: View {
   @ViewBuilder
   private func artworkOrLyrics(_ item: NowPlayingItem, size: CGFloat) -> some View {
     if model.playerPanel != nil {
-      playerPanel(item, size: size).frame(width: size, height: size)
+      playerPanel(item).frame(width: size, height: size)
     } else {
       artworkImage(item, size: size)
     }
   }
 
   @ViewBuilder
-  private func playerPanel(_ item: NowPlayingItem, size: CGFloat) -> some View {
+  private func playerPanel(_ item: NowPlayingItem) -> some View {
     if model.playerPanel == .upNext {
-      upNextContent(item).frame(maxWidth: .infinity, maxHeight: .infinity)
+      upNextContent(item)
     } else {
-      lyricsContent(item).frame(width: size, height: size)
+      lyricsContent(item)
     }
   }
 
@@ -1022,7 +1021,9 @@ private struct FullScreenPlayerView: View {
       AirPlayPicker().frame(width: 54, height: 44)
       Spacer()
       Button { toggleUpNext() } label: {
-        Image(systemName: model.playerPanel == .upNext ? "list.bullet.rectangle.fill" : "list.bullet")
+        Image(systemName: "list.bullet")
+          .frame(width: 44, height: 44)
+          .background(model.playerPanel == .upNext ? .white.opacity(0.16) : .clear, in: Circle())
           .frame(width: 48, height: 44)
       }.accessibilityLabel(model.playerPanel == .upNext ? "Hide Up Next" : "Up Next")
     }
@@ -1033,7 +1034,7 @@ private struct FullScreenPlayerView: View {
       HStack {
         Button { model.toggleShuffle() } label: {
           Image(systemName: "shuffle")
-            .foregroundStyle(model.shuffleMode == .on ? Color.green : Color.white)
+            .foregroundStyle(.white.opacity(model.shuffleMode == .on ? 1 : 0.6))
             .frame(width: 44, height: 44)
             .background(model.shuffleMode == .on ? .white.opacity(0.16) : .clear, in: Circle())
         }
@@ -1043,7 +1044,7 @@ private struct FullScreenPlayerView: View {
         Spacer()
         Button { model.cycleRepeat() } label: {
           Image(systemName: model.repeatMode == .one ? "repeat.1" : "repeat")
-            .foregroundStyle(model.repeatMode == .off ? Color.white : Color.green)
+            .foregroundStyle(.white.opacity(model.repeatMode == .off ? 0.6 : 1))
             .frame(width: 44, height: 44)
             .background(model.repeatMode == .off ? .clear : .white.opacity(0.16), in: Circle())
         }
