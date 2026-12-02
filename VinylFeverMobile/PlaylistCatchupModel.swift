@@ -51,6 +51,7 @@ final class PlaylistCatchupModel {
   private(set) var isAvailable = false
   private(set) var hasUnreadableFiles = false
   private(set) var errorMessage: String?
+  private(set) var needsRefreshWhenOnline = false
   var sourceFilter: String?
 
   @ObservationIgnored @Dependency(\.keepLibraryClient) private var keepClient
@@ -59,6 +60,7 @@ final class PlaylistCatchupModel {
   @ObservationIgnored @Dependency(\.mobileCacheDatabase) private var database
   @ObservationIgnored @Dependency(\.playlistCatchupFolderClient) private var folderClient
   @ObservationIgnored @Dependency(\.playlistMusicClient) private var musicClient
+  @ObservationIgnored @Dependency(\.networkPathClient) private var network
   private var didLoadCache = false
 
   private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.jonphillips.vinylfever.mobile",
@@ -145,6 +147,10 @@ final class PlaylistCatchupModel {
       errorMessage = "Authorize Apple Music to build Playlist Catchup."
       return
     }
+    guard network.isOnline() else {
+      needsRefreshWhenOnline = true
+      return
+    }
     do {
       let folderRead = try await folderClient.read()
       let library = try await keepClient.libraryPlaylists()
@@ -171,6 +177,7 @@ final class PlaylistCatchupModel {
       hasUnreadableFiles = folderRead.unreadableFileCount > 0
       isAvailable = true
       errorMessage = nil
+      needsRefreshWhenOnline = false
     } catch ProbeBookmarkError.folderNotSelected, ProbeBookmarkError.accessRefused {
       isAvailable = false
       songs = []
@@ -178,8 +185,13 @@ final class PlaylistCatchupModel {
       hasUnreadableFiles = false
       errorMessage = "Grant iCloud folder access in Setup to read tracked playlists."
     } catch {
-      hasUnreadableFiles = true
-      errorMessage = error.localizedDescription
+      if network.isOnline() {
+        errorMessage = error.localizedDescription
+      } else {
+        hasUnreadableFiles = false
+        errorMessage = nil
+        needsRefreshWhenOnline = true
+      }
     }
   }
 }

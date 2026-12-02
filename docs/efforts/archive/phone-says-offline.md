@@ -6,8 +6,8 @@ developer token" twice, once in red. That's MusicKit's raw message for "no netwo
 learns whether it's online. While it's offline it stops calling Apple Music and shows one quiet
 "Offline" line in place of the raw errors. When the connection comes back, it catches up on its
 own.
-**Related:** [Catchup remembers where you left off](archive/catchup-remembers-where-you-left-off.md) ·
-[The phone remembers its shelf](archive/phone-remembers-shelf.md) · [Efforts index](README.md)
+**Related:** [Catchup remembers where you left off](catchup-remembers-where-you-left-off.md) ·
+[The phone remembers its shelf](phone-remembers-shelf.md) · [Efforts index](../README.md)
 
 Branch `effort/phone-says-offline`, from a fresh `main`. One PR. Phone only: no iCloud format
 change, no schema change, no Mac change.

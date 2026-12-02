@@ -21,6 +21,7 @@ final class PlaylistPlaybackModel {
   @ObservationIgnored
   @Dependency(\.continuousClock) private var clock
   @ObservationIgnored @Dependency(\.mobileCacheDatabase) private var cacheDatabase
+  @ObservationIgnored @Dependency(\.networkPathClient) private var network
 
   private var activeRoute: PlaylistShelfSelection?
   private var songs: [PlaylistShelfSong] = []
@@ -58,17 +59,17 @@ final class PlaylistPlaybackModel {
     stagedPlaylistLookupTask = nil
     stagedPlaylistLookupRoute = nil
     errorMessage = nil
-    guard isAuthorized else { return }
+    guard isAuthorized, network.isOnline() else { return }
     beginStagedPlaylistLookup(for: playlist)
   }
 
   func prepareCatchup(_ catchupSongs: [PlaylistCatchupSong], unplayedIDs: Set<String>? = nil) async {
-    let wasAuthorized = isAuthorized
     isAuthorized = client.isAuthorized()
     let route = PlaylistShelfSelection.catchup
     catchupUnplayedIDs = unplayedIDs
     guard activeRoute != route || songs.map(\.id) != catchupSongs.map(\.id) else {
-      if !wasAuthorized && isAuthorized {
+      // Also after reconnecting: rows that appeared offline resolved nothing. Resolved songs are skipped.
+      if isAuthorized {
         await resolveCatchupSongs(Array(songs.prefix(Self.catchupQueueLimit).map(\.id)))
       }
       return
@@ -80,7 +81,7 @@ final class PlaylistPlaybackModel {
     stagedPlaylistLookupTask = nil
     stagedPlaylistLookupRoute = nil
     errorMessage = nil
-    guard isAuthorized else { return }
+    guard isAuthorized, network.isOnline() else { return }
     await resolveCatchupSongs(Array(songs.prefix(Self.catchupQueueLimit).map(\.id)))
   }
 
@@ -91,7 +92,7 @@ final class PlaylistPlaybackModel {
   }
 
   private func beginStagedPlaylistLookup(for playlist: PlaylistShelfPlaylist) {
-    guard !didLookUpStagedPlaylist else { return }
+    guard !didLookUpStagedPlaylist, network.isOnline() else { return }
     didLookUpStagedPlaylist = true
     guard let name = playlist.batch.playlist?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
       return
@@ -119,7 +120,7 @@ final class PlaylistPlaybackModel {
   }
 
   func resolveSongs(through index: Int) async {
-    guard isAuthorized, !songs.isEmpty, index >= 0 else { return }
+    guard isAuthorized, network.isOnline(), !songs.isEmpty, index >= 0 else { return }
     if activeRoute == .catchup {
       let startIndex = index / Self.catchupQueueLimit * Self.catchupQueueLimit
       let endIndex = min(startIndex + Self.catchupQueueLimit, songs.count)
@@ -179,6 +180,10 @@ final class PlaylistPlaybackModel {
       errorMessage = "That song is no longer in this playlist. Refresh and try again."
       return
     }
+    guard network.isOnline() else {
+      errorMessage = Self.offlinePlaybackMessage
+      return
+    }
     catchupFillTask?.cancel()
     catchupFillTask = nil
     await waitForStagedPlaylistLookup()
@@ -204,6 +209,10 @@ final class PlaylistPlaybackModel {
       Self.logger.info(
         "Catchup resolve count=\(queueIDs.count) elapsed=\(ContinuousClock.now - resolveStart, privacy: .public)"
       )
+      guard network.isOnline() else {
+        errorMessage = Self.offlinePlaybackMessage
+        return
+      }
       let playable = queueIDs.compactMap { id -> Song? in
         guard let song = resolvedSongs[id], song.playParameters != nil else {
           if resolvedSongs[id] != nil { notFoundSongIDs.insert(id) }
@@ -254,12 +263,14 @@ final class PlaylistPlaybackModel {
         catchupFillTask = Task { @MainActor in await player.fill(remaining) }
       case let .failed(message):
         Self.logger.error("Catchup playback failed: \(message, privacy: .public)")
-        if playbackAttemptID == attemptID { errorMessage = message }
+        if playbackAttemptID == attemptID {
+          errorMessage = network.isOnline() ? message : Self.offlinePlaybackMessage
+        }
       }
       return
     }
     guard let startingSong = await resolveSong(songID) else {
-      errorMessage = "That song couldn't be found in Apple Music."
+      errorMessage = network.isOnline() ? "That song couldn't be found in Apple Music." : Self.offlinePlaybackMessage
       return
     }
     do {
@@ -288,7 +299,7 @@ final class PlaylistPlaybackModel {
       try await client.playSongs(orderedSongs, startingSong)
       errorMessage = nil
     } catch {
-      errorMessage = error.localizedDescription
+      errorMessage = network.isOnline() ? error.localizedDescription : Self.offlinePlaybackMessage
     }
   }
 
@@ -307,9 +318,17 @@ final class PlaylistPlaybackModel {
       errorMessage = "Allow Apple Music in Vinyl Fever first."
       return
     }
+    guard network.isOnline() else {
+      errorMessage = Self.offlinePlaybackMessage
+      return
+    }
     isPreparingPlayback = true
     defer { if playbackAttemptID == nil { isPreparingPlayback = false } }
     await resolveCatchupSongs(ids)
+    guard network.isOnline() else {
+      errorMessage = Self.offlinePlaybackMessage
+      return
+    }
     guard let firstPlayableID = ids.first(where: { resolvedSongs[$0]?.playParameters != nil }) else {
       errorMessage = "None of these songs are playable in Apple Music."
       return
@@ -318,7 +337,7 @@ final class PlaylistPlaybackModel {
   }
 
   func playLike(_ like: RecommendationLike, afterCurrent: Bool) async {
-    guard isAuthorized else { return }
+    guard isAuthorized, network.isOnline() else { return }
     let reference = PlaylistShelfSong(
       id: "like|\(like.title)|\(like.artist)", title: like.title, artist: like.artist,
       album: nil, year: nil, familiarity: "", why: nil, like: []
@@ -336,7 +355,7 @@ final class PlaylistPlaybackModel {
       }
       errorMessage = nil
     } catch {
-      errorMessage = error.localizedDescription
+      errorMessage = network.isOnline() ? error.localizedDescription : Self.offlinePlaybackMessage
     }
   }
 
@@ -353,6 +372,7 @@ final class PlaylistPlaybackModel {
   }
 
   private func resolve(_ reference: PlaylistShelfSong, includeStagedPlaylist: Bool = true) async -> Song? {
+    guard network.isOnline() else { return nil }
     if includeStagedPlaylist {
       let stagedMatches = (matchedPlaylist?.tracks?.compactMap { track -> Song? in
         guard case let .song(song) = track else { return nil }
@@ -381,9 +401,15 @@ final class PlaylistPlaybackModel {
   }
 }
 
-private extension PlaylistPlaybackModel {
+extension PlaylistPlaybackModel {
+  static let offlinePlaybackMessage = "You're offline. These songs play once you're back online."
+
+  func clearOfflinePlaybackError() {
+    if errorMessage == Self.offlinePlaybackMessage { errorMessage = nil }
+  }
+
   func resolveCatchupSongs(_ requestedIDs: [String]) async {
-    guard activeRoute == .catchup, isAuthorized else { return }
+    guard activeRoute == .catchup, isAuthorized, network.isOnline() else { return }
     if let catchupResolutionTask { await catchupResolutionTask.value }
     let requested = Set(requestedIDs.prefix(Self.catchupQueueLimit))
     let pending = songs.filter { requested.contains($0.id) && resolvedSongs[$0.id] == nil && !notFoundSongIDs.contains($0.id) }
@@ -415,7 +441,7 @@ private extension PlaylistPlaybackModel {
         }
       } catch {
         Self.logger.error("Catchup catalog resolve failed: \(error.localizedDescription, privacy: .public)")
-        if activeRoute == .catchup { errorMessage = error.localizedDescription }
+        if activeRoute == .catchup, network.isOnline() { errorMessage = error.localizedDescription }
       }
       resolvingSongIDs.subtract(ids)
       catchupResolutionTask = nil

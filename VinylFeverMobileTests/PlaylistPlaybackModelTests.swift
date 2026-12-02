@@ -7,6 +7,50 @@ import VinylFeverNotes
 
 struct PlaylistPlaybackModelTests {
   @Test @MainActor
+  func catchupDoesNotResolveOrPlayWhileOffline() async {
+    let catchup = [PlaylistCatchupSong(id: "catalog-a", title: "A", artist: "Artist",
+      album: nil, releaseDate: nil, dateAdded: nil, sources: ["One"])]
+    let model = withDependencies({ dependencies in
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.networkPathClient.isOnline = { false }
+    }) { PlaylistPlaybackModel() }
+
+    await model.prepareCatchup(catchup)
+    await model.playAllCatchup()
+
+    #expect(model.resolvedSongs.isEmpty)
+    #expect(model.notFoundSongIDs.isEmpty)
+    #expect(model.errorMessage == PlaylistPlaybackModel.offlinePlaybackMessage)
+    #expect(!model.isPreparingPlayback)
+  }
+
+  @Test @MainActor
+  func catchupPreparedOfflineResolvesWhenPreparedAgainOnline() async throws {
+    let catchup = [PlaylistCatchupSong(id: "catalog-a", title: "A", artist: "Artist",
+      album: nil, releaseDate: nil, dateAdded: nil, sources: ["One"])]
+    let online = OnlineBox()
+    var requestedBatches: [[String]] = []
+    let model = withDependencies({ dependencies in
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.networkPathClient.isOnline = { online.value }
+      dependencies.playlistMusicClient.catalogSongsByIDs = { ids in
+        requestedBatches.append(ids)
+        return [try song("A", "Artist", id: "catalog-a")]
+      }
+    }) { PlaylistPlaybackModel() }
+
+    await model.prepareCatchup(catchup)
+    #expect(requestedBatches.isEmpty)
+
+    online.value = true
+    await model.prepareCatchup(catchup)
+    await model.prepareCatchup(catchup)
+
+    #expect(requestedBatches == [["catalog-a"]])
+    #expect(model.resolvedSongs.keys.sorted() == ["catalog-a"])
+  }
+
+  @Test @MainActor
   func catchupStartsWithOnlyThePreparedStartingSong() async throws {
     let clock = TestClock()
     let database = try MobileDatabase.openInMemory()
@@ -794,5 +838,15 @@ private actor PlaylistLookupGate {
   func release(_ playlists: [Playlist]) {
     continuation?.resume(returning: playlists)
     continuation = nil
+  }
+}
+
+private final class OnlineBox: @unchecked Sendable {
+  private let lock = NSLock()
+  private var online = false
+
+  var value: Bool {
+    get { lock.withLock { online } }
+    set { lock.withLock { online = newValue } }
   }
 }

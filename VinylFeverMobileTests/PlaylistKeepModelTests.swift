@@ -7,6 +7,44 @@ import VinylFeverNotes
 
 struct PlaylistKeepModelTests {
   @Test @MainActor
+  func offlineKeepExplainsConnectionRequirementWithoutSaving() async throws {
+    let model = withDependencies({ dependencies in
+      dependencies.keepLibraryClient.isAuthorized = { true }
+      dependencies.networkPathClient.isOnline = { false }
+    }) { PlaylistKeepModel() }
+
+    await model.keepButtonTapped(for: shelfSong(), resolvedSong: try song(id: "catalog"))
+    await model.save()
+
+    #expect(model.playlists.isEmpty)
+    #expect(model.errorMessage == "Keeping needs a connection. Try again when you're back online.")
+  }
+
+  @Test @MainActor
+  func keepThatSucceedsAsTheConnectionDropsShowsNoError() async throws {
+    let appended = AppendRecorder()
+    let online = KeepOnlineBox()
+    let model = withDependencies({ dependencies in
+      dependencies.keepLibraryClient.isAuthorized = { true }
+      dependencies.networkPathClient.isOnline = { online.value }
+      dependencies.keepLibraryClient.readRoles = { try roles() }
+      dependencies.keepLibraryClient.editablePlaylists = { [KeepLibraryPlaylist(id: "keepers", name: "Vinyl Fever Keepers")] }
+      dependencies.keepLibraryClient.tracks = { _ in [] }
+      dependencies.keepLibraryClient.append = { playlistID, reference in
+        await appended.add(playlistID, reference)
+        online.value = false
+      }
+    }) { PlaylistKeepModel() }
+
+    await model.keepButtonTapped(for: shelfSong(year: 2023), resolvedSong: try song(id: "catalog"))
+    await model.save()
+
+    #expect(await appended.values.map(\.0) == ["keepers"])
+    #expect(model.errorMessage == nil)
+    #expect(model.destination == nil)
+  }
+
+  @Test @MainActor
   func savesCatalogAndLibraryReferencesToCheckedPlaylists() async throws {
     for (id, expected) in [("catalog-id", PlaylistSongSource.catalog), ("i.library-id", .libraryUpload)] {
       let appended = AppendRecorder()
@@ -256,5 +294,15 @@ private actor TrackReadRecorder {
       }
     }
     return []
+  }
+}
+
+private final class KeepOnlineBox: @unchecked Sendable {
+  private let lock = NSLock()
+  private var online = true
+
+  var value: Bool {
+    get { lock.withLock { online } }
+    set { lock.withLock { online = newValue } }
   }
 }
