@@ -27,6 +27,34 @@ struct PlaylistCatchupModelTests {
   }
 
   @Test @MainActor
+  func refreshBackOnlineClearsTheOfflineFlag() async throws {
+    let database = try MobileDatabase.openInMemory()
+    let network = MutableNetworkStatus(false)
+    let model = withDependencies({ dependencies in
+      dependencies.mobileCacheDatabase = database
+      dependencies.date.now = Date(timeIntervalSince1970: 1_800_000_000)
+      dependencies.keepLibraryClient.isAuthorized = { true }
+      dependencies.keepLibraryClient.libraryPlaylists = { [] }
+      dependencies.keepLibraryClient.readRoles = { nil }
+      dependencies.playlistListeningLogClient.read = { _, _ in [] }
+      dependencies.playlistCatchupFolderClient.read = {
+        TrackedPlaylistFolderRead(snapshots: [], unreadableFileCount: 0, totalFileCount: 0)
+      }
+      dependencies.networkPathClient.isOnline = { network.value }
+    }) { PlaylistCatchupModel() }
+
+    await model.refresh()
+    #expect(model.needsRefreshWhenOnline)
+
+    network.set(true)
+    await model.refresh()
+
+    #expect(!model.needsRefreshWhenOnline)
+    #expect(model.isAvailable)
+    #expect(model.errorMessage == nil)
+  }
+
+  @Test @MainActor
   func requestFailureAfterGoingOfflineKeepsCachedCatchupQuiet() async throws {
     let database = try MobileDatabase.openInMemory()
     let cached = [song("cached", "Cached")]

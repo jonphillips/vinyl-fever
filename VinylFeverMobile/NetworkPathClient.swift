@@ -10,12 +10,9 @@ struct NetworkPathClient {
   var updates: @Sendable () -> AsyncStream<Bool> = { AsyncStream { _ in } }
 }
 
-extension NetworkPathClient: TestDependencyKey {
-  static var testValue: Self { Self() }
-  static var previewValue: Self { Self() }
-}
-
-private enum NetworkPathClientKey: TestDependencyKey {
+// `DependencyKey`, not `TestDependencyKey`: a live context reads `liveValue` only through a
+// `DependencyKey` conformance, and otherwise falls back to `testValue`, which is always online.
+private enum NetworkPathClientKey: DependencyKey {
   static let liveValue = NetworkPathMonitor.shared.client
   static let testValue = NetworkPathClient(
     isOnline: { true },

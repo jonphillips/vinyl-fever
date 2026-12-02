@@ -64,12 +64,12 @@ final class PlaylistPlaybackModel {
   }
 
   func prepareCatchup(_ catchupSongs: [PlaylistCatchupSong], unplayedIDs: Set<String>? = nil) async {
-    let wasAuthorized = isAuthorized
     isAuthorized = client.isAuthorized()
     let route = PlaylistShelfSelection.catchup
     catchupUnplayedIDs = unplayedIDs
     guard activeRoute != route || songs.map(\.id) != catchupSongs.map(\.id) else {
-      if !wasAuthorized && isAuthorized {
+      // Also after reconnecting: rows that appeared offline resolved nothing. Resolved songs are skipped.
+      if isAuthorized {
         await resolveCatchupSongs(Array(songs.prefix(Self.catchupQueueLimit).map(\.id)))
       }
       return

@@ -330,6 +330,10 @@ private struct PlaylistCatchupDetailView: View {
           if !connectivityModel.isOnline {
             Label("Offline · showing what this iPhone saved", systemImage: "wifi.slash")
               .font(.callout).foregroundStyle(.secondary)
+            // Offline refreshes set no error, so one here (authorization, folder access) is real.
+            if let error = model.errorMessage {
+              Text(error).font(.callout).foregroundStyle(.secondary)
+            }
             if let error = playbackModel.errorMessage, error == PlaylistPlaybackModel.offlinePlaybackMessage {
               Text(error).font(.callout).foregroundStyle(.secondary)
             }

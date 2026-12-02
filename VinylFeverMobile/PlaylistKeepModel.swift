@@ -144,9 +144,9 @@ final class PlaylistKeepModel {
         failures.append("\(playlist.name): \(error.localizedDescription)")
       }
     }
-    errorMessage = !network.isOnline()
-      ? "Keeping needs a connection. Try again when you're back online."
-      : failures.isEmpty ? nil : failures.joined(separator: "\n")
+    errorMessage = failures.isEmpty ? nil
+      : network.isOnline() ? failures.joined(separator: "\n")
+      : "Keeping needs a connection. Try again when you're back online."
     if failures.isEmpty { destination = nil }
   }
 
