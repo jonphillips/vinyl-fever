@@ -6,10 +6,6 @@ plan PR moves it into a milestone or effort and sets `docs/NEXT_UP.md`.
 
 ## Candidates & parked work
 
-- **Lyrics in Vinyl Fever** (Jon, 2026-11-29). He sometimes switches to Music just to read the lyrics of
-  the song he's hearing. Separate from [catchup-plays-and-remembers](efforts/archive/catchup-plays-and-remembers.md).
-  Check first what MusicKit exposes (as of the architect's last reading it offers no lyrics API to third-party
-  apps), so the cheap answer may be a "Show in Music" jump from the now-playing strip.
 - **Siri AI tool intents — wait for the release, not the beta** (Jon and the architect,
   2026-11-16). Apple's Siri AI developer preview
   ([news](https://developer.apple.com/news/?id=gdk2umrf),
@@ -23,7 +19,8 @@ plan PR moves it into a milestone or effort and sets `docs/NEXT_UP.md`.
 - **From M24 (architect, 2026-11-08):**
   - **Dismiss a staged playlist from the phone,** writing M24 S4's `dismissed` line. Today the
     14-day rule archives one he never creates.
-  - **Tap the player strip to jump to the song** in the open playlist.
+  - **Show the playing song in its playlist.** Since M26, tapping the strip opens the full-screen
+    player, so this would be a "Show in playlist" button there.
 - **Phone shelf: re-read only what changed** (architect, 2026-11-08). After
   [phone-remembers-shelf](efforts/archive/phone-remembers-shelf.md), every launch still re-reads every
   ledger file and every Keepers playlist's tracks behind the cached shelf. Skip ledger files whose
