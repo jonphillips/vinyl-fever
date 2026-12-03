@@ -366,6 +366,37 @@ struct DJProbeModelTests {
     try? FileManager.default.removeItem(at: root)
   }
 
+  @Test func applicationPlayerPreviousFromLastSongDoesNotReplaceQueue() async throws {
+    let songs = try (0..<13).map { try testSong(id: "song-\($0)", title: "Song \($0)") }
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    var continuation: AsyncStream<(DJTrack?, DJProbeSnapshot)>.Continuation?
+    var replacedQueues: [[String]] = []
+    let model = withDependencies({ dependencies in
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.networkPathClient.isOnline = { true }
+      dependencies.djProbeClient.startApplicationQueue = { _, _ in }
+      dependencies.djProbeClient.replaceApplicationQueue = { queue, _ in replacedQueues.append(queue.map(\.id.rawValue)) }
+      dependencies.djProbeClient.changes = { _ in AsyncStream { continuation = $0 } }
+      dependencies.continuousClock = TestClock()
+    }) {
+      DJProbeModel(loadSongs: { songs }, folderAccess: { body in try body(root) })
+    }
+    model.arm = .vinylFever
+    await model.start()
+    while continuation == nil { await Task.yield() }
+    let fifthTrack = DJTrack(catalogID: "song-9", title: "Song 9", artist: "Artist", album: nil, releaseYear: nil)
+    continuation?.yield((fifthTrack, .init(playbackStatus: "playing", playbackTime: 100,
+      catalogID: "song-9", duration: 180)))
+    for _ in 0..<20 { await Task.yield() }
+    let thirdTrack = DJTrack(catalogID: "song-8", title: "Song 8", artist: "Artist", album: nil, releaseYear: nil)
+    continuation?.yield((thirdTrack, .init(playbackStatus: "playing", playbackTime: 1,
+      catalogID: "song-8", duration: 180)))
+    for _ in 0..<30 { await Task.yield() }
+    #expect(replacedQueues.isEmpty)
+    model.stop()
+    try? FileManager.default.removeItem(at: root)
+  }
+
   @Test func deliberatePauseAtStartOfLastSongDoesNotReplaceQueue() async throws {
     let songs = try (0..<11).map { try testSong(id: "song-\($0)", title: "Song \($0)") }
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

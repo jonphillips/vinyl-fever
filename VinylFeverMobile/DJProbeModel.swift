@@ -326,8 +326,9 @@ final class DJProbeModel {
     let noEntryAfterLastSong = snapshot.catalogID == nil && lastObservedApplicationID == lastID
     let wrappedToEarlierSong: Bool
     if let track, lastObservedApplicationID == lastID,
-      let currentIndex = applicationBatchIDs.firstIndex(of: track.catalogID),
-      currentIndex < applicationBatchIDs.count - 1 {
+      applicationBatchIDs.count > 1,
+      // A skip past the last song wraps to the first; Previous from the last song goes to the one before it.
+      applicationBatchIDs.firstIndex(of: track.catalogID) == 0 {
       wrappedToEarlierSong = true
     } else {
       wrappedToEarlierSong = false
