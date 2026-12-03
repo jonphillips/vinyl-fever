@@ -1,5 +1,11 @@
 # Done log
 
+## 2026-12-03 — The DJ probe: arm A keeps playing after the voice · Dispatch 3 (`effort/the-dj-probe-arm-a-keeps-playing`)
+
+- **Result:** Arm A speech now leaves the application audio session untouched, its keep-awake control is disabled, and audio-session mutations run on a dedicated actor. Session calls slower than one second are logged as session errors.
+- **Verification:** Ran against f4188e1 (pushed to origin/effort/the-dj-probe-arm-a-keeps-playing). Passed: swift test --package-path VinylFeverListening; swift test --package-path VinylFeverCore; xcodebuild -scheme VinylFeverMobile -destination generic/platform=iOS Simulator -skipMacroValidation build; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation test; swift test --package-path VinylFeverNotes; swiftlint lint --strict; xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation test. Failed: none. 168 mobile tests, 105 macOS tests, 94 Notes tests, 57 Listening tests, and 354 Core tests passed; strict SwiftLint passed; generic iOS simulator build passed.
+- **Owed:** M27 S0c's device gate, in [device-passes.md](device-passes.md).
+
 ## 2026-12-03 — The DJ probe fixed after its first walk (`effort/the-dj-probe-fixed-after-its-fir`)
 
 - **Result:** Arm A now starts and fills through CatchupPlayer; keep-awake recovers after audio events and unduck failure; voice selection, rate, preview, and probe logging are available.
