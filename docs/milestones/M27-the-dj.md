@@ -253,7 +253,7 @@ results here from Jon's walks and the probe file, then plans S1 and S2 in a plan
   app's own audio either. And `setActive` blocks the calling thread, which is the main actor here,
   so a slow or stuck deactivation freezes the UI until the watchdog kills the app.
 
-- [ ] **S0c — Arm A leaves the audio session alone; session calls leave the main actor.**
+- [x] **S0c — Arm A leaves the audio session alone; session calls leave the main actor.**
   - **In arm A, speech doesn't touch the session.** No `setCategory`, no `setActive`, and no
     restore afterward: the player already holds an active `.playback` session, and the
     synthesizer speaks through it. *Over the intro* in arm A speaks over the music at full
