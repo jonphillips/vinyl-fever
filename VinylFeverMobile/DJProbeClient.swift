@@ -256,8 +256,13 @@ private final class DJAudioRuntime: NSObject, @preconcurrency AVSpeechSynthesize
           Task { @MainActor in self?.restartKeepAwake(trigger: "interruptionEnded", continuation: continuation) }
         }
       })
-      tokens.values.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] _ in
-        Task { @MainActor in self?.restartKeepAwake(trigger: "engineConfigurationChange", continuation: continuation) }
+      tokens.values.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] note in
+        let changed = (note.object as AnyObject?).map(ObjectIdentifier.init)
+        MainActor.assumeIsolated {
+          // Only the keep-awake engine's own changes; restarting replaces it.
+          guard let self, let engine = self.engine, changed == ObjectIdentifier(engine) else { return }
+          self.restartKeepAwake(trigger: "engineConfigurationChange", continuation: continuation)
+        }
       })
       tokens.values.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
         Task { @MainActor in self?.restartKeepAwake(trigger: "mediaServicesReset", continuation: continuation) }
