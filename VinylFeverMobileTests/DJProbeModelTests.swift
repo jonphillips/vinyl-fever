@@ -15,11 +15,16 @@ struct DJProbeModelTests {
     let model = withDependencies({ dependencies in
       dependencies.playlistMusicClient.isAuthorized = { true }
       dependencies.networkPathClient.isOnline = { true }
-      dependencies.djProbeClient.startApplicationPlayer = { _ in }
+      dependencies.djProbeClient.stopKeepAwake = {}
+      dependencies.djProbeClient.startKeepAwake = {}
+      dependencies.continuousClock = TestClock()
+      dependencies.djProbeClient.applicationMusicClient = { $0 }
+      dependencies.playlistMusicClient.startSong = { _ in }
+      dependencies.playlistMusicClient.appendSongs = { _ in }
       dependencies.djProbeClient.changes = { _ in AsyncStream { continuation = $0 } }
       dependencies.djProbeClient.pause = { _ in actions.append("pause") }
       dependencies.djProbeClient.seekToStart = { _ in actions.append("seek") }
-      dependencies.djProbeClient.speak = { _, _ in actions.append("speak"); return .init(voice: "Alex", startedAt: Date(), durationMilliseconds: 10, wasCutOff: false) }
+      dependencies.djProbeClient.speak = { _, _, _, _ in actions.append("speak"); return .init(voice: "Alex", startedAt: Date(), durationMilliseconds: 10, wasCutOff: false) }
       dependencies.djProbeClient.play = { _ in actions.append("play") }
     }) {
       DJProbeModel(loadSongs: { [song] }, folderAccess: { body in try body(temporaryFolder) })
@@ -46,7 +51,11 @@ struct DJProbeModelTests {
       dependencies.continuousClock = clock
       dependencies.playlistMusicClient.isAuthorized = { true }
       dependencies.networkPathClient.isOnline = { true }
-      dependencies.djProbeClient.startApplicationPlayer = { _ in }
+      dependencies.djProbeClient.stopKeepAwake = {}
+      dependencies.djProbeClient.startKeepAwake = {}
+      dependencies.djProbeClient.applicationMusicClient = { $0 }
+      dependencies.playlistMusicClient.startSong = { _ in }
+      dependencies.playlistMusicClient.appendSongs = { _ in }
       dependencies.djProbeClient.changes = { _ in AsyncStream { _ in } }
       dependencies.djProbeClient.startKeepAwake = {}
       dependencies.djProbeClient.stopKeepAwake = { stoppedKeepAwake += 1 }
@@ -73,8 +82,13 @@ struct DJProbeModelTests {
     let model = withDependencies({ dependencies in
       dependencies.playlistMusicClient.isAuthorized = { true }
       dependencies.networkPathClient.isOnline = { true }
+      dependencies.djProbeClient.stopKeepAwake = {}
+      dependencies.playlistMusicClient.startSong = { _ in }
+      dependencies.playlistMusicClient.appendSongs = { _ in }
+      dependencies.djProbeClient.startKeepAwake = {}
+      dependencies.continuousClock = TestClock()
       dependencies.djProbeClient.changes = { _ in AsyncStream { continuation = $0 } }
-      dependencies.djProbeClient.speak = { _, _ in
+      dependencies.djProbeClient.speak = { _, _, _, _ in
         speechCount += 1
         if speechCount == 1 {
           return await withCheckedContinuation { firstSpeech = $0 }
@@ -112,10 +126,15 @@ struct DJProbeModelTests {
     let model = withDependencies({ dependencies in
       dependencies.playlistMusicClient.isAuthorized = { true }
       dependencies.networkPathClient.isOnline = { true }
+      dependencies.djProbeClient.stopKeepAwake = {}
+      dependencies.playlistMusicClient.startSong = { _ in }
+      dependencies.playlistMusicClient.appendSongs = { _ in }
+      dependencies.djProbeClient.startKeepAwake = {}
+      dependencies.continuousClock = TestClock()
       dependencies.djProbeClient.changes = { _ in AsyncStream { continuation = $0 } }
       dependencies.djProbeClient.pause = { _ in actions.append("pause") }
       dependencies.djProbeClient.seekToStart = { _ in actions.append("seek") }
-      dependencies.djProbeClient.speak = { _, _ in
+      dependencies.djProbeClient.speak = { _, _, _, _ in
         actions.append("speak")
         return .init(voice: "Alex", startedAt: Date(), durationMilliseconds: 10, wasCutOff: true)
       }
@@ -141,8 +160,13 @@ struct DJProbeModelTests {
     let model = withDependencies({ dependencies in
       dependencies.playlistMusicClient.isAuthorized = { true }
       dependencies.networkPathClient.isOnline = { true }
+      dependencies.djProbeClient.stopKeepAwake = {}
+      dependencies.playlistMusicClient.startSong = { _ in }
+      dependencies.playlistMusicClient.appendSongs = { _ in }
+      dependencies.djProbeClient.startKeepAwake = {}
+      dependencies.continuousClock = TestClock()
       dependencies.djProbeClient.changes = { _ in AsyncStream { continuation = $0 } }
-      dependencies.djProbeClient.speak = { _, _ in
+      dependencies.djProbeClient.speak = { _, _, _, _ in
         .init(voice: "Alex", startedAt: Date(), durationMilliseconds: 10, wasCutOff: false, restoreError: "session busy")
       }
     }) {
@@ -168,6 +192,135 @@ struct DJProbeModelTests {
     #expect(!model.keepAwake)
     model.arm = .music
     #expect(model.keepAwake)
+  }
+
+  @Test func applicationPlayerStartsOneSongThenFillsCatchupBatches() async throws {
+    let songs = try (0..<13).map { try testSong(id: "song-\($0)", title: "Song \($0)") }
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    var started: [String] = []
+    var appended: [[String]] = []
+    let model = withDependencies({ dependencies in
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.networkPathClient.isOnline = { true }
+      dependencies.djProbeClient.stopKeepAwake = {}
+      dependencies.playlistMusicClient.startSong = { _ in }
+      dependencies.playlistMusicClient.appendSongs = { _ in }
+      dependencies.djProbeClient.startKeepAwake = {}
+      dependencies.continuousClock = TestClock()
+      dependencies.djProbeClient.applicationMusicClient = { source in
+        var client = source
+        client.startSong = { song in
+          started.append(song.id.rawValue)
+          if song.id.rawValue == "song-0" { throw NSError(domain: "start", code: 1) }
+        }
+        client.appendSongs = { appended.append($0.map(\.id.rawValue)) }
+        return client
+      }
+    }) {
+      DJProbeModel(loadSongs: { songs }, folderAccess: { body in try body(root) })
+    }
+    model.arm = .vinylFever
+    await model.start()
+    #expect(started == ["song-0", "song-1"])
+    #expect(appended.map(\.count) == [10, 1])
+    let logURL = try #require(FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("Probes"), includingPropertiesForKeys: nil).first)
+    let log = try String(contentsOf: logURL, encoding: .utf8)
+    #expect(log.contains("\"event\":\"error\"") && log.contains("\"where\":\"start\"") && log.contains("song-0"))
+    model.stop()
+    try? FileManager.default.removeItem(at: root)
+  }
+
+  @Test func savedVoiceIsUsedAndMissingVoiceFallsBack() async throws {
+    let song = try testSong()
+    let voices = [
+      DJVoice(id: "enhanced", name: "Ava", region: "US", quality: .enhanced),
+      DJVoice(id: "premium", name: "Zoe", region: "US", quality: .premium),
+      DJVoice(id: "default", name: "Samantha", region: "US", quality: .defaultVoice)
+    ]
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    var spokenIDs: [String?] = []
+    var continuation: AsyncStream<(DJTrack?, DJProbeSnapshot)>.Continuation?
+    let model = withDependencies({ dependencies in
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.networkPathClient.isOnline = { true }
+      dependencies.djProbeClient.stopKeepAwake = {}
+      dependencies.djProbeClient.startKeepAwake = {}
+      dependencies.continuousClock = TestClock()
+      dependencies.playlistMusicClient.startSong = { _ in }
+      dependencies.djProbeClient.voices = { voices }
+      dependencies.djProbeClient.changes = { _ in AsyncStream { continuation = $0 } }
+      dependencies.djProbeClient.speak = { _, _, identifier, _ in
+        spokenIDs.append(identifier)
+        return .init(voice: "Test", voiceIdentifier: identifier ?? "", startedAt: Date(), durationMilliseconds: 1, wasCutOff: false)
+      }
+    }) {
+      DJProbeModel(loadSongs: { [song] }, folderAccess: { body in try body(root) })
+    }
+    model.configureVoice(identifier: "enhanced", rate: 0.55)
+    await model.start()
+    while continuation == nil { await Task.yield() }
+    let track = DJTrack(catalogID: song.id.rawValue, title: "Song", artist: "Artist", album: nil, releaseYear: nil)
+    continuation?.yield((track, .init(playbackStatus: "playing", playbackTime: 0, catalogID: track.catalogID)))
+    for _ in 0..<30 where spokenIDs.isEmpty { await Task.yield() }
+    #expect(model.voice == "Ava · US")
+    #expect(spokenIDs == ["enhanced"])
+    model.stop()
+    try? FileManager.default.removeItem(at: root)
+
+    var fallbackSpokenIDs: [String?] = []
+    var fallbackContinuation: AsyncStream<(DJTrack?, DJProbeSnapshot)>.Continuation?
+    let fallbackModel = withDependencies({ dependencies in
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.networkPathClient.isOnline = { true }
+      dependencies.djProbeClient.stopKeepAwake = {}
+      dependencies.djProbeClient.startKeepAwake = {}
+      dependencies.continuousClock = TestClock()
+      dependencies.playlistMusicClient.startSong = { _ in }
+      dependencies.djProbeClient.voices = { voices }
+      dependencies.djProbeClient.changes = { _ in AsyncStream { fallbackContinuation = $0 } }
+      dependencies.djProbeClient.speak = { _, _, identifier, _ in
+        fallbackSpokenIDs.append(identifier)
+        return .init(voice: "Test", voiceIdentifier: identifier ?? "", startedAt: Date(), durationMilliseconds: 1, wasCutOff: false)
+      }
+    }) {
+      DJProbeModel(loadSongs: { [song] }, folderAccess: { body in try body(root) })
+    }
+    fallbackModel.configureVoice(identifier: "missing", rate: 0.5)
+    await fallbackModel.start()
+    while fallbackContinuation == nil { await Task.yield() }
+    fallbackContinuation?.yield((track, .init(playbackStatus: "playing", playbackTime: 0, catalogID: track.catalogID)))
+    for _ in 0..<30 where fallbackSpokenIDs.isEmpty { await Task.yield() }
+    #expect(fallbackModel.voice == "Zoe · US")
+    #expect(fallbackModel.voiceIdentifier == "premium")
+    #expect(fallbackSpokenIDs == ["premium"])
+    fallbackModel.stop()
+    try? FileManager.default.removeItem(at: root)
+  }
+
+  @Test func keepAwakeRestartSignalIsLogged() async throws {
+    let song = try testSong()
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    var continuation: AsyncStream<DJProbeSignal>.Continuation?
+    let model = withDependencies({ dependencies in
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.networkPathClient.isOnline = { true }
+      dependencies.continuousClock = TestClock()
+      dependencies.djProbeClient.startKeepAwake = {}
+      dependencies.djProbeClient.stopKeepAwake = {}
+      dependencies.playlistMusicClient.startSong = { _ in }
+      dependencies.djProbeClient.signals = { AsyncStream { continuation = $0 } }
+    }) {
+      DJProbeModel(loadSongs: { [song] }, folderAccess: { body in try body(root) })
+    }
+    await model.start()
+    while continuation == nil { await Task.yield() }
+    continuation?.yield(.keepAwake(trigger: "interruptionEnded", error: "session unavailable"))
+    for _ in 0..<30 where model.lastError == nil { await Task.yield() }
+    let logURL = try #require(FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("Probes"), includingPropertiesForKeys: nil).first)
+    let log = try String(contentsOf: logURL, encoding: .utf8)
+    #expect(log.contains("\"event\":\"keepAwake\"") && log.contains("\"reason\":\"interruptionEnded\"") && log.contains("session unavailable"))
+    model.stop()
+    try? FileManager.default.removeItem(at: root)
   }
 
   private func testSong(id: String = "song-1", title: String = "Song") throws -> Song {

@@ -23,7 +23,7 @@ struct CatchupPlayer: Sendable {
 
   var client: PlaylistMusicClient
 
-  func start(_ songs: [Song]) async -> CatchupPlayResult {
+  func start(_ songs: [Song], onSkipped: @MainActor @Sendable (CatchupSkippedSong) -> Void = { _ in }) async -> CatchupPlayResult {
     var skipped: [CatchupSkippedSong] = []
     let startCount = min(Self.startLimit, songs.count)
 
@@ -40,6 +40,7 @@ struct CatchupPlayer: Sendable {
           error: error.localizedDescription
         )
         skipped.append(skippedSong)
+        await onSkipped(skippedSong)
         Self.logger.error(
           "Catchup skipped start catalogID=\(skippedSong.id, privacy: .public) title=\(skippedSong.title, privacy: .public) error=\(skippedSong.error, privacy: .public)"
         )
@@ -49,9 +50,9 @@ struct CatchupPlayer: Sendable {
     return .failed(skipped.last?.error ?? "None of these songs are playable in Apple Music.")
   }
 
-  func fill(_ songs: [Song]) async {
+  func fill(_ songs: [Song], onSkipped: @MainActor @Sendable (CatchupSkippedSong) -> Void = { _ in }) async -> [CatchupSkippedSong] {
     var appended = 0
-    var skipped = 0
+    var skipped: [CatchupSkippedSong] = []
     var start = 0
 
     while start < songs.count, !Task.isCancelled {
@@ -69,7 +70,9 @@ struct CatchupPlayer: Sendable {
             appended += 1
           } catch {
             if error is CancellationError || Task.isCancelled { break }
-            skipped += 1
+            let skippedSong = CatchupSkippedSong(id: song.id.rawValue, title: song.title, error: error.localizedDescription)
+            skipped.append(skippedSong)
+            await onSkipped(skippedSong)
             Self.logger.error(
               "Catchup skipped fill catalogID=\(song.id.rawValue, privacy: .public) title=\(song.title, privacy: .public) error=\(error.localizedDescription, privacy: .public)"
             )
@@ -80,7 +83,8 @@ struct CatchupPlayer: Sendable {
     }
 
     Self.logger.info(
-      "Catchup fill appended=\(appended, privacy: .public) skipped=\(skipped, privacy: .public)"
+      "Catchup fill appended=\(appended, privacy: .public) skipped=\(skipped.count, privacy: .public)"
     )
+    return skipped
   }
 }

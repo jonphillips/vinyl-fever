@@ -23,6 +23,9 @@ final class DJProbeModel {
   private(set) var heartbeatCount = 0
   private(set) var lastError: String?
   private(set) var voice: String?
+  private(set) var voiceOptions: [DJVoice] = []
+  var voiceIdentifier: String?
+  var voiceRate: Float = 0.5
   var appState = "active"
 
   @ObservationIgnored @Dependency(\.djProbeClient) private var client
@@ -52,6 +55,23 @@ final class DJProbeModel {
   func open() { destination = .probe }
   func close() { destination = nil; stop() }
 
+  func configureVoice(identifier: String?, rate: Float) {
+    voiceIdentifier = identifier
+    voiceRate = rate
+    refreshVoices()
+  }
+
+  func refreshVoices() { voiceOptions = client.voices() }
+
+  func usePersonalVoice() async {
+    guard await client.requestPersonalVoice() else { return }
+    refreshVoices()
+  }
+
+  func previewVoice(identifier: String?, rate: Float) {
+    Task { _ = await client.speak("This is a preview of the selected voice.", keepAwake, identifier, rate) }
+  }
+
   func start() async {
     guard state == .stopped else { return }
     lastError = nil
@@ -76,25 +96,39 @@ final class DJProbeModel {
       }
       logFilename = filename
       if keepAwake { try client.startKeepAwake() }
-      voice = client.voiceName()
+      let selectedVoice = DJVoiceSelection.resolve(preferredID: voiceIdentifier, voices: client.voices())
+      voiceIdentifier = selectedVoice?.id
+      voice = selectedVoice?.label ?? "system default"
+      let player = CatchupPlayer(client: playerClient(for: arm))
       var musicRemaining: [Song] = []
+      let logSkipped: @MainActor @Sendable (CatchupSkippedSong) -> Void = { [weak self] skipped in
+        self?.write("error", where: "start", error: "\(skipped.title) (\(skipped.id)): \(skipped.error)")
+      }
       switch arm {
       case .music:
-        let player = CatchupPlayer(client: musicClient)
-        switch await player.start(songs) {
-        case let .started(_, _, remaining): musicRemaining = remaining
+        switch await player.start(songs, onSkipped: logSkipped) {
+        case let .started(_, _, remaining):
+          musicRemaining = remaining
         case let .failed(message): throw DJProbeStartError(message: message)
         }
       case .vinylFever:
-        try await client.startApplicationPlayer(songs)
+        switch await player.start(songs, onSkipped: logSkipped) {
+        case let .started(_, _, remaining):
+          musicRemaining = remaining
+        case let .failed(message): throw DJProbeStartError(message: message)
+        }
       }
       state = .running
       songCount = 0; announcementCount = 0; heartbeatCount = 0; lastAnnouncedID = nil
-      write("start", voice: voice, songCount: songs.count, batteryLevel: battery(), outputs: client.outputs())
+      write("start", voice: voice, songCount: songs.count, batteryLevel: battery(), outputs: client.outputs(),
+        voiceIdentifier: selectedVoice?.id, voiceQuality: selectedVoice?.quality, rate: voiceRate)
       observeSongs()
       observeSignals()
       heartbeatTask = Task { [weak self] in await self?.heartbeatLoop() }
-      if arm == .music { await CatchupPlayer(client: musicClient).fill(musicRemaining) }
+      let logFillSkipped: @MainActor @Sendable (CatchupSkippedSong) -> Void = { [weak self] skipped in
+        self?.write("error", where: "fill", error: "\(skipped.title) (\(skipped.id)): \(skipped.error)")
+      }
+      _ = await player.fill(musicRemaining, onSkipped: logFillSkipped)
     } catch {
       write("error", where: "start", error: error.localizedDescription)
       showError(error.localizedDescription)
@@ -127,8 +161,10 @@ final class DJProbeModel {
         let changedAt = Date()
         write("songChange", track: track, snapshot: snapshot, occurredAt: changedAt)
         let previousAnnouncement = announcementTask
-        previousAnnouncement?.cancel()
-        client.stopSpeaking()
+        if previousAnnouncement != nil {
+          previousAnnouncement?.cancel()
+          client.stopSpeaking()
+        }
         announcementTask = Task { [weak self] in
           await previousAnnouncement?.value
           guard !Task.isCancelled else { return }
@@ -145,11 +181,12 @@ final class DJProbeModel {
         try await client.seekToStart(arm)
       }
       let text = DJAnnouncement.text(title: track.title, artist: track.artist, album: track.album, releaseYear: track.releaseYear)
-      let result = await client.speak(text, keepAwake)
+      let result = await client.speak(text, keepAwake, voiceIdentifier, voiceRate)
       announcementCount += 1
       write("announced", track: track, text: text,
         delayMilliseconds: max(0, Int(result.startedAt.timeIntervalSince(changedAt) * 1_000)),
         durationMilliseconds: result.durationMilliseconds, wasCutOff: result.wasCutOff, voice: result.voice,
+        voiceIdentifier: result.voiceIdentifier, voiceQuality: result.voiceQuality, rate: result.rate,
         occurredAt: Date())
       if let restoreError = result.restoreError {
         write("error", where: "unduck", error: restoreError)
@@ -182,6 +219,7 @@ final class DJProbeModel {
         case let .interruptionBegan(reason): write("interruption", reason: "began: \(reason)")
         case let .interruptionEnded(reason): write("interruption", reason: "ended: \(reason)")
         case let .routeChange(outputs): write("routeChange", outputs: outputs)
+        case let .keepAwake(trigger, error): write("keepAwake", reason: trigger, error: error)
         }
       }
     }
@@ -191,6 +229,7 @@ final class DJProbeModel {
     text: String? = nil, delayMilliseconds: Int? = nil, durationMilliseconds: Int? = nil,
     wasCutOff: Bool? = nil, voice: String? = nil, songCount: Int? = nil,
     batteryLevel: Double? = nil, outputs: [String]? = nil, reason: String? = nil,
+    voiceIdentifier: String? = nil, voiceQuality: DJVoiceQuality? = nil, rate: Float? = nil,
     songCountTotal: Int? = nil, announcementCount: Int? = nil, heartbeatCount: Int? = nil,
     where: String? = nil, error: String? = nil, occurredAt: Date? = nil) {
     let now = occurredAt ?? Date()
@@ -201,7 +240,8 @@ final class DJProbeModel {
       title: track?.title, artist: track?.artist, album: track?.album,
       playbackStatus: snapshot?.playbackStatus, playbackTime: snapshot?.playbackTime, text: text,
       delayMilliseconds: delayMilliseconds, durationMilliseconds: durationMilliseconds, wasCutOff: wasCutOff,
-      voice: voice, songCount: songCount, batteryLevel: batteryLevel, outputs: outputs, reason: reason,
+      voice: voice, voiceIdentifier: voiceIdentifier, voiceQuality: voiceQuality?.rawValue, rate: rate,
+      songCount: songCount, batteryLevel: batteryLevel, outputs: outputs, reason: reason,
       songCountTotal: songCountTotal, announcementCount: announcementCount, heartbeatCount: heartbeatCount,
       where: `where`, error: error)
     do {
@@ -214,6 +254,9 @@ final class DJProbeModel {
   }
 
   private func showError(_ message: String) { lastError = message }
+  private func playerClient(for arm: DJProbeArm) -> PlaylistMusicClient {
+    arm == .vinylFever ? client.applicationMusicClient(musicClient) : musicClient
+  }
   private func battery() -> Double? { let value = client.batteryLevel(); return value < 0 ? nil : value }
   private static func safeDeviceName() -> String {
     let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
