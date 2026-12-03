@@ -8,7 +8,7 @@ its results. Rules in [../technical-architecture.md](../technical-architecture.m
 conflict, stop and flag it.*
 
 Status: Dispatched
-Summary: S0 probes on Jon's iPhone whether Vinyl Fever can stay awake with the phone locked and speak each song before it plays: once with Music as the player and the app kept awake by a silent audio session, and once with the app playing the songs itself through ApplicationMusicPlayer. Each run logs every song change, announcement, and heartbeat to the Probes folder. S1 (the DJ for real) and S2 (facts from real sources) are planned from those results.
+Summary: S0b fixes the probe after its first walk: arm A starts from one song (the long-queue error 6), and keep-awake restarts after an interruption. S0 probes on Jon's iPhone whether Vinyl Fever can stay awake with the phone locked and speak each song before it plays: once with Music as the player and the app kept awake by a silent audio session, and once with the app playing the songs itself through ApplicationMusicPlayer. Each run logs every song change, announcement, and heartbeat to the Probes folder. S1 (the DJ for real) and S2 (facts from real sources) are planned from those results.
 
 Jon asked for this on 2026-12-03, walking around New York City listening to Playlist Catchup: "I'm
 having to look at my watch every three minutes to figure out the song and the artist. Could we do
@@ -176,6 +176,48 @@ results here from Jon's walks and the probe file, then plans S1 and S2 in a plan
     songs are in recently played and the listening log, and that they left Catchup. Record what
     stayed awake, what ducking did, the delay before speech, battery use, and history here as
     "S0 results". Choose the player (Decision 6) and plan S1 and S2.
+
+## S0's first walk (architect, 2026-12-03, from `Probes/m27-s0-iPhone.jsonl`, 12:39–13:06 ET)
+
+- **Music plays works.** With the phone locked, heartbeats kept coming every 32 seconds, and
+  songs that changed in the background were announced about half a second later (*Pause, then
+  play*). *Over the intro* announced its first song 0.4 seconds after the change.
+- **Vinyl Fever plays never started.** All 8 starts failed with "MPMusicPlayerControllerErrorDomain
+  error 6". That's the same error as
+  [catchup-starts-from-one-song](../efforts/archive/catchup-starts-from-one-song.md): S0 gives
+  `ApplicationMusicPlayer` all 100 songs at once, and a long queue fails. Arm M doesn't hit it
+  because it goes through `CatchupPlayer`.
+- **Keep-awake doesn't survive an interruption.** An interruption began at 12:41:57 ET and ended
+  at 12:42:34. After that, with the phone locked again, there were no heartbeats for 5 minutes,
+  so iOS had suspended the app. An interruption stops `AVAudioEngine`, and nothing restarts it.
+- **The Marvis check (step 0) passed** (Jon, 10:14–10:30 ET). Marvis's own player played three
+  Dave Hause library songs, and all three reached the listening log (the 10:18 and 11:18 ET
+  polls). So an app-owned player's plays probably do reach recently played (Decision 7).
+- **A crash** Jon reported through TestFlight hadn't reached App Store Connect by 13:20 ET. Read it
+  with `testflight --feedback` before reviewing S0b.
+
+- [ ] **S0b — Fix the probe so arm A can start and keep-awake survives interruptions.**
+  - **Arm A starts like Catchup.** Build a `PlaylistMusicClient` value whose `startSong` sets
+    `ApplicationMusicPlayer.shared.queue` to the one song and plays it, and whose `appendSongs`
+    inserts at the queue's tail. Pass it to `CatchupPlayer`, so arm A gets the same start from
+    one song, batches of 10, and skips that arm M has. Don't change `PlaylistMusicClient`'s live
+    value. Log each skipped song as an `error` line (`where: "start"` or `"fill"`).
+  - **Keep-awake restarts itself.** `DJAudioRuntime` watches for the end of an interruption
+    (whatever its `shouldResume` option says), for `AVAudioEngineConfigurationChange`, and for a
+    media services reset. On each one, if keep-awake is on, it reactivates the session
+    (`.mixWithOthers`), restarts the engine, and calls `play()` on the node. Each restart, or its
+    failure, comes out of the client's `signals()` stream as a new case, which the model logs as
+    a `keepAwake` event with the trigger and the error, if any.
+  - **The unduck fallback.** In `restoreAudioSession`, when deactivation fails twice, restart the
+    silent playback (if keep-awake is on) before returning the error. Today it returns with the
+    engine paused, and keep-awake is lost.
+  - **DoD:**
+    - model tests: arm A starts through the injected client's `startSong` with one song and then
+      appends; a song arm A skips is logged; a `keepAwake` signal is logged with its trigger;
+    - green per [../verification.md](../verification.md);
+    - **Gate:** Jon reruns S0's walks 1–4, with an interruption (Siri or a call) during step 1.
+      The architect checks the file for heartbeats continuing after the interruption, and for
+      arm A starting and announcing.
 
 - [ ] **S1 — The DJ, for real.** *Planned from S0's results.* The DJ as a setting for Catchup and
   the playlists, through the player and style S0 picks. It can be started from Play Catchup by
