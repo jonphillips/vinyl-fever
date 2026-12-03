@@ -8,7 +8,7 @@ its results. Rules in [../technical-architecture.md](../technical-architecture.m
 conflict, stop and flag it.*
 
 Status: Dispatched
-Summary: S0b fixes the probe after its first walk: arm A starts from one song (the long-queue error 6), and keep-awake restarts after an interruption; it also adds a voice picker with rate and preview. S0 probes on Jon's iPhone whether Vinyl Fever can stay awake with the phone locked and speak each song before it plays: once with Music as the player and the app kept awake by a silent audio session, and once with the app playing the songs itself through ApplicationMusicPlayer. Each run logs every song change, announcement, and heartbeat to the Probes folder. S1 (the DJ for real) and S2 (facts from real sources) are planned from those results.
+Summary: S0c stops the speech code from reconfiguring and deactivating the audio session that arm A's own player uses (which stopped the music and froze the app), and moves session calls off the main actor. S0b fixes the probe after its first walk: arm A starts from one song (the long-queue error 6), and keep-awake restarts after an interruption; it also adds a voice picker with rate and preview. S0 probes on Jon's iPhone whether Vinyl Fever can stay awake with the phone locked and speak each song before it plays: once with Music as the player and the app kept awake by a silent audio session, and once with the app playing the songs itself through ApplicationMusicPlayer. Each run logs every song change, announcement, and heartbeat to the Probes folder. S1 (the DJ for real) and S2 (facts from real sources) are planned from those results.
 
 Jon asked for this on 2026-12-03, walking around New York City listening to Playlist Catchup: "I'm
 having to look at my watch every three minutes to figure out the song and the artist. Could we do
@@ -239,6 +239,41 @@ results here from Jon's walks and the probe file, then plans S1 and S2 in a plan
     - **Gate:** Jon reruns S0's walks 1–4, with an interruption (Siri or a call) during step 1.
       The architect checks the file for heartbeats continuing after the interruption, and for
       arm A starting and announcing.
+
+## S0b's walk (architect, 2026-12-03, build 0.1.0 (253), 14:11–14:13 ET)
+
+- **Arm A starts and plays now,** with Zoe (Premium) as the voice.
+- **Speech stops arm A's music, and the app freezes.** With *Over the intro*, Roses was announced
+  at 14:12:09, and the next heartbeat (14:12:36) shows the player `stopped` with no current song.
+  With *Pause, then play*, the song changed at 14:11:06 and no `announced` line was ever written.
+  Jon saw the music stop, the app freeze, and then (he believes) a crash.
+- **Why:** `ApplicationMusicPlayer` plays through the app's own audio session, the same
+  `AVAudioSession.sharedInstance()` that the speech code reconfigures and then deactivates after
+  each announcement. Deactivating it stops Vinyl Fever's own player. `.duckOthers` can't lower the
+  app's own audio either. And `setActive` blocks the calling thread, which is the main actor here,
+  so a slow or stuck deactivation freezes the UI until the watchdog kills the app.
+
+- [ ] **S0c — Arm A leaves the audio session alone; session calls leave the main actor.**
+  - **In arm A, speech doesn't touch the session.** No `setCategory`, no `setActive`, and no
+    restore afterward: the player already holds an active `.playback` session, and the
+    synthesizer speaks through it. *Over the intro* in arm A speaks over the music at full
+    volume, since MusicKit's players have no volume control and the app can't duck its own
+    audio. Show that under the Style picker when arm A is chosen ("Vinyl Fever plays can't lower
+    its own music; the voice plays over it").
+  - **In arm A, keep-awake is off and disabled.** The player holds the session, and the silent
+    loop's category would change the player's. Disable the toggle while arm A is chosen.
+  - **Arm M is unchanged,** except for the next point.
+  - **Session calls run off the main actor.** Every `setCategory` and `setActive` (keep-awake,
+    speech, restore, and restart) runs on one serial queue, or in an actor, that the main actor
+    awaits. A slow call then can't freeze the UI or trip the watchdog. Log any call that takes
+    longer than 1 second as an `error` with `where: "session"` and how long it took.
+  - **DoD:**
+    - model tests: in arm A, speak is called without session work, the restore is skipped, and no
+      `unduck` error is possible; the keep-awake toggle is forced off for arm A;
+    - green per [../verification.md](../verification.md);
+    - **Gate:** in arm A, both styles: the music keeps playing (or resumes, for *Pause, then
+      play*) after each announcement, and the app stays responsive. Arm M still behaves as in
+      S0's first walk.
 
 - [ ] **S1 — The DJ, for real.** *Planned from S0's results.* The DJ as a setting for Catchup and
   the playlists, through the player and style S0 picks. It can be started from Play Catchup by
