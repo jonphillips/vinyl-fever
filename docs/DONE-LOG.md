@@ -1,5 +1,11 @@
 # Done log
 
+## 2026-12-03 — M27 · S0 — The DJ probe (`effort/the-dj-vinyl-fever-says-what-s-n`)
+
+- **Result:** Added the Setup DJ probe with Music and Vinyl Fever player arms, silent keep-awake audio, two speech styles, and per-event JSONL logging. Play Catchup and the probe share the same catalog resolution and the Music arm reuses CatchupPlayer start-and-fill behavior.
+- **Verification:** Ran against bf529d5 (pushed to origin/effort/the-dj-vinyl-fever-says-what-s-n). Passed: xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation test; xcodebuild -scheme VinylFeverMobile -destination generic/platform=iOS Simulator -skipMacroValidation build. Failed: none.
+- **Owed:** M27 S0's device gate, in [device-passes.md](device-passes.md).
+
 ## 2026-12-02 — The phone says it is offline, once (`effort/phone-says-offline`)
 
 - **Result:** The iPhone reads NWPathMonitor state, retains cached Catchup data offline, avoids Apple Music calls without a connection, and refreshes visible Catchup when connectivity returns.

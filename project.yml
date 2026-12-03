@@ -194,6 +194,8 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSAppleMusicUsageDescription: Vinyl Fever finds playlist songs, shows their artwork, and plays them through Apple Music. It also reads the current and recently played songs for Music Feedback.
+        UIBackgroundModes:
+          - audio
         UILaunchScreen: {}
         # HTTPS only, no custom crypto: exempt. Answers App Store Connect's export
         # compliance question so it isn't asked on every TestFlight upload.

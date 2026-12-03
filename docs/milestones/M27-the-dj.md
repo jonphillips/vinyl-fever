@@ -91,7 +91,7 @@ phone or the watch.
 **Dispatch 1: S0** (the probe). Its completing PR empties `NEXT_UP.md`. The architect records S0's
 results here from Jon's walks and the probe file, then plans S1 and S2 in a plan PR.
 
-- [ ] **S0 — The DJ probe: two players, two ways to speak.**
+- [x] **S0 — The DJ probe: two players, two ways to speak.**
   - **Background audio.** Add `UIBackgroundModes: [audio]` to the phone's `info` in
     `project.yml`.
   - **Where.** A "DJ probe" section in Setup (`MobileSetupView`) with one button that opens

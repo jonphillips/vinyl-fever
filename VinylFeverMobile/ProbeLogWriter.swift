@@ -36,7 +36,7 @@ struct ProbeLogWriter {
     return try? decoder.decode(ProbeRecord.WriteFailure.self, from: data)
   }
 
-  private static func append(_ data: Data, to url: URL) throws {
+  static func append(_ data: Data, to url: URL) throws {
     let directory = url.deletingLastPathComponent()
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     var coordinationError: NSError?

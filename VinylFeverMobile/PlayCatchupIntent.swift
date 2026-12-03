@@ -37,24 +37,12 @@ struct PlayCatchupRunner: Sendable {
     }
     do {
       let cached: [PlaylistCatchupSong]
-      if let loadCache {
-        cached = try loadCache()
-      } else {
-        cached = try ShelfCache.loadCatchup(from: database)
-      }
+      cached = try loadCache?() ?? ShelfCache.loadCatchup(from: database)
       guard !cached.isEmpty else { return "Open Vinyl Fever once to build Catchup." }
       let playedIDs = try ShelfCache.loadCatchupPlayedIDs(from: database)
       let unplayed = cached.filter { !playedIDs.contains($0.id) }
       guard !unplayed.isEmpty else { return "You're caught up on Catchup." }
-      let ids = PlaylistCatchup.queueIDs(unplayed.map(\.id), startingAt: nil, limit: 100)
-      let resolved = try await musicClient.catalogSongsByIDs(ids)
-      let songsByID: [String: MusicKit.Song] = Dictionary(
-        resolved.map { ($0.id.rawValue, $0) }, uniquingKeysWith: { first, _ in first }
-      )
-      let playable = ids.compactMap { id -> MusicKit.Song? in
-        guard let song = songsByID[id], song.playParameters != nil else { return nil }
-        return song
-      }
+      let playable = try await Self.resolvePlayableSongs(unplayed, using: musicClient)
       guard !playable.isEmpty else {
         return "None of these songs are playable in Apple Music."
       }
@@ -74,6 +62,16 @@ struct PlayCatchupRunner: Sendable {
       }
     } catch {
       return network.isOnline() ? error.localizedDescription : "You're offline, so Catchup can't play right now."
+    }
+  }
+
+  static func resolvePlayableSongs(_ cached: [PlaylistCatchupSong], using client: PlaylistMusicClient) async throws -> [MusicKit.Song] {
+    let ids = PlaylistCatchup.queueIDs(cached.map(\.id), startingAt: nil, limit: 100)
+    let resolved = try await client.catalogSongsByIDs(ids)
+    let songsByID = Dictionary(resolved.map { ($0.id.rawValue, $0) }, uniquingKeysWith: { first, _ in first })
+    return ids.compactMap { id in
+      guard let song = songsByID[id], song.playParameters != nil else { return nil }
+      return song
     }
   }
 }
