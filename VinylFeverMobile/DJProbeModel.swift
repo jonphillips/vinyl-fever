@@ -46,6 +46,7 @@ final class DJProbeModel {
   private var signalTask: Task<Void, Never>?
   private var announcementTask: Task<Void, Never>?
   private var applicationBatchIDs: [String] = []
+  private var applicationPlaybackModes: DJProbeApplicationPlaybackModes?
   private var applicationRemainingSongs: [Song] = []
   private var applicationBatchNumber = 0
   private var lastObservedApplicationID: String?
@@ -127,7 +128,8 @@ final class DJProbeModel {
       state = .running
       songCount = 0; announcementCount = 0; heartbeatCount = 0; lastAnnouncedID = nil
       write("start", voice: voice, songCount: songs.count, batteryLevel: battery(), outputs: client.outputs(),
-        voiceIdentifier: selectedVoice?.id, voiceQuality: selectedVoice?.quality, rate: voiceRate)
+        voiceIdentifier: selectedVoice?.id, voiceQuality: selectedVoice?.quality, rate: voiceRate,
+        repeatMode: applicationPlaybackModes?.repeatMode, shuffleMode: applicationPlaybackModes?.shuffleMode)
       observeSongs()
       observeSignals()
       heartbeatTask = Task { [weak self] in await self?.heartbeatLoop() }
@@ -167,7 +169,7 @@ final class DJProbeModel {
       guard let self else { return }
       for await (track, snapshot) in client.changes(arm) {
         guard !Task.isCancelled, state == .running else { continue }
-        if arm == .vinylFever, await applicationQueueFinished(snapshot: snapshot) {
+        if arm == .vinylFever, await applicationQueueFinished(track: track, snapshot: snapshot) {
           continue
         }
         guard let track else { continue }
@@ -235,7 +237,7 @@ final class DJProbeModel {
       heartbeatCount += 1
       let snapshot = client.snapshot(arm)
       write("heartbeat", snapshot: snapshot)
-      if arm == .vinylFever { _ = await applicationQueueFinished(snapshot: snapshot) }
+      if arm == .vinylFever { _ = await applicationQueueFinished(track: nil, snapshot: snapshot) }
     }
   }
 
@@ -261,7 +263,8 @@ final class DJProbeModel {
     batteryLevel: Double? = nil, outputs: [String]? = nil, reason: String? = nil,
     voiceIdentifier: String? = nil, voiceQuality: DJVoiceQuality? = nil, rate: Float? = nil,
     songCountTotal: Int? = nil, announcementCount: Int? = nil, heartbeatCount: Int? = nil,
-    batchNumber: Int? = nil, where: String? = nil, error: String? = nil, occurredAt: Date? = nil) {
+    batchNumber: Int? = nil, repeatMode: String? = nil, shuffleMode: String? = nil,
+    where: String? = nil, error: String? = nil, occurredAt: Date? = nil) {
     let now = occurredAt ?? Date()
     lastEvent = event; lastEventTime = now
     guard let logFilename else { return }
@@ -273,7 +276,7 @@ final class DJProbeModel {
       voice: voice, voiceIdentifier: voiceIdentifier, voiceQuality: voiceQuality?.rawValue, rate: rate,
       songCount: songCount, batteryLevel: batteryLevel, outputs: outputs, reason: reason,
       songCountTotal: songCountTotal, announcementCount: announcementCount, heartbeatCount: heartbeatCount,
-      batchNumber: batchNumber, where: `where`, error: error)
+      batchNumber: batchNumber, repeatMode: repeatMode, shuffleMode: shuffleMode, where: `where`, error: error)
     do {
       try folderAccess { folder in
         let url = folder.appendingPathComponent("Probes", isDirectory: true).appendingPathComponent(logFilename)
@@ -296,6 +299,7 @@ final class DJProbeModel {
     for index in 0..<min(3, batch.count) {
       let song = batch[index]
       do {
+        applicationPlaybackModes = client.setApplicationPlaybackModes()
         try await client.startApplicationQueue(batch, song)
         applicationBatchIDs = batch.map(\.id.rawValue)
         applicationRemainingSongs = Array(songs.dropFirst(batch.count))
@@ -311,19 +315,28 @@ final class DJProbeModel {
     throw DJProbeStartError(message: "None of these songs are playable in Apple Music.")
   }
 
-  private func applicationQueueFinished(snapshot: DJProbeSnapshot) async -> Bool {
+  private func applicationQueueFinished(track: DJTrack?, snapshot: DJProbeSnapshot) async -> Bool {
     guard !applicationBatchIDs.isEmpty, !applicationQueueReplacementInProgress,
-      !applicationQueueEnded, !announcementInProgress else { return false }
+      !applicationQueueEnded else { return false }
     let lastID = applicationBatchIDs.last
     let isLastEntry = snapshot.catalogID == lastID
     let isStoppedAtLastEntry = isLastEntry && snapshot.playbackStatus.localizedCaseInsensitiveContains("stopped")
     let isPausedAtEnd = isLastEntry && snapshot.playbackStatus.localizedCaseInsensitiveContains("paused")
       && snapshot.duration.map { snapshot.playbackTime >= $0 - 2 } == true
     let noEntryAfterLastSong = snapshot.catalogID == nil && lastObservedApplicationID == lastID
-    let ended = noEntryAfterLastSong || isStoppedAtLastEntry || isPausedAtEnd
+    let wrappedToEarlierSong: Bool
+    if let track, lastObservedApplicationID == lastID,
+      applicationBatchIDs.count > 1,
+      // A skip past the last song wraps to the first; Previous from the last song goes to the one before it.
+      applicationBatchIDs.firstIndex(of: track.catalogID) == 0 {
+      wrappedToEarlierSong = true
+    } else {
+      wrappedToEarlierSong = false
+    }
+    let ended = noEntryAfterLastSong || isStoppedAtLastEntry || isPausedAtEnd || wrappedToEarlierSong
     guard ended else { return false }
     applicationQueueEnded = true
-    write("queueEnded", snapshot: snapshot)
+    write("queueEnded", snapshot: snapshot, reason: wrappedToEarlierSong ? "wrapped" : nil)
     guard !applicationRemainingSongs.isEmpty else { return true }
 
     applicationQueueReplacementInProgress = true
@@ -331,13 +344,15 @@ final class DJProbeModel {
     let nextBatch = Array(applicationRemainingSongs.prefix(10))
     let startingAt = nextBatch[0]
     do {
+      applicationPlaybackModes = client.setApplicationPlaybackModes()
       try await client.replaceApplicationQueue(nextBatch, startingAt)
       applicationRemainingSongs = Array(applicationRemainingSongs.dropFirst(nextBatch.count))
       applicationBatchIDs = nextBatch.map(\.id.rawValue)
       applicationBatchNumber += 1
       lastObservedApplicationID = nil
       applicationQueueEnded = false
-      write("queueReplaced", snapshot: snapshot, batchNumber: applicationBatchNumber)
+      write("queueReplaced", snapshot: snapshot, batchNumber: applicationBatchNumber,
+        repeatMode: applicationPlaybackModes?.repeatMode, shuffleMode: applicationPlaybackModes?.shuffleMode)
     } catch {
       write("error", where: "queue", error: error.localizedDescription)
       showError(error.localizedDescription)

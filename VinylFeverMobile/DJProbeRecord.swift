@@ -31,6 +31,8 @@ struct DJProbeRecord: Codable, Equatable {
   var announcementCount: Int? = nil
   var heartbeatCount: Int? = nil
   var batchNumber: Int? = nil
+  var repeatMode: String? = nil
+  var shuffleMode: String? = nil
   var `where`: String? = nil
   var error: String? = nil
   var previousWriteFailure: Failure? = nil
@@ -41,7 +43,7 @@ struct DJProbeRecord: Codable, Equatable {
     case time, event, device, arm, style, keepAwake, appState, catalogID, title, artist, album
     case playbackStatus, playbackTime, duration, text, delayMilliseconds, durationMilliseconds, wasCutOff
     case voice, voiceIdentifier, voiceQuality, rate, songCount, batteryLevel, outputs, reason, songCountTotal, announcementCount
-    case heartbeatCount, batchNumber, `where`, error, previousWriteFailure
+    case heartbeatCount, batchNumber, repeatMode, shuffleMode, `where`, error, previousWriteFailure
   }
 
   func encode(to encoder: Encoder) throws {
@@ -63,6 +65,7 @@ struct DJProbeRecord: Codable, Equatable {
     try values.encodeIfPresent(reason, forKey: .reason); try values.encodeIfPresent(songCountTotal, forKey: .songCountTotal)
     try values.encodeIfPresent(announcementCount, forKey: .announcementCount); try values.encodeIfPresent(heartbeatCount, forKey: .heartbeatCount)
     try values.encodeIfPresent(batchNumber, forKey: .batchNumber)
+    try values.encodeIfPresent(repeatMode, forKey: .repeatMode); try values.encodeIfPresent(shuffleMode, forKey: .shuffleMode)
     try values.encodeIfPresent(`where`, forKey: .where); try values.encodeIfPresent(error, forKey: .error)
     try values.encodeIfPresent(previousWriteFailure, forKey: .previousWriteFailure)
   }

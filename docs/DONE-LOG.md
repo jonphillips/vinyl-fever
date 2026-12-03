@@ -1,5 +1,11 @@
 # Done log
 
+## 2026-12-03 — The DJ probe: arm A hands over to the next 10 (`effort/the-dj-probe-arm-a-hands-over-to`)
+
+- **Result:** Arm A now disables repeat and shuffle whenever it sets a queue, records both modes in queue logs, and treats a wrap from the batch’s last song to an earlier song as an end that replaces the queue with the next 10.
+- **Verification:** Ran against 329e460 (NOT pushed: no upstream branch). Passed: swift test --package-path VinylFeverCore; swift test --package-path VinylFeverListening; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation test; xcodebuild -scheme VinylFeverMobile -destination generic/platform=iOS Simulator -skipMacroValidation build; swift test --package-path VinylFeverNotes; swiftlint lint --strict; xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation test. Failed: none.
+- **Owed:** M27 S0e's device gate, in [device-passes.md](device-passes.md).
+
 ## 2026-12-03 — S0d — Arm A never inserts into the queue (`effort/the-dj-probe-arm-a-never-inserts`)
 
 - **Result:** Arm A starts queues of up to 10 songs and replaces each completed queue without inserting; arm M keeps its CatchupPlayer flow. Arm A speech uses its own audio session and logs pause, seek, speech, resume, and queue replacement steps.

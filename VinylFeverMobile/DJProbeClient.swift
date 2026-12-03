@@ -41,6 +41,13 @@ struct DJProbeSnapshot: Codable, Equatable, Sendable {
   var duration: Double? = nil
 }
 
+struct DJProbeApplicationPlaybackModes: Equatable, Sendable {
+  var repeatMode: String
+  var shuffleMode: String
+
+  static let disabled = Self(repeatMode: "none", shuffleMode: "off")
+}
+
 private func djTrack(for song: Song?) -> DJTrack? {
   song.map { DJTrack(catalogID: $0.id.rawValue, title: $0.title, artist: $0.artistName,
     album: $0.albumTitle, releaseYear: $0.releaseDate.map { Calendar.current.component(.year, from: $0) }) }
@@ -110,6 +117,7 @@ struct DJSpeechResult: Sendable {
 
 @DependencyClient
 struct DJProbeClient: Sendable {
+  var setApplicationPlaybackModes: @MainActor @Sendable () -> DJProbeApplicationPlaybackModes = { .disabled }
   var startApplicationQueue: @MainActor @Sendable ([Song], Song) async throws -> Void
   var replaceApplicationQueue: @MainActor @Sendable ([Song], Song) async throws -> Void
   var stopPlayer: @MainActor @Sendable (DJProbeArm) async -> Void
@@ -145,6 +153,12 @@ extension DJProbeClient: TestDependencyKey { static var testValue: Self { Self()
 private enum DJProbeClientKey: DependencyKey {
   typealias Value = DJProbeClient
   static let liveValue = DJProbeClient(
+    setApplicationPlaybackModes: {
+      let player = ApplicationMusicPlayer.shared
+      player.state.repeatMode = MusicPlayer.RepeatMode.none
+      player.state.shuffleMode = MusicPlayer.ShuffleMode.off
+      return .disabled
+    },
     startApplicationQueue: { songs, startingAt in
       let player = ApplicationMusicPlayer.shared
       player.queue = ApplicationMusicPlayer.Queue(for: songs, startingAt: startingAt)
