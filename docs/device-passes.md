@@ -64,6 +64,7 @@ goes in `DONE-LOG.md`.
 - **M26 S3:** On iPhone, open Up Next from a Vinyl Fever playlist: confirm the explanation and Open in Music action, verify shuffle and repeat in Music, then enable shuffle in Music and reopen Up Next to confirm its toggle reflects Music's state. ([M26](milestones/archive/M26-full-screen-player.md))
 - **phone-says-offline:** On iPhone, in Airplane Mode with Wi-Fi off, open Catchup and confirm the saved list shows one grey Offline line and no red error; tap Play All and confirm the connection message appears without playback; save a note; reconnect without pulling and confirm Offline clears, artwork fills, and Play All starts. ([brief](efforts/archive/phone-says-offline.md))
 - **M27 S0:** On iPhone with AirPods outdoors, run the arm M and arm A walks in M27 S0, including both speech styles, keep-awake comparison, AirPods skip, pause and resume, and Siri interruption. Report announcement accuracy, voice quality, battery use, ducking behavior, and which player and style to keep. ([M27](milestones/M27-the-dj.md))
+- **M27 S0b:** Jon reruns S0 walks 1–4 with an interruption during walk 1; the architect checks arm A playback and post-interruption heartbeats in the probe file. ([M27](milestones/M27-the-dj.md))
 ## Setup steps held for Jon
 
 - **M25, any time:** follow Antidote, ALT-CTRL, Breaking Alternative, Pop Deluxe, and AltPop in

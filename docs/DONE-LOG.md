@@ -1,5 +1,11 @@
 # Done log
 
+## 2026-12-03 — The DJ probe fixed after its first walk (`effort/the-dj-probe-fixed-after-its-fir`)
+
+- **Result:** Arm A now starts and fills through CatchupPlayer; keep-awake recovers after audio events and unduck failure; voice selection, rate, preview, and probe logging are available.
+- **Verification:** Ran against 4f92b51 (pushed to origin/effort/the-dj-probe-fixed-after-its-fir). Passed: swift test --package-path VinylFeverCore; swift test --package-path VinylFeverListening; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation test; swift test --package-path VinylFeverNotes; xcodebuild -scheme VinylFeverMobile -destination generic/platform=iOS Simulator -skipMacroValidation build; xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -parallel-testing-enabled NO -skipMacroValidation test. Failed: none.
+- **Owed:** M27 S0b's device gate, in [device-passes.md](device-passes.md).
+
 ## 2026-12-03 — M27 · S0 — The DJ probe (`effort/the-dj-vinyl-fever-says-what-s-n`)
 
 - **Result:** Added the Setup DJ probe with Music and Vinyl Fever player arms, silent keep-awake audio, two speech styles, and per-event JSONL logging. Play Catchup and the probe share the same catalog resolution and the Music arm reuses CatchupPlayer start-and-fill behavior.
