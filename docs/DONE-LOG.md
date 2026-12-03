@@ -1,5 +1,11 @@
 # Done log
 
+## 2026-12-03 — S0d — Arm A never inserts into the queue (`effort/the-dj-probe-arm-a-never-inserts`)
+
+- **Result:** Arm A starts queues of up to 10 songs and replaces each completed queue without inserting; arm M keeps its CatchupPlayer flow. Arm A speech uses its own audio session and logs pause, seek, speech, resume, and queue replacement steps.
+- **Verification:** Ran against baef62c (NOT pushed: no upstream branch). Passed: swift test --package-path VinylFeverListening; swift test --package-path VinylFeverCore; xcodebuild -scheme VinylFeverMobile -destination generic/platform=iOS Simulator -skipMacroValidation build; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation test; swift test --package-path VinylFeverNotes; swiftlint lint --strict; xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation test. Failed: none. All required package and app test suites, simulator build, strict lint, and opt-in performance suites passed.
+- **Owed:** M27 S0d's device gate, in [device-passes.md](device-passes.md).
+
 ## 2026-12-03 — The DJ probe: arm A keeps playing after the voice · Dispatch 3 (`effort/the-dj-probe-arm-a-keeps-playing`)
 
 - **Result:** Arm A speech now leaves the application audio session untouched, its keep-awake control is disabled, and audio-session mutations run on a dedicated actor. Session calls slower than one second are logged as session errors.

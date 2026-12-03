@@ -45,6 +45,13 @@ final class DJProbeModel {
   private var heartbeatTask: Task<Void, Never>?
   private var signalTask: Task<Void, Never>?
   private var announcementTask: Task<Void, Never>?
+  private var applicationBatchIDs: [String] = []
+  private var applicationRemainingSongs: [Song] = []
+  private var applicationBatchNumber = 0
+  private var lastObservedApplicationID: String?
+  private var applicationQueueReplacementInProgress = false
+  private var applicationQueueEnded = false
+  private var announcementInProgress = false
 
   init(
     loadSongs: (@Sendable () async throws -> [Song])? = nil,
@@ -102,7 +109,7 @@ final class DJProbeModel {
       let selectedVoice = DJVoiceSelection.resolve(preferredID: voiceIdentifier, voices: client.voices())
       voiceIdentifier = selectedVoice?.id
       voice = selectedVoice?.label ?? "system default"
-      let player = CatchupPlayer(client: playerClient(for: arm))
+      let player = CatchupPlayer(client: musicClient)
       var musicRemaining: [Song] = []
       let logSkipped: @MainActor @Sendable (CatchupSkippedSong) -> Void = { [weak self] skipped in
         self?.write("error", where: "start", error: "\(skipped.title) (\(skipped.id)): \(skipped.error)")
@@ -115,11 +122,7 @@ final class DJProbeModel {
         case let .failed(message): throw DJProbeStartError(message: message)
         }
       case .vinylFever:
-        switch await player.start(songs, onSkipped: logSkipped) {
-        case let .started(_, _, remaining):
-          musicRemaining = remaining
-        case let .failed(message): throw DJProbeStartError(message: message)
-        }
+        try await startApplicationQueue(songs, onSkipped: logSkipped)
       }
       state = .running
       songCount = 0; announcementCount = 0; heartbeatCount = 0; lastAnnouncedID = nil
@@ -131,7 +134,7 @@ final class DJProbeModel {
       let logFillSkipped: @MainActor @Sendable (CatchupSkippedSong) -> Void = { [weak self] skipped in
         self?.write("error", where: "fill", error: "\(skipped.title) (\(skipped.id)): \(skipped.error)")
       }
-      _ = await player.fill(musicRemaining, onSkipped: logFillSkipped)
+      if arm == .music { _ = await player.fill(musicRemaining, onSkipped: logFillSkipped) }
     } catch {
       write("error", where: "start", error: error.localizedDescription)
       showError(error.localizedDescription)
@@ -163,7 +166,12 @@ final class DJProbeModel {
     songTask = Task { [weak self] in
       guard let self else { return }
       for await (track, snapshot) in client.changes(arm) {
-        guard !Task.isCancelled, state == .running, let track else { continue }
+        guard !Task.isCancelled, state == .running else { continue }
+        if arm == .vinylFever, await applicationQueueFinished(snapshot: snapshot) {
+          continue
+        }
+        guard let track else { continue }
+        if arm == .vinylFever { lastObservedApplicationID = track.catalogID }
         guard track.catalogID != lastAnnouncedID else { continue }
         lastAnnouncedID = track.catalogID
         songCount += 1
@@ -184,13 +192,20 @@ final class DJProbeModel {
   }
 
   private func announce(_ track: DJTrack, changedAt: Date) async {
+    announcementInProgress = true
+    defer { announcementInProgress = false }
     do {
       if style == .pauseThenPlay {
         try await client.pause(arm)
+        write("paused", track: track, snapshot: client.snapshot(arm))
         try await client.seekToStart(arm)
+        write("seeked", track: track, snapshot: client.snapshot(arm))
       }
       let text = DJAnnouncement.text(title: track.title, artist: track.artist, album: track.album, releaseYear: track.releaseYear)
+      write("speechStarted", track: track, text: text)
       let result = await client.speak(text, arm, keepAwake, voiceIdentifier, voiceRate)
+      write("speechFinished", track: track, durationMilliseconds: result.durationMilliseconds,
+        wasCutOff: result.wasCutOff)
       recordSlowSessionCalls(result.sessionSlowCalls)
       announcementCount += 1
       write("announced", track: track, text: text,
@@ -203,7 +218,10 @@ final class DJProbeModel {
         showError(restoreError)
       }
       guard !Task.isCancelled else { return }
-      if style == .pauseThenPlay { try await client.play(arm) }
+      if style == .pauseThenPlay {
+        try await client.play(arm)
+        write("resumed", track: track, snapshot: client.snapshot(arm))
+      }
     } catch {
       write("error", where: "announcement", error: error.localizedDescription)
       showError(error.localizedDescription)
@@ -217,6 +235,7 @@ final class DJProbeModel {
       heartbeatCount += 1
       let snapshot = client.snapshot(arm)
       write("heartbeat", snapshot: snapshot)
+      if arm == .vinylFever { _ = await applicationQueueFinished(snapshot: snapshot) }
     }
   }
 
@@ -242,19 +261,19 @@ final class DJProbeModel {
     batteryLevel: Double? = nil, outputs: [String]? = nil, reason: String? = nil,
     voiceIdentifier: String? = nil, voiceQuality: DJVoiceQuality? = nil, rate: Float? = nil,
     songCountTotal: Int? = nil, announcementCount: Int? = nil, heartbeatCount: Int? = nil,
-    where: String? = nil, error: String? = nil, occurredAt: Date? = nil) {
+    batchNumber: Int? = nil, where: String? = nil, error: String? = nil, occurredAt: Date? = nil) {
     let now = occurredAt ?? Date()
     lastEvent = event; lastEventTime = now
     guard let logFilename else { return }
     let record = DJProbeRecord(time: now, event: event, device: Self.safeDeviceName(), arm: arm, style: style,
       keepAwake: keepAwake, appState: appState, catalogID: track?.catalogID ?? snapshot?.catalogID,
       title: track?.title, artist: track?.artist, album: track?.album,
-      playbackStatus: snapshot?.playbackStatus, playbackTime: snapshot?.playbackTime, text: text,
+      playbackStatus: snapshot?.playbackStatus, playbackTime: snapshot?.playbackTime, duration: snapshot?.duration, text: text,
       delayMilliseconds: delayMilliseconds, durationMilliseconds: durationMilliseconds, wasCutOff: wasCutOff,
       voice: voice, voiceIdentifier: voiceIdentifier, voiceQuality: voiceQuality?.rawValue, rate: rate,
       songCount: songCount, batteryLevel: batteryLevel, outputs: outputs, reason: reason,
       songCountTotal: songCountTotal, announcementCount: announcementCount, heartbeatCount: heartbeatCount,
-      where: `where`, error: error)
+      batchNumber: batchNumber, where: `where`, error: error)
     do {
       try folderAccess { folder in
         let url = folder.appendingPathComponent("Probes", isDirectory: true).appendingPathComponent(logFilename)
@@ -270,8 +289,60 @@ final class DJProbeModel {
       write("error", where: "session", error: "Audio session call took \(milliseconds) ms")
     }
   }
-  private func playerClient(for arm: DJProbeArm) -> PlaylistMusicClient {
-    arm == .vinylFever ? client.applicationMusicClient(musicClient) : musicClient
+
+  private func startApplicationQueue(_ songs: [Song], onSkipped: @MainActor @Sendable (CatchupSkippedSong) -> Void) async throws {
+    let batchEnd = min(10, songs.count)
+    let batch = Array(songs[..<batchEnd])
+    for index in 0..<min(3, batch.count) {
+      let song = batch[index]
+      do {
+        try await client.startApplicationQueue(batch, song)
+        applicationBatchIDs = batch.map(\.id.rawValue)
+        applicationRemainingSongs = Array(songs.dropFirst(batch.count))
+        applicationBatchNumber = 1
+        applicationQueueEnded = false
+        lastObservedApplicationID = nil
+        return
+      } catch {
+        if error is CancellationError || Task.isCancelled { throw error }
+        onSkipped(CatchupSkippedSong(id: song.id.rawValue, title: song.title, error: error.localizedDescription))
+      }
+    }
+    throw DJProbeStartError(message: "None of these songs are playable in Apple Music.")
+  }
+
+  private func applicationQueueFinished(snapshot: DJProbeSnapshot) async -> Bool {
+    guard !applicationBatchIDs.isEmpty, !applicationQueueReplacementInProgress,
+      !applicationQueueEnded, !announcementInProgress else { return false }
+    let lastID = applicationBatchIDs.last
+    let isLastEntry = snapshot.catalogID == lastID
+    let isStoppedAtLastEntry = isLastEntry && snapshot.playbackStatus.localizedCaseInsensitiveContains("stopped")
+    let isPausedAtEnd = isLastEntry && snapshot.playbackStatus.localizedCaseInsensitiveContains("paused")
+      && snapshot.duration.map { snapshot.playbackTime >= $0 - 2 } == true
+    let noEntryAfterLastSong = snapshot.catalogID == nil && lastObservedApplicationID == lastID
+    let ended = noEntryAfterLastSong || isStoppedAtLastEntry || isPausedAtEnd
+    guard ended else { return false }
+    applicationQueueEnded = true
+    write("queueEnded", snapshot: snapshot)
+    guard !applicationRemainingSongs.isEmpty else { return true }
+
+    applicationQueueReplacementInProgress = true
+    defer { applicationQueueReplacementInProgress = false }
+    let nextBatch = Array(applicationRemainingSongs.prefix(10))
+    let startingAt = nextBatch[0]
+    do {
+      try await client.replaceApplicationQueue(nextBatch, startingAt)
+      applicationRemainingSongs = Array(applicationRemainingSongs.dropFirst(nextBatch.count))
+      applicationBatchIDs = nextBatch.map(\.id.rawValue)
+      applicationBatchNumber += 1
+      lastObservedApplicationID = nil
+      applicationQueueEnded = false
+      write("queueReplaced", snapshot: snapshot, batchNumber: applicationBatchNumber)
+    } catch {
+      write("error", where: "queue", error: error.localizedDescription)
+      showError(error.localizedDescription)
+    }
+    return true
   }
   private func battery() -> Double? { let value = client.batteryLevel(); return value < 0 ? nil : value }
   private static func safeDeviceName() -> String {

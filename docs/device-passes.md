@@ -66,6 +66,7 @@ goes in `DONE-LOG.md`.
 - **M27 S0:** On iPhone with AirPods outdoors, run the arm M and arm A walks in M27 S0, including both speech styles, keep-awake comparison, AirPods skip, pause and resume, and Siri interruption. Report announcement accuracy, voice quality, battery use, ducking behavior, and which player and style to keep. ([M27](milestones/M27-the-dj.md))
 - **M27 S0b:** Jon reruns S0 walks 1–4 with an interruption during walk 1; the architect checks arm A playback and post-interruption heartbeats in the probe file. ([M27](milestones/M27-the-dj.md))
 - **M27 S0c:** On iPhone with AirPods, in arm A both styles keep music playing (or resume it after Pause, then play) after each announcement while the app stays responsive; arm M retains its S0 behavior. ([M27](milestones/M27-the-dj.md))
+- **M27 S0d:** On iPhone with AirPods and the phone locked, run arm A in both styles through at least one queue replacement. Confirm music continues after each announcement, the app stays responsive, and Analytics Data has no RemotePlayerService crash. ([M27](milestones/M27-the-dj.md))
 ## Setup steps held for Jon
 
 - **M25, any time:** follow Antidote, ALT-CTRL, Breaking Alternative, Pop Deluxe, and AltPop in
