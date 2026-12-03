@@ -8,7 +8,7 @@ its results. Rules in [../technical-architecture.md](../technical-architecture.m
 conflict, stop and flag it.*
 
 Status: Dispatched
-Summary: S0d stops arm A from inserting into ApplicationMusicPlayer's queue, which crashed Apple's player service and hung the app (crash logs, 2026-12-03); it plays 10 songs at a time and replaces the queue instead. S0c stops the speech code from reconfiguring and deactivating the audio session that arm A's own player uses (which stopped the music and froze the app), and moves session calls off the main actor. S0b fixes the probe after its first walk: arm A starts from one song (the long-queue error 6), and keep-awake restarts after an interruption; it also adds a voice picker with rate and preview. S0 probes on Jon's iPhone whether Vinyl Fever can stay awake with the phone locked and speak each song before it plays: once with Music as the player and the app kept awake by a silent audio session, and once with the app playing the songs itself through ApplicationMusicPlayer. Each run logs every song change, announcement, and heartbeat to the Probes folder. S1 (the DJ for real) and S2 (facts from real sources) are planned from those results.
+Summary: S0e makes arm A hand over to the next 10 songs when the last one ends or is skipped, instead of wrapping to the first (S0d's walk: arm A works, no crashes). S0d stops arm A from inserting into ApplicationMusicPlayer's queue, which crashed Apple's player service and hung the app (crash logs, 2026-12-03); it plays 10 songs at a time and replaces the queue instead. S0c stops the speech code from reconfiguring and deactivating the audio session that arm A's own player uses (which stopped the music and froze the app), and moves session calls off the main actor. S0b fixes the probe after its first walk: arm A starts from one song (the long-queue error 6), and keep-awake restarts after an interruption; it also adds a voice picker with rate and preview. S0 probes on Jon's iPhone whether Vinyl Fever can stay awake with the phone locked and speak each song before it plays: once with Music as the player and the app kept awake by a silent audio session, and once with the app playing the songs itself through ApplicationMusicPlayer. Each run logs every song change, announcement, and heartbeat to the Probes folder. S1 (the DJ for real) and S2 (facts from real sources) are planned from those results.
 
 Jon asked for this on 2026-12-03, walking around New York City listening to Playlist Catchup: "I'm
 having to look at my watch every three minutes to figure out the song and the artist. Could we do
@@ -327,6 +327,40 @@ results here from Jon's walks and the probe file, then plans S1 and S2 in a plan
       (about 40 minutes, or skip ahead to the 10th song). Music continues after each
       announcement, and there's no `RemotePlayerService` crash in Analytics Data. If the service
       still crashes, arm A is dropped and S1 builds on arm M.
+
+## S0d's walk (architect, 2026-12-03, build 0.1.0 (257), 17:07–17:27 ET)
+
+- **Arm A works.** There was no crash and no freeze across 13 announcements, in *Pause, then
+  play* with Zoe (Premium). Speech started 0.17–0.19 seconds after each pause. With the phone
+  locked, heartbeats kept coming every 31–32 seconds and songs that changed in the background
+  were announced. Jon: "this is working!"
+- **The batch didn't hand over; it wrapped.** At 17:26:16 the 10th song (Lies) started, and Jon
+  skipped it with his AirPods 13 seconds later. The player went back to the first song of the
+  same batch (Roses), still playing, so none of S0d's end conditions held (no current entry,
+  stopped, or paused at the end). `ApplicationMusicPlayer` wraps on a skip from the last entry,
+  and S0d never set its repeat mode, so the natural end of the 10th song may wrap the same way.
+- **Long announcements** ("Black Stars, by The Hunger Games & The Smashing Pumpkins, from the
+  2026 album The Hunger Games: Sunrise on the Reaping - The Album") took up to 9 seconds. S1
+  should shorten long album titles.
+- **One unexplained pause:** at 17:15:30 the player sat paused 7 seconds into "Did They Get The
+  Best Of You" for 3 minutes, with no interruption logged. It was probably Jon. The S1 gate
+  watches for it.
+
+- [ ] **S0e — Arm A hands over to the next 10 instead of wrapping.**
+  - **No repeat.** When arm A sets a queue (start and every replacement), set
+    `ApplicationMusicPlayer.shared.state.repeatMode = MusicPlayer.RepeatMode.none` and shuffle
+    off, and log both in the `start` and `queueReplaced` lines.
+  - **A wrap is an end.** If the current song moves from the batch's last song to an earlier song
+    of the same batch, the batch has ended: log `queueEnded` with `reason: "wrapped"` and replace
+    the queue with the next 10, as S0d does for the other end conditions. Moving backward from
+    any other song (Jon's own Previous) is not an end.
+  - **DoD:**
+    - model tests: a change from the last song to the first song of the batch replaces the queue;
+      a change from the 5th song to the 3rd doesn't; arm A's start and replacement set no repeat
+      and no shuffle;
+    - green per [../verification.md](../verification.md);
+    - **Gate:** arm A, past the 10th song twice: once letting it end, once skipping it. Each time
+      the 11th song is from the next batch.
 
 - [ ] **S1 — The DJ, for real.** *Planned from S0's results.* The DJ as a setting for Catchup and
   the playlists, through the player and style S0 picks. It can be started from Play Catchup by
