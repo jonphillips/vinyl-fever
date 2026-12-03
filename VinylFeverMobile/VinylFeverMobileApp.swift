@@ -1512,6 +1512,7 @@ private struct MobileSetupView: View {
   @State private var whyCheck: String?
   @State private var whyPreviewChoices: [FeedbackSong] = []
   @State private var isPickingWhyPreview = false
+  @State private var djProbeModel = DJProbeModel()
 
   var body: some View {
     NavigationStack {
@@ -1546,6 +1547,9 @@ private struct MobileSetupView: View {
           }
           if let whyCheck { Text(whyCheck).foregroundStyle(.secondary) }
         }
+        Section("DJ probe") {
+          Button("Open DJ probe") { djProbeModel.open() }
+        }
         if let errorMessage {
           Section { Text(errorMessage).foregroundStyle(.red) }
         }
@@ -1572,6 +1576,11 @@ private struct MobileSetupView: View {
           Button("\(song.title) by \(song.artist)") { Task { await previewWhyThisSong(for: song) } }
         }
         Button("None of these", role: .cancel) { whyCheck = "No song picked. Nothing was saved." }
+      }
+      .sheet(item: $djProbeModel.destination) { destination in
+        switch destination {
+        case .probe: DJProbeView(model: djProbeModel)
+        }
       }
     }
   }
@@ -1646,6 +1655,53 @@ private struct MobileSetupView: View {
       whyCheck = "Open Vinyl Fever to grant folder access."
     } catch {
       whyCheck = "Recommendations could not be read: \(error.localizedDescription)"
+    }
+  }
+}
+
+private struct DJProbeView: View {
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.scenePhase) private var scenePhase
+  @Bindable var model: DJProbeModel
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section("Run") {
+          Picker("Player", selection: $model.arm) {
+            Text("Music plays").tag(DJProbeArm.music)
+            Text("Vinyl Fever plays").tag(DJProbeArm.vinylFever)
+          }
+          Picker("Style", selection: $model.style) {
+            Text("Over the intro").tag(DJProbeStyle.overIntro)
+            Text("Pause, then play").tag(DJProbeStyle.pauseThenPlay)
+          }
+          Toggle("Keep awake with silence", isOn: $model.keepAwake)
+          HStack {
+            Button("Start") { Task { await model.start() } }.disabled(model.state == .running)
+            Button("Stop", role: .destructive) { model.stop() }.disabled(model.state == .stopped)
+          }
+        }
+        Section("Status") {
+          LabeledContent("State", value: model.state == .running ? "Running" : "Stopped")
+          LabeledContent("Player", value: model.arm == .music ? "Music plays" : "Vinyl Fever plays")
+          LabeledContent("Style", value: model.style == .overIntro ? "Over the intro" : "Pause, then play")
+          LabeledContent("Keep awake", value: model.keepAwake ? "On" : "Off")
+          LabeledContent("Last event", value: model.lastEvent ?? "None")
+          if let date = model.lastEventTime { LabeledContent("Event time", value: date.formatted(date: .omitted, time: .standard)) }
+          LabeledContent("Songs", value: "\(model.songCount)")
+          LabeledContent("Announcements", value: "\(model.announcementCount)")
+          LabeledContent("Heartbeats", value: "\(model.heartbeatCount)")
+          if let error = model.lastError { Text(error).foregroundStyle(.red) }
+          if let voice = model.voice { LabeledContent("Voice", value: voice) }
+        }
+      }
+      .navigationTitle("DJ probe")
+      .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { model.close(); dismiss() } } }
+      .onChange(of: scenePhase) { _, phase in
+        model.appState = switch phase { case .active: "active"; case .inactive: "inactive"; case .background: "background"; @unknown default: "inactive" }
+      }
+      .onDisappear { model.stop() }
     }
   }
 }

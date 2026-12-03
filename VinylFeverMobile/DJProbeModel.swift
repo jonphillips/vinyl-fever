@@ -1,0 +1,224 @@
+import Dependencies
+import Foundation
+import MusicKit
+import Observation
+import UIKit
+import VinylFeverNotes
+
+@MainActor
+@Observable
+final class DJProbeModel {
+  enum Destination: Hashable, Identifiable { case probe; var id: Self { self } }
+  enum RunState: Equatable { case stopped, running }
+
+  var destination: Destination?
+  var arm: DJProbeArm = .music { didSet { if oldValue != arm { keepAwake = arm == .music } } }
+  var style: DJProbeStyle = .overIntro
+  var keepAwake = true
+  private(set) var state: RunState = .stopped
+  private(set) var lastEvent: String?
+  private(set) var lastEventTime: Date?
+  private(set) var songCount = 0
+  private(set) var announcementCount = 0
+  private(set) var heartbeatCount = 0
+  private(set) var lastError: String?
+  private(set) var voice: String?
+  var appState = "active"
+
+  @ObservationIgnored @Dependency(\.djProbeClient) private var client
+  @ObservationIgnored @Dependency(\.playlistMusicClient) private var musicClient
+  @ObservationIgnored @Dependency(\.networkPathClient) private var network
+  @ObservationIgnored @Dependency(\.defaultDatabase) private var database
+  @ObservationIgnored @Dependency(\.continuousClock) private var clock
+  @ObservationIgnored private var folderAccess: @Sendable (@Sendable (URL) throws -> Void) throws -> Void = { body in
+    try ProbeBookmarkStore.withFolder(body)
+  }
+  @ObservationIgnored private var loadSongsOverride: (@Sendable () async throws -> [Song])?
+  private var logFilename: String?
+  private var lastAnnouncedID: String?
+  private var songTask: Task<Void, Never>?
+  private var heartbeatTask: Task<Void, Never>?
+  private var signalTask: Task<Void, Never>?
+  private var announcementTask: Task<Void, Never>?
+
+  init(
+    loadSongs: (@Sendable () async throws -> [Song])? = nil,
+    folderAccess: (@Sendable (@Sendable (URL) throws -> Void) throws -> Void)? = nil
+  ) {
+    self.loadSongsOverride = loadSongs
+    if let folderAccess { self.folderAccess = folderAccess }
+  }
+
+  func open() { destination = .probe }
+  func close() { destination = nil; stop() }
+
+  func start() async {
+    guard state == .stopped else { return }
+    lastError = nil
+    guard musicClient.isAuthorized() else { showError("Allow Apple Music in Vinyl Fever first."); return }
+    guard network.isOnline() else { showError("You're offline, so Catchup can't start."); return }
+    do {
+      let songs: [Song]
+      if let loadSongsOverride {
+        songs = try await loadSongsOverride()
+      } else {
+        let cached = try ShelfCache.loadCatchup(from: database)
+        let played = try ShelfCache.loadCatchupPlayedIDs(from: database)
+        let unplayed = cached.filter { !played.contains($0.id) }
+        guard !unplayed.isEmpty else { showError("You're caught up on Catchup."); return }
+        songs = try await PlayCatchupRunner.resolvePlayableSongs(unplayed, using: musicClient)
+      }
+      guard !songs.isEmpty else { showError("None of these songs are playable in Apple Music."); return }
+      let filename = "m27-s0-\(Self.safeDeviceName()).jsonl"
+      try folderAccess { folder in
+        let probes = folder.appendingPathComponent("Probes", isDirectory: true)
+        try FileManager.default.createDirectory(at: probes, withIntermediateDirectories: true)
+      }
+      logFilename = filename
+      if keepAwake { try client.startKeepAwake() }
+      voice = client.voiceName()
+      var musicRemaining: [Song] = []
+      switch arm {
+      case .music:
+        let player = CatchupPlayer(client: musicClient)
+        switch await player.start(songs) {
+        case let .started(_, _, remaining): musicRemaining = remaining
+        case let .failed(message): throw DJProbeStartError(message: message)
+        }
+      case .vinylFever:
+        try await client.start(arm, songs)
+      }
+      state = .running
+      songCount = 0; announcementCount = 0; heartbeatCount = 0; lastAnnouncedID = nil
+      write("start", voice: voice, songCount: songs.count, batteryLevel: battery(), outputs: client.outputs())
+      observeSongs()
+      observeSignals()
+      heartbeatTask = Task { [weak self] in await self?.heartbeatLoop() }
+      if arm == .music { await CatchupPlayer(client: musicClient).fill(musicRemaining) }
+    } catch {
+      write("error", where: "start", error: error.localizedDescription)
+      showError(error.localizedDescription)
+      client.stopKeepAwake()
+    }
+  }
+
+  func stop() {
+    guard state == .running else { return }
+    state = .stopped
+    songTask?.cancel(); songTask = nil
+    heartbeatTask?.cancel(); heartbeatTask = nil
+    signalTask?.cancel(); signalTask = nil
+    announcementTask?.cancel(); announcementTask = nil
+    client.stopSpeaking()
+    client.stopKeepAwake()
+    Task { await client.stopPlayer(arm) }
+    write("stop", batteryLevel: battery(), songCountTotal: songCount,
+      announcementCount: announcementCount, heartbeatCount: heartbeatCount)
+  }
+
+  private func observeSongs() {
+    songTask = Task { [weak self] in
+      guard let self else { return }
+      for await (track, snapshot) in client.changes(arm) {
+        guard !Task.isCancelled, state == .running, let track else { continue }
+        guard track.catalogID != lastAnnouncedID else { continue }
+        lastAnnouncedID = track.catalogID
+        songCount += 1
+        let changedAt = Date()
+        write("songChange", track: track, snapshot: snapshot, occurredAt: changedAt)
+        let previousAnnouncement = announcementTask
+        previousAnnouncement?.cancel()
+        client.stopSpeaking()
+        announcementTask = Task { [weak self] in
+          await previousAnnouncement?.value
+          guard !Task.isCancelled else { return }
+          await self?.announce(track, changedAt: changedAt)
+        }
+      }
+    }
+  }
+
+  private func announce(_ track: DJTrack, changedAt: Date) async {
+    do {
+      if style == .pauseThenPlay {
+        try await client.pause(arm)
+        try await client.seekToStart(arm)
+      }
+      let text = DJAnnouncement.text(title: track.title, artist: track.artist, album: track.album, releaseYear: track.releaseYear)
+      let result = await client.speak(text)
+      announcementCount += 1
+      write("announced", track: track, text: text,
+        delayMilliseconds: max(0, Int(result.startedAt.timeIntervalSince(changedAt) * 1_000)),
+        durationMilliseconds: result.durationMilliseconds, wasCutOff: result.wasCutOff, voice: result.voice,
+        occurredAt: Date())
+      guard !Task.isCancelled, !result.wasCutOff else { return }
+      if style == .pauseThenPlay { try await client.play(arm) }
+    } catch {
+      write("error", where: "announcement", error: error.localizedDescription)
+      showError(error.localizedDescription)
+    }
+  }
+
+  private func heartbeatLoop() async {
+    while !Task.isCancelled, state == .running {
+      do { try await clock.sleep(for: .seconds(30)) } catch { return }
+      guard state == .running else { return }
+      heartbeatCount += 1
+      let snapshot = client.snapshot(arm)
+      write("heartbeat", snapshot: snapshot)
+    }
+  }
+
+  private func observeSignals() {
+    signalTask = Task { [weak self] in
+      guard let self else { return }
+      for await signal in client.signals() {
+        guard !Task.isCancelled else { return }
+        switch signal {
+        case let .interruptionBegan(reason): write("interruption", reason: "began: \(reason)")
+        case let .interruptionEnded(reason): write("interruption", reason: "ended: \(reason)")
+        case let .routeChange(outputs): write("routeChange", outputs: outputs)
+        }
+      }
+    }
+  }
+
+  private func write(_ event: String, track: DJTrack? = nil, snapshot: DJProbeSnapshot? = nil,
+    text: String? = nil, delayMilliseconds: Int? = nil, durationMilliseconds: Int? = nil,
+    wasCutOff: Bool? = nil, voice: String? = nil, songCount: Int? = nil,
+    batteryLevel: Double? = nil, outputs: [String]? = nil, reason: String? = nil,
+    songCountTotal: Int? = nil, announcementCount: Int? = nil, heartbeatCount: Int? = nil,
+    where: String? = nil, error: String? = nil, occurredAt: Date? = nil) {
+    let now = occurredAt ?? Date()
+    lastEvent = event; lastEventTime = now
+    guard let logFilename else { return }
+    let record = DJProbeRecord(time: now, event: event, device: Self.safeDeviceName(), arm: arm, style: style,
+      keepAwake: keepAwake, appState: appState, catalogID: track?.catalogID ?? snapshot?.catalogID,
+      title: track?.title, artist: track?.artist, album: track?.album,
+      playbackStatus: snapshot?.playbackStatus, playbackTime: snapshot?.playbackTime, text: text,
+      delayMilliseconds: delayMilliseconds, durationMilliseconds: durationMilliseconds, wasCutOff: wasCutOff,
+      voice: voice, songCount: songCount, batteryLevel: batteryLevel, outputs: outputs, reason: reason,
+      songCountTotal: songCountTotal, announcementCount: announcementCount, heartbeatCount: heartbeatCount,
+      where: `where`, error: error)
+    do {
+      try folderAccess { folder in
+        let url = folder.appendingPathComponent("Probes", isDirectory: true).appendingPathComponent(logFilename)
+        _ = try DJProbeLogWriter().write(record, to: url)
+      }
+    }
+    catch { lastError = error.localizedDescription }
+  }
+
+  private func showError(_ message: String) { lastError = message }
+  private func battery() -> Double? { let value = client.batteryLevel(); return value < 0 ? nil : value }
+  private static func safeDeviceName() -> String {
+    let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+    let value = UIDevice.current.name.unicodeScalars.map { allowed.contains($0) ? String($0) : "-" }.joined()
+    return value.isEmpty ? "device" : value
+  }
+
+  private struct DJProbeStartError: LocalizedError {
+    var message: String
+    var errorDescription: String? { message }
+  }
+}
