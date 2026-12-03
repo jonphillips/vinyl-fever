@@ -346,7 +346,7 @@ results here from Jon's walks and the probe file, then plans S1 and S2 in a plan
   Best Of You" for 3 minutes, with no interruption logged. It was probably Jon. The S1 gate
   watches for it.
 
-- [ ] **S0e — Arm A hands over to the next 10 instead of wrapping.**
+- [x] **S0e — Arm A hands over to the next 10 instead of wrapping.**
   - **No repeat.** When arm A sets a queue (start and every replacement), set
     `ApplicationMusicPlayer.shared.state.repeatMode = MusicPlayer.RepeatMode.none` and shuffle
     off, and log both in the `start` and `queueReplaced` lines.

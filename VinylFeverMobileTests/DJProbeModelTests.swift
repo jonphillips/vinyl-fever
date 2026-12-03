@@ -247,6 +247,7 @@ struct DJProbeModelTests {
     var startingIDs: [String] = []
     var replacedQueues: [[String]] = []
     var insertedCount = 0
+    var modeSetCount = 0
     var continuation: AsyncStream<(DJTrack?, DJProbeSnapshot)>.Continuation?
     let model = withDependencies({ dependencies in
       dependencies.playlistMusicClient.isAuthorized = { true }
@@ -262,6 +263,10 @@ struct DJProbeModelTests {
         startingIDs.append(startingAt.id.rawValue)
         if startingAt.id.rawValue == "song-0" { throw NSError(domain: "start", code: 1) }
       }
+      dependencies.djProbeClient.setApplicationPlaybackModes = {
+        modeSetCount += 1
+        return .disabled
+      }
       dependencies.djProbeClient.replaceApplicationQueue = { queue, _ in
         replacedQueues.append(queue.map(\.id.rawValue))
       }
@@ -272,17 +277,91 @@ struct DJProbeModelTests {
     await model.start()
     #expect(startedQueues.map(\.count) == [10, 10])
     #expect(startingIDs == ["song-0", "song-1"])
+    #expect(modeSetCount == 2)
     while continuation == nil { await Task.yield() }
     let finalTrack = DJTrack(catalogID: "song-9", title: "Song 9", artist: "Artist", album: nil, releaseYear: nil)
     continuation?.yield((finalTrack, .init(playbackStatus: "paused", playbackTime: 179, catalogID: "song-9", duration: 180)))
     for _ in 0..<30 where replacedQueues.isEmpty { await Task.yield() }
     #expect(replacedQueues == [["song-10", "song-11", "song-12"]])
+    #expect(modeSetCount == 3)
     #expect(insertedCount == 0)
     let logURL = try #require(FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("Probes"), includingPropertiesForKeys: nil).first)
     let log = try String(contentsOf: logURL, encoding: .utf8)
     #expect(log.contains("\"event\":\"error\"") && log.contains("\"where\":\"start\"") && log.contains("song-0"))
     #expect(log.contains("\"event\":\"queueEnded\"") && log.contains("\"duration\":180"))
     #expect(log.contains("\"event\":\"queueReplaced\"") && log.contains("\"batchNumber\":2"))
+    #expect(log.contains("\"event\":\"start\"") && log.contains("\"repeatMode\":\"none\"")
+      && log.contains("\"shuffleMode\":\"off\""))
+    #expect(log.contains("\"event\":\"queueReplaced\"") && log.contains("\"repeatMode\":\"none\"")
+      && log.contains("\"shuffleMode\":\"off\""))
+    model.stop()
+    try? FileManager.default.removeItem(at: root)
+  }
+
+  @Test func applicationPlayerTreatsLastSongWrapAsBatchEnd() async throws {
+    let songs = try (0..<13).map { try testSong(id: "song-\($0)", title: "Song \($0)") }
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    var continuation: AsyncStream<(DJTrack?, DJProbeSnapshot)>.Continuation?
+    var replacedQueues: [[String]] = []
+    let model = withDependencies({ dependencies in
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.networkPathClient.isOnline = { true }
+      dependencies.djProbeClient.startApplicationQueue = { _, _ in }
+      dependencies.djProbeClient.replaceApplicationQueue = { queue, _ in replacedQueues.append(queue.map(\.id.rawValue)) }
+      dependencies.djProbeClient.changes = { _ in AsyncStream { continuation = $0 } }
+      dependencies.djProbeClient.speak = { _, _, _, _, _ in
+        .init(voice: "Alex", startedAt: Date(), durationMilliseconds: 1, wasCutOff: false)
+      }
+      dependencies.continuousClock = TestClock()
+    }) {
+      DJProbeModel(loadSongs: { songs }, folderAccess: { body in try body(root) })
+    }
+    model.arm = .vinylFever
+    await model.start()
+    while continuation == nil { await Task.yield() }
+    let wrappedTrack = DJTrack(catalogID: "song-9", title: "Song 9", artist: "Artist", album: nil, releaseYear: nil)
+    continuation?.yield((wrappedTrack, .init(playbackStatus: "playing", playbackTime: 179,
+      catalogID: "song-9", duration: 180)))
+    for _ in 0..<20 { await Task.yield() }
+    let earlierTrack = DJTrack(catalogID: "song-0", title: "Song 0", artist: "Artist", album: nil, releaseYear: nil)
+    continuation?.yield((earlierTrack, .init(playbackStatus: "playing", playbackTime: 1,
+      catalogID: "song-0", duration: 180)))
+    for _ in 0..<30 where replacedQueues.isEmpty { await Task.yield() }
+    #expect(replacedQueues == [["song-10", "song-11", "song-12"]])
+    let logURL = try #require(FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("Probes"), includingPropertiesForKeys: nil).first)
+    let log = try String(contentsOf: logURL, encoding: .utf8)
+    #expect(log.contains("\"event\":\"queueEnded\"") && log.contains("\"reason\":\"wrapped\""))
+    model.stop()
+    try? FileManager.default.removeItem(at: root)
+  }
+
+  @Test func applicationPlayerBackwardSkipBeforeLastSongDoesNotReplaceQueue() async throws {
+    let songs = try (0..<13).map { try testSong(id: "song-\($0)", title: "Song \($0)") }
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    var continuation: AsyncStream<(DJTrack?, DJProbeSnapshot)>.Continuation?
+    var replacedQueues: [[String]] = []
+    let model = withDependencies({ dependencies in
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.networkPathClient.isOnline = { true }
+      dependencies.djProbeClient.startApplicationQueue = { _, _ in }
+      dependencies.djProbeClient.replaceApplicationQueue = { queue, _ in replacedQueues.append(queue.map(\.id.rawValue)) }
+      dependencies.djProbeClient.changes = { _ in AsyncStream { continuation = $0 } }
+      dependencies.continuousClock = TestClock()
+    }) {
+      DJProbeModel(loadSongs: { songs }, folderAccess: { body in try body(root) })
+    }
+    model.arm = .vinylFever
+    await model.start()
+    while continuation == nil { await Task.yield() }
+    let fifthTrack = DJTrack(catalogID: "song-4", title: "Song 4", artist: "Artist", album: nil, releaseYear: nil)
+    continuation?.yield((fifthTrack, .init(playbackStatus: "playing", playbackTime: 100,
+      catalogID: "song-4", duration: 180)))
+    for _ in 0..<20 { await Task.yield() }
+    let thirdTrack = DJTrack(catalogID: "song-2", title: "Song 2", artist: "Artist", album: nil, releaseYear: nil)
+    continuation?.yield((thirdTrack, .init(playbackStatus: "playing", playbackTime: 1,
+      catalogID: "song-2", duration: 180)))
+    for _ in 0..<30 { await Task.yield() }
+    #expect(replacedQueues.isEmpty)
     model.stop()
     try? FileManager.default.removeItem(at: root)
   }
