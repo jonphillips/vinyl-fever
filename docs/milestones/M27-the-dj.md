@@ -8,7 +8,7 @@ its results. Rules in [../technical-architecture.md](../technical-architecture.m
 conflict, stop and flag it.*
 
 Status: Dispatched
-Summary: S0b fixes the probe after its first walk: arm A starts from one song (the long-queue error 6), and keep-awake restarts after an interruption. S0 probes on Jon's iPhone whether Vinyl Fever can stay awake with the phone locked and speak each song before it plays: once with Music as the player and the app kept awake by a silent audio session, and once with the app playing the songs itself through ApplicationMusicPlayer. Each run logs every song change, announcement, and heartbeat to the Probes folder. S1 (the DJ for real) and S2 (facts from real sources) are planned from those results.
+Summary: S0b fixes the probe after its first walk: arm A starts from one song (the long-queue error 6), and keep-awake restarts after an interruption; it also adds a voice picker with rate and preview. S0 probes on Jon's iPhone whether Vinyl Fever can stay awake with the phone locked and speak each song before it plays: once with Music as the player and the app kept awake by a silent audio session, and once with the app playing the songs itself through ApplicationMusicPlayer. Each run logs every song change, announcement, and heartbeat to the Probes folder. S1 (the DJ for real) and S2 (facts from real sources) are planned from those results.
 
 Jon asked for this on 2026-12-03, walking around New York City listening to Playlist Catchup: "I'm
 having to look at my watch every three minutes to figure out the song and the artist. Could we do
@@ -190,6 +190,11 @@ results here from Jon's walks and the probe file, then plans S1 and S2 in a plan
 - **Keep-awake doesn't survive an interruption.** An interruption began at 12:41:57 ET and ended
   at 12:42:34. After that, with the phone locked again, there were no heartbeats for 5 minutes,
   so iOS had suspended the app. An interruption stops `AVAudioEngine`, and nothing restarts it.
+- **The voice was "Samantha" and sounded mechanical** (Jon: "Siri from five years ago"). That's the
+  compact voice iOS ships with. S0 takes the first premium or enhanced English voice, but none was
+  installed. Third-party apps can't use Siri's own voices. The better voices (Premium and
+  Enhanced, such as Ava, Zoe, and Evan) are free downloads in Settings → Accessibility → Read &
+  Speak → Voices → English, and every app gets them once they're installed.
 - **The Marvis check (step 0) passed** (Jon, 10:14–10:30 ET). Marvis's own player played three
   Dave Hause library songs, and all three reached the listening log (the 10:18 and 11:18 ET
   polls). So an app-owned player's plays probably do reach recently played (Decision 7).
@@ -211,7 +216,23 @@ results here from Jon's walks and the probe file, then plans S1 and S2 in a plan
   - **The unduck fallback.** In `restoreAudioSession`, when deactivation fails twice, restart the
     silent playback (if keep-awake is on) before returning the error. Today it returns with the
     engine paused, and keep-awake is lost.
+  - **A voice picker** (Jon, 2026-12-03: "give me some voice setting capabilities and I'll try out
+    a few"). The probe screen gets a **Voice** section:
+    - a picker of every installed English voice (`AVSpeechSynthesisVoice.speechVoices()` where the
+      language starts with `en`), grouped Premium, Enhanced, then Default, each labeled with its
+      name and region ("Ava · US"). Personal Voice is included when
+      `requestPersonalVoiceAuthorization` grants it; ask only when Jon taps "Use my Personal
+      Voice";
+    - **Rate**, a slider from 0.4 to 0.6 (`AVSpeechUtterance.rate`; the default is 0.5), and
+      **Preview**, which speaks a sample announcement with the current choice;
+    - a line under the picker: "More voices: Settings → Accessibility → Read & Speak → Voices →
+      English", and the list refreshes when the app returns to the foreground
+      (`AVSpeechSynthesizer.availableVoicesDidChangeNotification`);
+    - the choice and rate are saved in `@AppStorage` by voice identifier. With no choice saved,
+      or if the saved voice is gone, use S0's rule (premium, then enhanced, then default).
+    - Every `start` and `announced` line logs the voice's identifier, quality, and the rate.
   - **DoD:**
+    - model tests: the saved voice is used; a missing saved voice falls back to S0's rule;
     - model tests: arm A starts through the injected client's `startSong` with one song and then
       appends; a song arm A skips is logged; a `keepAwake` signal is logged with its trigger;
     - green per [../verification.md](../verification.md);
