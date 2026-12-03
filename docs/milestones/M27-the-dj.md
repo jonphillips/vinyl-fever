@@ -1,0 +1,240 @@
+# Milestone 27 — The DJ: Vinyl Fever says what's next
+
+*Before each song, Vinyl Fever speaks its title and artist, and later a fact or two about the
+band or album, so Jon can walk with the phone in his pocket and still know what he's hearing.
+S0 is a device probe that tests both ways of getting there; the slices after it are planned from
+its results. Rules in [../technical-architecture.md](../technical-architecture.md), jon-platform
+`AGENTS.md`, and jon-platform `docs/ios/ui-and-platforms.md` apply. Where this doc and those
+conflict, stop and flag it.*
+
+Status: Dispatched
+Summary: S0 probes on Jon's iPhone whether Vinyl Fever can stay awake with the phone locked and speak each song before it plays: once with Music as the player and the app kept awake by a silent audio session, and once with the app playing the songs itself through ApplicationMusicPlayer. Each run logs every song change, announcement, and heartbeat to the Probes folder. S1 (the DJ for real) and S2 (facts from real sources) are planned from those results.
+
+Jon asked for this on 2026-12-03, walking around New York City listening to Playlist Catchup: "I'm
+having to look at my watch every three minutes to figure out the song and the artist. Could we do
+something where Siri will automatically tell me the song and the artist that's about to play? Can
+we create a virtual DJ … could it even include a few facts about the band or what album this is
+off of?" And then: "we do seem to keep running into this music player limitation. So I would be
+curious to see how far we get by taking it head on."
+
+## The milestone in one sentence
+
+Jon starts Catchup, puts the phone in his pocket, and before each song a voice in his AirPods
+tells him what it is, and eventually something worth knowing about it, without his touching the
+phone or the watch.
+
+## What's true today (architect, read-only, 2026-12-03, `77bd65b`)
+
+- **Music plays; Vinyl Fever is a remote.** Every playback call goes through `SystemMusicPlayer`
+  (`PlaylistMusicClient.swift`). M26 kept it that way on purpose (M26 Decision 2), and then hit
+  its limit: Music doesn't share its queue, so Up Next has no list (M26 Decision 7). This is the
+  second feature in a row to run into the player.
+- **The app can't hear a song change with the phone locked.** It has no background audio mode
+  and no `AVAudioSession`, so iOS suspends it soon after Jon locks the phone. The intents (Music
+  Feedback, Why This Song, Play Catchup) work only because the system launches the app for each
+  one. While the app runs, `nowPlaying()` and `currentEntry()` yield on every change to Music's
+  queue, and M20 S0 found Music's current entry names the right song.
+- **Catchup's "heard" comes from Apple Music's recently played.** Play Catchup
+  (`PlayCatchupRunner`) starts the first playable song of up to 3 and then appends the rest in
+  batches of 10, through `CatchupPlayer`. A song leaves Catchup once it's in the listening log,
+  which the mini's hourly poll builds from recently played (M25 S4).
+- **Three things only a device can settle:**
+  1. **Staying awake.** iOS keeps an app running in the background while it plays audio. Does a
+     silent, mixable audio session count, beside Music's playback, for an hour with the phone
+     locked? And when the app plays through `ApplicationMusicPlayer`, does that keep the app's
+     own process running, or only the playback?
+  2. **Speaking over music.** Can the app's speech lower the music while it talks (ducking), both
+     Music's audio (another app) and its own `ApplicationMusicPlayer`'s? Or must it pause, speak,
+     and play?
+  3. **History.** Do songs played through `ApplicationMusicPlayer` show up in recently played, so
+     the listening log and Catchup see them? If they don't, Vinyl Fever logs its own plays
+     (Decision 7).
+- **What others show (architect, 2026-12-03).**
+  - **Marvis** needs the Music app installed and by default drives Music's player, as Vinyl Fever
+    does. A Marvis play reached recently played at M13's gate (2026-10-20). A user review and a
+    developer reply mention a setting that makes Marvis the player itself, which is likely an
+    app-owned player like arm A's. Marvis's own notes on that setting (screenshots from Jon,
+    2026-12-03) say:
+    - "Regardless of which player type you choose, the last played date, play/skip counts shall
+      be updated as expected." That's a good sign for history, though not proof that the plays
+      reach recently played.
+    - The application player "is originally designed to work only if the app is in foreground".
+      Marvis enables background playback anyway and calls the mode experimental. Its known
+      issues: after some time in the background, or many skips from the Lock Screen, playback
+      stops until a restart. If iOS kills the app, playback stops and the queue resets. Marvis
+      recommends its system player for reliability. The notes mention iOS 12, so they may predate
+      MusicKit's `ApplicationMusicPlayer` (iOS 15). Arm A's keep-awake runs test that risk.
+    - Neither player gives an app the raw audio. That doesn't matter here, because the DJ speaks
+      through its own audio session, as workout and navigation apps do over Music.
+  - **A developer forum answer** (Apr 2023, not from Apple) says `ApplicationMusicPlayer` keeps a
+    song out of the Music app's history. It doesn't say whether the plays reach the recently
+    played that the poll reads, so assume they might not (Decision 7).
+- **No App Review applies.** Vinyl Fever ships to internal TestFlight testers only and never to
+  the App Store, so a silent keep-alive, which App Review would reject, is fine here.
+
+## Shared rules (every slice)
+
+- **iPhone first.** The code builds for iPad as today, but the gates run on the iPhone with
+  AirPods. The Mac doesn't change. Nothing in iCloud changes except S0's new probe file.
+- **S0 changes no playback the app already has.** Play Catchup, the playlists, the bar, the
+  full-screen player, and the intents keep `SystemMusicPlayer` exactly as they are. The probe has
+  its own screen and its own start button.
+- **Audio, speech, and the second player are dependency clients** (`@DependencyClient`, like
+  `PlaylistMusicClient`), so models are testable and tests never touch Music, the audio session,
+  or the speech synthesizer.
+- **Pure logic in `VinylFeverNotes`,** tested on macOS: the announcement's wording.
+- **House stack as in M21–M26:** `@Observable` models, `@Dependency` clients, the injected
+  `continuousClock`, and one `Destination` enum per model.
+
+## Slices
+
+**Dispatch 1: S0** (the probe). Its completing PR empties `NEXT_UP.md`. The architect records S0's
+results here from Jon's walks and the probe file, then plans S1 and S2 in a plan PR.
+
+- [ ] **S0 — The DJ probe: two players, two ways to speak.**
+  - **Background audio.** Add `UIBackgroundModes: [audio]` to the phone's `info` in
+    `project.yml`.
+  - **Where.** A "DJ probe" section in Setup (`MobileSetupView`) with one button that opens
+    `DJProbeView`. Its model is `DJProbeModel`.
+  - **The screen:**
+    - **Player:** *Music plays* (arm M) or *Vinyl Fever plays* (arm A).
+    - **Style:** *Over the intro* or *Pause, then play*.
+    - **Keep awake with silence:** a toggle. It defaults to on for arm M and off for arm A, and
+      Jon can change it.
+    - **Start** and **Stop.**
+    - While it runs: the arm, style, and keep-awake setting; the last event and its time; the
+      count of songs and announcements; the last error, if any.
+  - **Start** loads the same songs Play Catchup would: the cached Catchup list minus played
+    songs, resolved and filtered for playability. Split that part out of `PlayCatchupRunner`
+    into a function both use; don't copy it.
+    - **Arm M** plays them through `CatchupPlayer` and `SystemMusicPlayer`, as Play Catchup does,
+      and watches `nowPlaying()` for song changes.
+    - **Arm A** plays them through `ApplicationMusicPlayer.shared` (its queue set to the songs,
+      starting at the first) and watches that player's queue for song changes. Add the calls
+      arm A needs to a new client; don't change `PlaylistMusicClient`'s live value.
+    - **Keep awake**, when on, activates an `AVAudioSession` (`.playback`, `.mixWithOthers`) and
+      loops a silent buffer (`AVAudioEngine` or `AVAudioPlayer`) until Stop. It must not take Now
+      Playing or the Lock Screen controls from the player.
+  - **On each song change** (a song different from the last one announced):
+    - **Over the intro:** lower the music, speak, then bring it back to full volume. Ducking
+      usually ends only when the session deactivates, which would also stop the keep-awake loop.
+      Find a way that keeps both working. If there isn't one, say so in the PR and log it.
+    - **Pause, then play:** pause, seek to the song's start, speak, then play.
+    - **What it says** comes from `DJAnnouncement.text(title:artist:album:releaseYear:)` in
+      `VinylFeverNotes`: "‹Title›, by ‹Artist›, from the ‹year› album ‹Album›." It
+      leaves out the album when it's missing, or when the title matches it once a trailing
+      " - Single" or " - EP" is removed. It leaves out the year when there isn't one. Catalog
+      metadata only, no facts (Decision 3).
+    - **The voice** is `AVSpeechSynthesizer` with the best installed English voice (premium, then
+      enhanced, then the default). Log which voice.
+    - **A change while speaking** stops the speech and announces the newer song.
+  - **The probe file.** One JSON line per event, appended to
+    `jon-platform/Vinyl Fever/Probes/m27-s0-<device>.jsonl` through `ProbeBookmarkStore.withFolder`,
+    following `ProbeLogWriter`'s pattern (the previous write failure travels in the next line).
+    Every line has `time`, `event`, `arm`, `style`, `keepAwake`, and the app state (active,
+    inactive, or background). By event:
+    - `start`: the song count, the voice, the battery level, and the audio route's outputs;
+    - `songChange`: catalog ID, title, artist, album, the player's status and playback time;
+    - `announced`: the text, milliseconds from the change to the start of speech, how long the
+      speech took, and whether it was cut off;
+    - `heartbeat` every 30 seconds while running: the player's status, playback time, and current
+      catalog ID. A gap of more than 75 seconds between heartbeats while the player was playing
+      means iOS suspended the app;
+    - `interruption` (began or ended, with the reason) and `routeChange` (the new outputs);
+    - `error`: where and what;
+    - `stop`: the battery level, and the counts of songs, announcements, and heartbeats.
+  - **DoD:**
+    - `DJAnnouncement` tests in `VinylFeverNotes`: the full sentence; no album; a single whose
+      title matches the album after " - Single" is removed; an EP the same way; no year; an album
+      that only looks like the title is kept; whitespace trimmed.
+    - `DJProbeModel` tests, with the clients stubbed and a test clock: a song change announces
+      once; the same song yielded twice doesn't announce again; a change mid-speech stops the
+      speech and announces the newer song; *Pause, then play* calls pause, seek, speak, and play
+      in that order; heartbeats every 30 seconds; Stop cancels the heartbeat, the watch, and the
+      keep-awake loop; the keep-awake default follows the arm.
+    - The probe line's encoding as golden JSON, one fixture per event. The file name doesn't start
+      with `notes`.
+    - Play Catchup's tests still pass after the split, and nothing else changes behavior.
+    - Green per [../verification.md](../verification.md).
+    - **Handoff:** the gate below is owed. The simulator has no Music queue and no AirPods, so its
+      probe lines don't count.
+  - **Gate (Jon, iPhone with AirPods, outdoors).** Install the TestFlight build, grant the folder
+    if asked, then Setup → DJ probe.
+    0. **Before the build, no build needed:** in Marvis, switch Settings → Player to Marvis's
+       own player and play two songs through to the end. Tell the architect the time, and the
+       architect checks the next hourly poll. If they're there, arm A's history question
+       probably answers itself.
+    1. *Music plays*, *Over the intro*, keep-awake on. Start, lock the phone, pocket it, and walk
+       for 20 minutes. Was every song announced? Was it the right song?
+    2. Same player, *Pause, then play*, 10 minutes.
+    3. *Vinyl Fever plays*, *Pause, then play*, keep-awake **off**, 15 minutes. If any song went
+       unannounced, run 10 more minutes with keep-awake on.
+    4. In either arm, once each: skip with the AirPods, pause for two minutes and resume, and ask
+       Siri something.
+    5. Tell the architect which player and style you'd keep, and how the voice sounded.
+  - **Architect after Jon's walks:** read the probe file. Check the next morning that arm A's
+    songs are in recently played and the listening log, and that they left Catchup. Record what
+    stayed awake, what ducking did, the delay before speech, battery use, and history here as
+    "S0 results". Choose the player (Decision 6) and plan S1 and S2.
+
+- [ ] **S1 — The DJ, for real.** *Planned from S0's results.* The DJ as a setting for Catchup and
+  the playlists, through the player and style S0 picks. It can be started from Play Catchup by
+  voice. If arm A wins, S1 also says what moving Catchup to Vinyl Fever's own player means for
+  Music Feedback, Why This Song, CarPlay, and M26's Up Next (Decision 7 there).
+
+- [ ] **S2 — A few facts, from real sources.** *Planned after S1.* Before Jon leaves, while he's on
+  Wi-Fi, Vinyl Fever writes the DJ's lines for the songs ahead and keeps them, so they work
+  offline. The sources are:
+  - Apple Music's catalog: album, release date, genre, label, and Apple's editorial notes on the
+    album and the artist;
+  - Jon's own evidence: which tracked playlist a song came from, his notes and keeps for the
+    artist, and the chat's reason when it picked the song.
+
+  The writing goes through `ModelClient`. A fact is spoken only if it traces to one of those
+  sources (Decision 3). There will be a setting for how much it says. Before planning S2, the
+  architect reads jon-platform `docs/ios/ai-model-access.md` and `docs/ios/semantic-fidelity.md`.
+
+## Out of scope — with destinations
+
+- **A watch app.** → Not planned (Jon and the architect, 2026-12-03). If the DJ works, it answers
+  the glance at the wrist. Siri on the watch can be tried first, at no cost, for Music Feedback.
+- **Announcing outside Vinyl Fever** (radio, or songs Jon starts in Music). → S0's arm M announces
+  whatever Music plays, so S1 can decide whether to.
+- **CarPlay.** → S1's gate, if the DJ survives S0.
+- **The Mac.** → Not planned. The Mac app has no player.
+
+## Decisions
+
+Added 2026-12-03 with M27. Merging this plan PR approves them.
+
+1. **Probe both players before choosing (Jon, 2026-12-03: "taking it head on").** M26 Decision 2
+   kept Music as the player because the features that read Music's current entry would move.
+   S0 tests that decision on the device instead of assuming it. S0 changes no existing playback,
+   so if neither arm works, nothing is lost.
+2. **A silent keep-alive is acceptable (architect, 2026-12-03).** Vinyl Fever never goes to App
+   Review. It costs some battery, which S0 measures.
+3. **Nothing spoken is made up (architect, 2026-12-03).** Jon can't check a fact while he's
+   crossing the street, and a wrong fact is worse than none. S0 speaks catalog metadata only.
+   S2's facts each trace to a source.
+4. **The voice is on the device (architect, 2026-12-03).** S0 sends nothing off the phone. S2
+   writes the lines ahead of time on Wi-Fi so the walk needs no network.
+5. **The probe logs, so Jon only gives impressions (architect, 2026-12-03).** Every event goes to
+   the Probes folder, which the architect reads from the mini. Jon reports which way felt right.
+6. **Which player** → decided from S0's results.
+7. **Missing history isn't fatal (Jon, 2026-12-03).** If arm A's plays don't reach recently
+   played, the phone writes its own append-only plays log (`plays-<device>.jsonl` in the shared
+   folder; per M24 the phone never writes a file the Mac owns), and the mini's hourly poll merges
+   it into the listening log. The merge drops a play Apple also recorded (same catalog ID, close
+   in time), so nothing counts twice. Catchup, taste, and the chat lose nothing. What it can't
+   restore is Apple's side: Apple Music's recommendations, Replay, and library play counts never
+   see those plays. A logged play must mean what the listening log already means (whether a
+   quick skip counts, for example); the architect checks that before planning S1. S0's
+   `songChange` lines are the data for the comparison.
+
+## Constants
+
+| Name | Value | Why |
+| --- | --- | --- |
+| Heartbeat interval | 30 s | Shows a suspension within a minute without filling the file |
+| Suspension threshold | 75 s | More than two missed heartbeats |
+| Gate walks | 20, 10, and 15 (+10) minutes | About 15 songs across the arms, under an hour |
