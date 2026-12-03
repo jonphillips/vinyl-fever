@@ -18,7 +18,6 @@ struct DJProbeModelTests {
       dependencies.djProbeClient.stopKeepAwake = { [] }
       dependencies.djProbeClient.startKeepAwake = { [] }
       dependencies.continuousClock = TestClock()
-      dependencies.djProbeClient.applicationMusicClient = { $0 }
       dependencies.playlistMusicClient.startSong = { _ in }
       dependencies.playlistMusicClient.appendSongs = { _ in }
       dependencies.djProbeClient.changes = { _ in AsyncStream { continuation = $0 } }
@@ -39,6 +38,16 @@ struct DJProbeModelTests {
     #expect(model.songCount == 1)
     #expect(model.announcementCount == 1)
     #expect(actions == ["pause", "seek", "speak", "play"])
+    let logURL = try #require(FileManager.default.contentsOfDirectory(at: temporaryFolder.appendingPathComponent("Probes"), includingPropertiesForKeys: nil).first)
+    let events = try String(contentsOf: logURL, encoding: .utf8).split(separator: "\n").compactMap { line -> String? in
+      guard let data = line.data(using: .utf8),
+        let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+      return object["event"] as? String
+    }
+    let steps = ["paused", "seeked", "speechStarted", "speechFinished", "resumed"]
+    let stepPositions = steps.compactMap { events.firstIndex(of: $0) }
+    #expect(stepPositions.count == steps.count)
+    #expect(stepPositions == stepPositions.sorted())
     model.stop()
   }
 
@@ -53,7 +62,6 @@ struct DJProbeModelTests {
       dependencies.networkPathClient.isOnline = { true }
       dependencies.djProbeClient.stopKeepAwake = { [] }
       dependencies.djProbeClient.startKeepAwake = { [] }
-      dependencies.djProbeClient.applicationMusicClient = { $0 }
       dependencies.playlistMusicClient.startSong = { _ in }
       dependencies.playlistMusicClient.appendSongs = { _ in }
       dependencies.djProbeClient.changes = { _ in AsyncStream { _ in } }
@@ -205,7 +213,7 @@ struct DJProbeModelTests {
       dependencies.networkPathClient.isOnline = { true }
       dependencies.playlistMusicClient.startSong = { _ in }
       dependencies.playlistMusicClient.appendSongs = { _ in }
-      dependencies.djProbeClient.applicationMusicClient = { $0 }
+      dependencies.djProbeClient.startApplicationQueue = { _, _ in }
       dependencies.continuousClock = TestClock()
       dependencies.djProbeClient.startKeepAwake = { sessionCallCount += 1; return [] }
       dependencies.djProbeClient.stopKeepAwake = { sessionCallCount += 1; return [] }
@@ -232,38 +240,49 @@ struct DJProbeModelTests {
     try? FileManager.default.removeItem(at: root)
   }
 
-  @Test func applicationPlayerStartsOneSongThenFillsCatchupBatches() async throws {
+  @Test func applicationPlayerStartsAndReplacesQueuesWithoutInserting() async throws {
     let songs = try (0..<13).map { try testSong(id: "song-\($0)", title: "Song \($0)") }
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    var started: [String] = []
-    var appended: [[String]] = []
+    var startedQueues: [[String]] = []
+    var startingIDs: [String] = []
+    var replacedQueues: [[String]] = []
+    var insertedCount = 0
+    var continuation: AsyncStream<(DJTrack?, DJProbeSnapshot)>.Continuation?
     let model = withDependencies({ dependencies in
       dependencies.playlistMusicClient.isAuthorized = { true }
       dependencies.networkPathClient.isOnline = { true }
       dependencies.djProbeClient.stopKeepAwake = { [] }
       dependencies.playlistMusicClient.startSong = { _ in }
-      dependencies.playlistMusicClient.appendSongs = { _ in }
+      dependencies.playlistMusicClient.appendSongs = { _ in insertedCount += 1 }
       dependencies.djProbeClient.startKeepAwake = { [] }
       dependencies.continuousClock = TestClock()
-      dependencies.djProbeClient.applicationMusicClient = { source in
-        var client = source
-        client.startSong = { song in
-          started.append(song.id.rawValue)
-          if song.id.rawValue == "song-0" { throw NSError(domain: "start", code: 1) }
-        }
-        client.appendSongs = { appended.append($0.map(\.id.rawValue)) }
-        return client
+      dependencies.djProbeClient.changes = { _ in AsyncStream { continuation = $0 } }
+      dependencies.djProbeClient.startApplicationQueue = { queue, startingAt in
+        startedQueues.append(queue.map(\.id.rawValue))
+        startingIDs.append(startingAt.id.rawValue)
+        if startingAt.id.rawValue == "song-0" { throw NSError(domain: "start", code: 1) }
+      }
+      dependencies.djProbeClient.replaceApplicationQueue = { queue, _ in
+        replacedQueues.append(queue.map(\.id.rawValue))
       }
     }) {
       DJProbeModel(loadSongs: { songs }, folderAccess: { body in try body(root) })
     }
     model.arm = .vinylFever
     await model.start()
-    #expect(started == ["song-0", "song-1"])
-    #expect(appended.map(\.count) == [10, 1])
+    #expect(startedQueues.map(\.count) == [10, 10])
+    #expect(startingIDs == ["song-0", "song-1"])
+    while continuation == nil { await Task.yield() }
+    let finalTrack = DJTrack(catalogID: "song-9", title: "Song 9", artist: "Artist", album: nil, releaseYear: nil)
+    continuation?.yield((finalTrack, .init(playbackStatus: "playing", playbackTime: 100, catalogID: "song-9")))
+    continuation?.yield((nil, .init(playbackStatus: "stopped", playbackTime: 0, catalogID: nil)))
+    for _ in 0..<30 where replacedQueues.isEmpty { await Task.yield() }
+    #expect(replacedQueues == [["song-10", "song-11", "song-12"]])
+    #expect(insertedCount == 0)
     let logURL = try #require(FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("Probes"), includingPropertiesForKeys: nil).first)
     let log = try String(contentsOf: logURL, encoding: .utf8)
     #expect(log.contains("\"event\":\"error\"") && log.contains("\"where\":\"start\"") && log.contains("song-0"))
+    #expect(log.contains("\"event\":\"queueReplaced\"") && log.contains("\"batchNumber\":2"))
     model.stop()
     try? FileManager.default.removeItem(at: root)
   }

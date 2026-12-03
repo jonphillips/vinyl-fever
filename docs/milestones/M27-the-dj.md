@@ -300,7 +300,7 @@ results here from Jon's walks and the probe file, then plans S1 and S2 in a plan
   queue in batches right after starting, and the app then hangs on it. Together with Marvis's
   warnings, arm A is fragile. One more try is cheap because the trigger is clear: don't insert.
 
-- [ ] **S0d — Arm A never inserts into the queue.**
+- [x] **S0d — Arm A never inserts into the queue.**
   - **Start arm A with one queue of up to 10 songs** (`ApplicationMusicPlayer.Queue(for:
     startingAt:)` with the first 10 playable songs, trying the next song if the first won't
     start, as `CatchupPlayer.start` does). Ten songs is the batch size known to start (the

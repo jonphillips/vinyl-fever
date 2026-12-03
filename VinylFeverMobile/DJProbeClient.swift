@@ -109,7 +109,8 @@ struct DJSpeechResult: Sendable {
 
 @DependencyClient
 struct DJProbeClient: Sendable {
-  var applicationMusicClient: @MainActor @Sendable (PlaylistMusicClient) -> PlaylistMusicClient = { $0 }
+  var startApplicationQueue: @MainActor @Sendable ([Song], Song) async throws -> Void
+  var replaceApplicationQueue: @MainActor @Sendable ([Song], Song) async throws -> Void
   var stopPlayer: @MainActor @Sendable (DJProbeArm) async -> Void
   var changes: @MainActor @Sendable (DJProbeArm) -> AsyncStream<(DJTrack?, DJProbeSnapshot)> = { _ in AsyncStream { $0.finish() } }
   var snapshot: @MainActor @Sendable (DJProbeArm) -> DJProbeSnapshot = { _ in .init(playbackStatus: "unknown", playbackTime: 0) }
@@ -136,17 +137,15 @@ extension DJProbeClient: TestDependencyKey { static var testValue: Self { Self()
 private enum DJProbeClientKey: DependencyKey {
   typealias Value = DJProbeClient
   static let liveValue = DJProbeClient(
-    applicationMusicClient: { source in
-      var client = source
-      client.startSong = { song in
-        let player = ApplicationMusicPlayer.shared
-        player.queue = ApplicationMusicPlayer.Queue(for: [song], startingAt: song)
-        try await player.play()
-      }
-      client.appendSongs = { songs in
-        try await ApplicationMusicPlayer.shared.queue.insert(songs, position: .tail)
-      }
-      return client
+    startApplicationQueue: { songs, startingAt in
+      let player = ApplicationMusicPlayer.shared
+      player.queue = ApplicationMusicPlayer.Queue(for: songs, startingAt: startingAt)
+      try await player.play()
+    },
+    replaceApplicationQueue: { songs, startingAt in
+      let player = ApplicationMusicPlayer.shared
+      player.queue = ApplicationMusicPlayer.Queue(for: songs, startingAt: startingAt)
+      try await player.play()
     },
     stopPlayer: { arm in
       switch arm {
@@ -375,6 +374,7 @@ private final class DJAudioRuntime: NSObject, @preconcurrency AVSpeechSynthesize
   func speak(_ text: String, arm: DJProbeArm, keepAwake: Bool, voiceID: String?, rate: Float) async -> DJSpeechResult {
     speechSetupError = nil
     speechSetupSlowCalls = []
+    synthesizer.usesApplicationAudioSession = arm == .music
     if arm == .music {
       let category = await audioSession.setCategory(mode: .spokenAudio, options: [.mixWithOthers, .duckOthers])
       let active = await audioSession.setActive(true)
@@ -402,8 +402,12 @@ private final class DJAudioRuntime: NSObject, @preconcurrency AVSpeechSynthesize
   }
 
   func stopSpeaking() { synthesizer.stopSpeaking(at: .immediate) }
-  func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { finish(cutOff: false) }
-  func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { finish(cutOff: true) }
+  nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+    Task { @MainActor [weak self] in self?.finish(cutOff: false) }
+  }
+  nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+    Task { @MainActor [weak self] in self?.finish(cutOff: true) }
+  }
   private var speechUsesSession = true
   private func finish(cutOff: Bool) {
     guard let continuation else { return }
