@@ -8,7 +8,7 @@ its results. Rules in [../technical-architecture.md](../technical-architecture.m
 conflict, stop and flag it.*
 
 Status: Dispatched
-Summary: S0c stops the speech code from reconfiguring and deactivating the audio session that arm A's own player uses (which stopped the music and froze the app), and moves session calls off the main actor. S0b fixes the probe after its first walk: arm A starts from one song (the long-queue error 6), and keep-awake restarts after an interruption; it also adds a voice picker with rate and preview. S0 probes on Jon's iPhone whether Vinyl Fever can stay awake with the phone locked and speak each song before it plays: once with Music as the player and the app kept awake by a silent audio session, and once with the app playing the songs itself through ApplicationMusicPlayer. Each run logs every song change, announcement, and heartbeat to the Probes folder. S1 (the DJ for real) and S2 (facts from real sources) are planned from those results.
+Summary: S0d gives speech its own audio session in arm A (the synthesizer's own activation of the shared session is the likely crash) and logs each step of speech. S0c stops the speech code from reconfiguring and deactivating the audio session that arm A's own player uses (which stopped the music and froze the app), and moves session calls off the main actor. S0b fixes the probe after its first walk: arm A starts from one song (the long-queue error 6), and keep-awake restarts after an interruption; it also adds a voice picker with rate and preview. S0 probes on Jon's iPhone whether Vinyl Fever can stay awake with the phone locked and speak each song before it plays: once with Music as the player and the app kept awake by a silent audio session, and once with the app playing the songs itself through ApplicationMusicPlayer. Each run logs every song change, announcement, and heartbeat to the Probes folder. S1 (the DJ for real) and S2 (facts from real sources) are planned from those results.
 
 Jon asked for this on 2026-12-03, walking around New York City listening to Playlist Catchup: "I'm
 having to look at my watch every three minutes to figure out the song and the artist. Could we do
@@ -274,6 +274,43 @@ results here from Jon's walks and the probe file, then plans S1 and S2 in a plan
     - **Gate:** in arm A, both styles: the music keeps playing (or resumes, for *Pause, then
       play*) after each announcement, and the app stays responsive. Arm M still behaves as in
       S0's first walk.
+
+## S0c's walk (architect, 2026-12-03, build 0.1.0 (255), 15:36–15:37 ET)
+
+- **Arm A, *Pause, then play*, still crashes.** It failed twice the same way: `start`, then
+  `songChange`, and then nothing. No `announced` line was written, so the app died between the
+  voice starting and `speak` returning. Jon: the music stops when the voice finishes, the app
+  freezes, then it crashes. A freeze followed by a crash is the watchdog killing a blocked main
+  thread.
+- **The likely cause is the synthesizer itself.** S0c stopped *our* session calls in arm A, but
+  `AVSpeechSynthesizer` still shares the app's audio session (`usesApplicationAudioSession`
+  defaults to `true`). It activates and deactivates that session itself, on the main thread, as it
+  starts and finishes speaking. That's the same session `ApplicationMusicPlayer` holds, so that
+  deactivation is the one that stops the music and blocks. A second, smaller risk: the delegate
+  is `@preconcurrency` on a `@MainActor` class, so a callback off the main thread traps.
+- **Not yet confirmed.** TestFlight's crash reports hadn't reached App Store Connect by 15:40 ET.
+  Jon can share the crash log from the phone into the Probes folder (Settings → Privacy &
+  Security → Analytics & Improvements → Analytics Data → `VinylFeverMobile-…` → Share → Save to
+  Files).
+
+- [ ] **S0d — The voice gets its own audio session; the log shows where speech stops.**
+  - **A separate session for speech in arm A.** Set `synthesizer.usesApplicationAudioSession =
+    false` while arm A is running, so the system gives speech its own session and the app's,
+    which belongs to the player, is never touched. Set it before each utterance from the arm.
+    Arm M keeps the shared session and S0's ducking, which work.
+  - **Delegate callbacks are safe off the main thread.** Make the `AVSpeechSynthesizerDelegate`
+    methods `nonisolated` and hop to the main actor inside them. Don't rely on `@preconcurrency`.
+  - **Log each step of speech,** so the next failure shows where it stopped: `speechStarted`
+    (from `didStart`), `speechFinished` (from `didFinish` or `didCancel`, before any restore),
+    and in *Pause, then play*, `paused`, `seeked`, and `resumed` around the player calls. Write
+    each line as it happens, not after `speak` returns.
+  - **DoD:**
+    - model tests: the step lines are written in order for both styles; a speech that never
+      finishes still leaves `paused`, `seeked`, and `speechStarted` in the file;
+    - green per [../verification.md](../verification.md);
+    - **Gate:** arm A, both styles, three songs each with the phone locked. The music continues
+      (or resumes) after every announcement. Note whether the voice ducks the music on its own
+      session.
 
 - [ ] **S1 — The DJ, for real.** *Planned from S0's results.* The DJ as a setting for Catchup and
   the playlists, through the player and style S0 picks. It can be started from Play Catchup by
