@@ -8,7 +8,7 @@ its results. Rules in [../technical-architecture.md](../technical-architecture.m
 conflict, stop and flag it.*
 
 Status: Dispatched
-Summary: S0d gives speech its own audio session in arm A (the synthesizer's own activation of the shared session is the likely crash) and logs each step of speech. S0c stops the speech code from reconfiguring and deactivating the audio session that arm A's own player uses (which stopped the music and froze the app), and moves session calls off the main actor. S0b fixes the probe after its first walk: arm A starts from one song (the long-queue error 6), and keep-awake restarts after an interruption; it also adds a voice picker with rate and preview. S0 probes on Jon's iPhone whether Vinyl Fever can stay awake with the phone locked and speak each song before it plays: once with Music as the player and the app kept awake by a silent audio session, and once with the app playing the songs itself through ApplicationMusicPlayer. Each run logs every song change, announcement, and heartbeat to the Probes folder. S1 (the DJ for real) and S2 (facts from real sources) are planned from those results.
+Summary: S0d stops arm A from inserting into ApplicationMusicPlayer's queue, which crashed Apple's player service and hung the app (crash logs, 2026-12-03); it plays 10 songs at a time and replaces the queue instead. S0c stops the speech code from reconfiguring and deactivating the audio session that arm A's own player uses (which stopped the music and froze the app), and moves session calls off the main actor. S0b fixes the probe after its first walk: arm A starts from one song (the long-queue error 6), and keep-awake restarts after an interruption; it also adds a voice picker with rate and preview. S0 probes on Jon's iPhone whether Vinyl Fever can stay awake with the phone locked and speak each song before it plays: once with Music as the player and the app kept awake by a silent audio session, and once with the app playing the songs itself through ApplicationMusicPlayer. Each run logs every song change, announcement, and heartbeat to the Probes folder. S1 (the DJ for real) and S2 (facts from real sources) are planned from those results.
 
 Jon asked for this on 2026-12-03, walking around New York City listening to Playlist Catchup: "I'm
 having to look at my watch every three minutes to figure out the song and the artist. Could we do
@@ -278,39 +278,55 @@ results here from Jon's walks and the probe file, then plans S1 and S2 in a plan
 ## S0c's walk (architect, 2026-12-03, build 0.1.0 (255), 15:36–15:37 ET)
 
 - **Arm A, *Pause, then play*, still crashes.** It failed twice the same way: `start`, then
-  `songChange`, and then nothing. No `announced` line was written, so the app died between the
-  voice starting and `speak` returning. Jon: the music stops when the voice finishes, the app
-  freezes, then it crashes. A freeze followed by a crash is the watchdog killing a blocked main
-  thread.
-- **The likely cause is the synthesizer itself.** S0c stopped *our* session calls in arm A, but
-  `AVSpeechSynthesizer` still shares the app's audio session (`usesApplicationAudioSession`
-  defaults to `true`). It activates and deactivates that session itself, on the main thread, as it
-  starts and finishes speaking. That's the same session `ApplicationMusicPlayer` holds, so that
-  deactivation is the one that stops the music and blocks. A second, smaller risk: the delegate
-  is `@preconcurrency` on a `@MainActor` class, so a callback off the main thread traps.
-- **Not yet confirmed.** TestFlight's crash reports hadn't reached App Store Connect by 15:40 ET.
-  Jon can share the crash log from the phone into the Probes folder (Settings → Privacy &
-  Security → Analytics & Improvements → Analytics Data → `VinylFeverMobile-…` → Share → Save to
-  Files).
+  `songChange`, and then nothing. Jon: the music stops when the voice finishes, the app freezes,
+  then it crashes.
+- **The crash logs (from Jon's phone) show it isn't the voice.**
+  - `RemotePlayerService`, the system process behind `ApplicationMusicPlayer`, launched at
+    15:37:14.7 when arm A started. It aborted at 15:37:19 on an assertion in
+    `-[_MPCQueueControllerBehaviorMusic _componentsForContentItemID:]`, called from
+    `performInsertCommand` → `_qfa_performInsertPlaybackContext:atPosition:afterContentItemID:`.
+    That's our `queue.insert(_, position: .tail)` from `CatchupPlayer.fill`, which appends
+    batches of 10 right after the first song starts. An insert names the content item it goes
+    after, and the service didn't recognize that item.
+  - Vinyl Fever was killed at 15:37:35 by the watchdog (`0x8BADF00D`, scene-update, in the
+    background). Its main thread was stuck in
+    `-[MPMusicPlayerApplicationController _establishConnectionIfNeeded]`, a synchronous call to
+    the crashed service. The next call to the player on the main actor, the heartbeat's snapshot,
+    waited on it for more than 10 seconds.
+  - The voice finishing was only the timing: the fill and the first announcement both run in the
+    first few seconds. S0b's "the music stopped after the announcement" (14:12) was very likely
+    the same service crash.
+- **What this says about arm A.** Apple's own player service crashes when an app adds to its
+  queue in batches right after starting, and the app then hangs on it. Together with Marvis's
+  warnings, arm A is fragile. One more try is cheap because the trigger is clear: don't insert.
 
-- [ ] **S0d — The voice gets its own audio session; the log shows where speech stops.**
-  - **A separate session for speech in arm A.** Set `synthesizer.usesApplicationAudioSession =
-    false` while arm A is running, so the system gives speech its own session and the app's,
-    which belongs to the player, is never touched. Set it before each utterance from the arm.
-    Arm M keeps the shared session and S0's ducking, which work.
-  - **Delegate callbacks are safe off the main thread.** Make the `AVSpeechSynthesizerDelegate`
-    methods `nonisolated` and hop to the main actor inside them. Don't rely on `@preconcurrency`.
-  - **Log each step of speech,** so the next failure shows where it stopped: `speechStarted`
-    (from `didStart`), `speechFinished` (from `didFinish` or `didCancel`, before any restore),
-    and in *Pause, then play*, `paused`, `seeked`, and `resumed` around the player calls. Write
-    each line as it happens, not after `speak` returns.
+- [ ] **S0d — Arm A never inserts into the queue.**
+  - **Start arm A with one queue of up to 10 songs** (`ApplicationMusicPlayer.Queue(for:
+    startingAt:)` with the first 10 playable songs, trying the next song if the first won't
+    start, as `CatchupPlayer.start` does). Ten songs is the batch size known to start (the
+    catchup-starts-from-one-song effort). Arm A calls no `insert` at all, and doesn't use
+    `CatchupPlayer.fill`.
+  - **When the last of the 10 finishes,** set a new queue with the next 10 and play. Treat a
+    change from the last entry to no entry, or the player stopping on the last entry, as
+    finished. Replacing the queue never names an existing content item. Log `queueReplaced` with
+    the batch number.
+  - **Arm M is unchanged.** It still starts and fills through `CatchupPlayer` and Music, which
+    work.
+  - **The voice gets its own session in arm A.** Set `synthesizer.usesApplicationAudioSession =
+    false` for arm A, so the synthesizer doesn't activate and deactivate the session the player
+    uses. Make the delegate methods `nonisolated` and hop to the main actor inside them. This
+    isn't the crash, but S0c left the synthesizer's own session handling in place.
+  - **Log each step,** as it happens: `paused`, `seeked`, `speechStarted`, `speechFinished`,
+    `resumed`, and `queueReplaced`.
   - **DoD:**
-    - model tests: the step lines are written in order for both styles; a speech that never
-      finishes still leaves `paused`, `seeked`, and `speechStarted` in the file;
+    - model tests: arm A's start sets one queue of at most 10 and never calls an insert; when the
+      last entry ends, the next 10 are set as a new queue; arm M still fills through
+      `CatchupPlayer`; the step lines are written in order;
     - green per [../verification.md](../verification.md);
-    - **Gate:** arm A, both styles, three songs each with the phone locked. The music continues
-      (or resumes) after every announcement. Note whether the voice ducks the music on its own
-      session.
+    - **Gate:** arm A, both styles, with the phone locked, through at least one queue replacement
+      (about 40 minutes, or skip ahead to the 10th song). Music continues after each
+      announcement, and there's no `RemotePlayerService` crash in Analytics Data. If the service
+      still crashes, arm A is dropped and S1 builds on arm M.
 
 - [ ] **S1 — The DJ, for real.** *Planned from S0's results.* The DJ as a setting for Catchup and
   the playlists, through the player and style S0 picks. It can be started from Play Catchup by
