@@ -38,6 +38,7 @@ struct DJProbeSnapshot: Codable, Equatable, Sendable {
   var playbackStatus: String
   var playbackTime: Double
   var catalogID: String?
+  var duration: Double? = nil
 }
 
 private func djTrack(for song: Song?) -> DJTrack? {
@@ -133,6 +134,13 @@ private final class NotificationTokens: @unchecked Sendable {
   func remove(from center: NotificationCenter) { values.forEach(center.removeObserver) }
 }
 
+@MainActor
+private final class DJObservationTasks {
+  private var values: [Task<Void, Never>] = []
+  func add(_ task: Task<Void, Never>) { values.append(task) }
+  func cancel() { values.forEach { $0.cancel() } }
+}
+
 extension DJProbeClient: TestDependencyKey { static var testValue: Self { Self() } }
 private enum DJProbeClientKey: DependencyKey {
   typealias Value = DJProbeClient
@@ -154,32 +162,49 @@ private enum DJProbeClientKey: DependencyKey {
       }
     },
     changes: { arm in
-      AsyncStream { continuation in
-        let task = Task { @MainActor in
-          switch arm {
-          case .music:
-            let player = SystemMusicPlayer.shared
-            func value() -> (DJTrack?, DJProbeSnapshot) {
-              let entry = player.queue.currentEntry
-              let song: Song? = if case let .song(value)? = entry?.item { value } else { nil }
-              let track = djTrack(for: song)
-              return (track, DJProbeSnapshot(playbackStatus: String(describing: player.state.playbackStatus), playbackTime: player.playbackTime, catalogID: track?.catalogID))
-            }
-            continuation.yield(value())
-            for await _ in player.queue.objectWillChange.values { await Task.yield(); continuation.yield(value()) }
-          case .vinylFever:
-            let player = ApplicationMusicPlayer.shared
-            func value() -> (DJTrack?, DJProbeSnapshot) {
-              let entry = player.queue.currentEntry
-              let song: Song? = if case let .song(value)? = entry?.item { value } else { nil }
-              let track = djTrack(for: song)
-              return (track, DJProbeSnapshot(playbackStatus: String(describing: player.state.playbackStatus), playbackTime: player.playbackTime, catalogID: track?.catalogID))
-            }
-            continuation.yield(value())
-            for await _ in player.queue.objectWillChange.values { await Task.yield(); continuation.yield(value()) }
+      AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+        let tasks = DJObservationTasks()
+        switch arm {
+        case .music:
+          let player = SystemMusicPlayer.shared
+          func value() -> (DJTrack?, DJProbeSnapshot) {
+            let entry = player.queue.currentEntry
+            let song: Song? = if case let .song(value)? = entry?.item { value } else { nil }
+            let track = djTrack(for: song)
+            return (track, DJProbeSnapshot(playbackStatus: String(describing: player.state.playbackStatus),
+              playbackTime: player.playbackTime, catalogID: track?.catalogID, duration: song?.duration))
           }
+          continuation.yield(value())
+          tasks.add(Task { @MainActor in
+            for await _ in player.queue.objectWillChange.values {
+              await Task.yield()
+              continuation.yield(value())
+            }
+          })
+        case .vinylFever:
+          let player = ApplicationMusicPlayer.shared
+          func value() -> (DJTrack?, DJProbeSnapshot) {
+            let entry = player.queue.currentEntry
+            let song: Song? = if case let .song(value)? = entry?.item { value } else { nil }
+            let track = djTrack(for: song)
+            return (track, DJProbeSnapshot(playbackStatus: String(describing: player.state.playbackStatus),
+              playbackTime: player.playbackTime, catalogID: track?.catalogID, duration: song?.duration))
+          }
+          continuation.yield(value())
+          tasks.add(Task { @MainActor in
+            for await _ in player.queue.objectWillChange.values {
+              await Task.yield()
+              continuation.yield(value())
+            }
+          })
+          tasks.add(Task { @MainActor in
+            for await _ in player.state.objectWillChange.values {
+              await Task.yield()
+              continuation.yield(value())
+            }
+          })
         }
-        continuation.onTermination = { _ in task.cancel() }
+        continuation.onTermination = { _ in Task { @MainActor in tasks.cancel() } }
       }
     },
     snapshot: { arm in
@@ -189,13 +214,13 @@ private enum DJProbeClientKey: DependencyKey {
         let song: Song? = if case let .song(song)? = player.queue.currentEntry?.item { song } else { nil }
         let track = djTrack(for: song)
         return DJProbeSnapshot(playbackStatus: String(describing: player.state.playbackStatus), playbackTime: player.playbackTime,
-          catalogID: track?.catalogID)
+          catalogID: track?.catalogID, duration: song?.duration)
       case .vinylFever:
         let player = ApplicationMusicPlayer.shared
         let song: Song? = if case let .song(song)? = player.queue.currentEntry?.item { song } else { nil }
         let track = djTrack(for: song)
         return DJProbeSnapshot(playbackStatus: String(describing: player.state.playbackStatus), playbackTime: player.playbackTime,
-          catalogID: track?.catalogID)
+          catalogID: track?.catalogID, duration: song?.duration)
       }
     },
     pause: { arm in

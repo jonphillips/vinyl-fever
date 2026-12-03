@@ -14,6 +14,7 @@ struct DJProbeRecord: Codable, Equatable {
   var album: String? = nil
   var playbackStatus: String? = nil
   var playbackTime: Double? = nil
+  var duration: Double? = nil
   var text: String? = nil
   var delayMilliseconds: Int? = nil
   var durationMilliseconds: Int? = nil
@@ -38,7 +39,7 @@ struct DJProbeRecord: Codable, Equatable {
 
   private enum CodingKeys: String, CodingKey {
     case time, event, device, arm, style, keepAwake, appState, catalogID, title, artist, album
-    case playbackStatus, playbackTime, text, delayMilliseconds, durationMilliseconds, wasCutOff
+    case playbackStatus, playbackTime, duration, text, delayMilliseconds, durationMilliseconds, wasCutOff
     case voice, voiceIdentifier, voiceQuality, rate, songCount, batteryLevel, outputs, reason, songCountTotal, announcementCount
     case heartbeatCount, batchNumber, `where`, error, previousWriteFailure
   }
@@ -52,6 +53,7 @@ struct DJProbeRecord: Codable, Equatable {
     try values.encodeIfPresent(catalogID, forKey: .catalogID); try values.encodeIfPresent(title, forKey: .title)
     try values.encodeIfPresent(artist, forKey: .artist); try values.encodeIfPresent(album, forKey: .album)
     try values.encodeIfPresent(playbackStatus, forKey: .playbackStatus); try values.encodeIfPresent(playbackTime, forKey: .playbackTime)
+    try values.encodeIfPresent(duration, forKey: .duration)
     try values.encodeIfPresent(text, forKey: .text); try values.encodeIfPresent(delayMilliseconds, forKey: .delayMilliseconds)
     try values.encodeIfPresent(durationMilliseconds, forKey: .durationMilliseconds); try values.encodeIfPresent(wasCutOff, forKey: .wasCutOff)
     try values.encodeIfPresent(voice, forKey: .voice); try values.encodeIfPresent(voiceIdentifier, forKey: .voiceIdentifier)

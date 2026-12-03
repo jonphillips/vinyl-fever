@@ -274,15 +274,112 @@ struct DJProbeModelTests {
     #expect(startingIDs == ["song-0", "song-1"])
     while continuation == nil { await Task.yield() }
     let finalTrack = DJTrack(catalogID: "song-9", title: "Song 9", artist: "Artist", album: nil, releaseYear: nil)
-    continuation?.yield((finalTrack, .init(playbackStatus: "playing", playbackTime: 100, catalogID: "song-9")))
-    continuation?.yield((nil, .init(playbackStatus: "stopped", playbackTime: 0, catalogID: nil)))
+    continuation?.yield((finalTrack, .init(playbackStatus: "paused", playbackTime: 179, catalogID: "song-9", duration: 180)))
     for _ in 0..<30 where replacedQueues.isEmpty { await Task.yield() }
     #expect(replacedQueues == [["song-10", "song-11", "song-12"]])
     #expect(insertedCount == 0)
     let logURL = try #require(FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("Probes"), includingPropertiesForKeys: nil).first)
     let log = try String(contentsOf: logURL, encoding: .utf8)
     #expect(log.contains("\"event\":\"error\"") && log.contains("\"where\":\"start\"") && log.contains("song-0"))
+    #expect(log.contains("\"event\":\"queueEnded\"") && log.contains("\"duration\":180"))
     #expect(log.contains("\"event\":\"queueReplaced\"") && log.contains("\"batchNumber\":2"))
+    model.stop()
+    try? FileManager.default.removeItem(at: root)
+  }
+
+  @Test func deliberatePauseAtStartOfLastSongDoesNotReplaceQueue() async throws {
+    let songs = try (0..<11).map { try testSong(id: "song-\($0)", title: "Song \($0)") }
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    var continuation: AsyncStream<(DJTrack?, DJProbeSnapshot)>.Continuation?
+    var replacedQueues: [[String]] = []
+    let finalTrack = DJTrack(catalogID: "song-9", title: "Song 9", artist: "Artist", album: nil, releaseYear: nil)
+    let model = withDependencies({ dependencies in
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.networkPathClient.isOnline = { true }
+      dependencies.playlistMusicClient.startSong = { _ in }
+      dependencies.continuousClock = TestClock()
+      dependencies.djProbeClient.startApplicationQueue = { _, _ in }
+      dependencies.djProbeClient.replaceApplicationQueue = { queue, _ in replacedQueues.append(queue.map(\.id.rawValue)) }
+      dependencies.djProbeClient.changes = { _ in AsyncStream { continuation = $0 } }
+      dependencies.djProbeClient.pause = { _ in
+        continuation?.yield((finalTrack, .init(playbackStatus: "paused", playbackTime: 0,
+          catalogID: "song-9", duration: 180)))
+      }
+      dependencies.djProbeClient.seekToStart = { _ in }
+      dependencies.djProbeClient.speak = { _, _, _, _, _ in
+        .init(voice: "Alex", startedAt: Date(), durationMilliseconds: 10, wasCutOff: false)
+      }
+      dependencies.djProbeClient.play = { _ in }
+    }) {
+      DJProbeModel(loadSongs: { songs }, folderAccess: { body in try body(root) })
+    }
+    model.arm = .vinylFever
+    model.style = .pauseThenPlay
+    await model.start()
+    while continuation == nil { await Task.yield() }
+    continuation?.yield((finalTrack, .init(playbackStatus: "playing", playbackTime: 20,
+      catalogID: "song-9", duration: 180)))
+    for _ in 0..<30 where model.announcementCount == 0 { await Task.yield() }
+    #expect(model.announcementCount == 1)
+    #expect(replacedQueues.isEmpty)
+    model.stop()
+    try? FileManager.default.removeItem(at: root)
+  }
+
+  @Test func userPauseMidSongDoesNotReplaceQueue() async throws {
+    let songs = try (0..<11).map { try testSong(id: "song-\($0)", title: "Song \($0)") }
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    var continuation: AsyncStream<(DJTrack?, DJProbeSnapshot)>.Continuation?
+    var replacedQueues: [[String]] = []
+    let model = withDependencies({ dependencies in
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.networkPathClient.isOnline = { true }
+      dependencies.playlistMusicClient.startSong = { _ in }
+      dependencies.continuousClock = TestClock()
+      dependencies.djProbeClient.startApplicationQueue = { _, _ in }
+      dependencies.djProbeClient.replaceApplicationQueue = { queue, _ in replacedQueues.append(queue.map(\.id.rawValue)) }
+      dependencies.djProbeClient.changes = { _ in AsyncStream { continuation = $0 } }
+      dependencies.djProbeClient.speak = { _, _, _, _, _ in
+        .init(voice: "Alex", startedAt: Date(), durationMilliseconds: 10, wasCutOff: false)
+      }
+    }) {
+      DJProbeModel(loadSongs: { songs }, folderAccess: { body in try body(root) })
+    }
+    model.arm = .vinylFever
+    await model.start()
+    while continuation == nil { await Task.yield() }
+    let finalTrack = DJTrack(catalogID: "song-9", title: "Song 9", artist: "Artist", album: nil, releaseYear: nil)
+    continuation?.yield((finalTrack, .init(playbackStatus: "paused", playbackTime: 50,
+      catalogID: "song-9", duration: 180)))
+    for _ in 0..<20 { await Task.yield() }
+    #expect(replacedQueues.isEmpty)
+    model.stop()
+    try? FileManager.default.removeItem(at: root)
+  }
+
+  @Test func heartbeatReplacesQueueWhenEndedStateIsNotStreamed() async throws {
+    let songs = try (0..<11).map { try testSong(id: "song-\($0)", title: "Song \($0)") }
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let clock = TestClock()
+    var replacedQueues: [[String]] = []
+    let model = withDependencies({ dependencies in
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.networkPathClient.isOnline = { true }
+      dependencies.playlistMusicClient.startSong = { _ in }
+      dependencies.continuousClock = clock
+      dependencies.djProbeClient.startApplicationQueue = { _, _ in }
+      dependencies.djProbeClient.replaceApplicationQueue = { queue, _ in replacedQueues.append(queue.map(\.id.rawValue)) }
+      dependencies.djProbeClient.changes = { _ in AsyncStream { _ in } }
+      dependencies.djProbeClient.snapshot = { _ in .init(playbackStatus: "paused", playbackTime: 179,
+        catalogID: "song-9", duration: 180) }
+    }) {
+      DJProbeModel(loadSongs: { songs }, folderAccess: { body in try body(root) })
+    }
+    model.arm = .vinylFever
+    await model.start()
+    await clock.advance(by: .seconds(30))
+    for _ in 0..<30 where replacedQueues.isEmpty { await Task.yield() }
+    #expect(replacedQueues == [["song-10"]])
     model.stop()
     try? FileManager.default.removeItem(at: root)
   }

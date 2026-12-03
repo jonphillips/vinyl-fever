@@ -50,6 +50,8 @@ final class DJProbeModel {
   private var applicationBatchNumber = 0
   private var lastObservedApplicationID: String?
   private var applicationQueueReplacementInProgress = false
+  private var applicationQueueEnded = false
+  private var announcementInProgress = false
 
   init(
     loadSongs: (@Sendable () async throws -> [Song])? = nil,
@@ -165,7 +167,7 @@ final class DJProbeModel {
       guard let self else { return }
       for await (track, snapshot) in client.changes(arm) {
         guard !Task.isCancelled, state == .running else { continue }
-        if arm == .vinylFever, await applicationQueueFinished(track: track, snapshot: snapshot) {
+        if arm == .vinylFever, await applicationQueueFinished(snapshot: snapshot) {
           continue
         }
         guard let track else { continue }
@@ -190,6 +192,8 @@ final class DJProbeModel {
   }
 
   private func announce(_ track: DJTrack, changedAt: Date) async {
+    announcementInProgress = true
+    defer { announcementInProgress = false }
     do {
       if style == .pauseThenPlay {
         try await client.pause(arm)
@@ -231,6 +235,7 @@ final class DJProbeModel {
       heartbeatCount += 1
       let snapshot = client.snapshot(arm)
       write("heartbeat", snapshot: snapshot)
+      if arm == .vinylFever { _ = await applicationQueueFinished(snapshot: snapshot) }
     }
   }
 
@@ -263,7 +268,7 @@ final class DJProbeModel {
     let record = DJProbeRecord(time: now, event: event, device: Self.safeDeviceName(), arm: arm, style: style,
       keepAwake: keepAwake, appState: appState, catalogID: track?.catalogID ?? snapshot?.catalogID,
       title: track?.title, artist: track?.artist, album: track?.album,
-      playbackStatus: snapshot?.playbackStatus, playbackTime: snapshot?.playbackTime, text: text,
+      playbackStatus: snapshot?.playbackStatus, playbackTime: snapshot?.playbackTime, duration: snapshot?.duration, text: text,
       delayMilliseconds: delayMilliseconds, durationMilliseconds: durationMilliseconds, wasCutOff: wasCutOff,
       voice: voice, voiceIdentifier: voiceIdentifier, voiceQuality: voiceQuality?.rawValue, rate: rate,
       songCount: songCount, batteryLevel: batteryLevel, outputs: outputs, reason: reason,
@@ -295,6 +300,8 @@ final class DJProbeModel {
         applicationBatchIDs = batch.map(\.id.rawValue)
         applicationRemainingSongs = Array(songs.dropFirst(batch.count))
         applicationBatchNumber = 1
+        applicationQueueEnded = false
+        lastObservedApplicationID = nil
         return
       } catch {
         if error is CancellationError || Task.isCancelled { throw error }
@@ -304,12 +311,19 @@ final class DJProbeModel {
     throw DJProbeStartError(message: "None of these songs are playable in Apple Music.")
   }
 
-  private func applicationQueueFinished(track: DJTrack?, snapshot: DJProbeSnapshot) async -> Bool {
-    guard !applicationBatchIDs.isEmpty, !applicationQueueReplacementInProgress else { return false }
+  private func applicationQueueFinished(snapshot: DJProbeSnapshot) async -> Bool {
+    guard !applicationBatchIDs.isEmpty, !applicationQueueReplacementInProgress,
+      !applicationQueueEnded, !announcementInProgress else { return false }
     let lastID = applicationBatchIDs.last
-    let ended = (track == nil && lastObservedApplicationID == lastID)
-      || (track?.catalogID == lastID && snapshot.playbackStatus.localizedCaseInsensitiveContains("stopped"))
+    let isLastEntry = snapshot.catalogID == lastID
+    let isStoppedAtLastEntry = isLastEntry && snapshot.playbackStatus.localizedCaseInsensitiveContains("stopped")
+    let isPausedAtEnd = isLastEntry && snapshot.playbackStatus.localizedCaseInsensitiveContains("paused")
+      && snapshot.duration.map { snapshot.playbackTime >= $0 - 2 } == true
+    let noEntryAfterLastSong = snapshot.catalogID == nil && lastObservedApplicationID == lastID
+    let ended = noEntryAfterLastSong || isStoppedAtLastEntry || isPausedAtEnd
     guard ended else { return false }
+    applicationQueueEnded = true
+    write("queueEnded", snapshot: snapshot)
     guard !applicationRemainingSongs.isEmpty else { return true }
 
     applicationQueueReplacementInProgress = true
@@ -322,7 +336,8 @@ final class DJProbeModel {
       applicationBatchIDs = nextBatch.map(\.id.rawValue)
       applicationBatchNumber += 1
       lastObservedApplicationID = nil
-      write("queueReplaced", track: track, snapshot: snapshot, batchNumber: applicationBatchNumber)
+      applicationQueueEnded = false
+      write("queueReplaced", snapshot: snapshot, batchNumber: applicationBatchNumber)
     } catch {
       write("error", where: "queue", error: error.localizedDescription)
       showError(error.localizedDescription)
