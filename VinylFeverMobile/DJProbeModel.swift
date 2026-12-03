@@ -12,7 +12,9 @@ final class DJProbeModel {
   enum RunState: Equatable { case stopped, running }
 
   var destination: Destination?
-  var arm: DJProbeArm = .music { didSet { if oldValue != arm { keepAwake = arm == .music } } }
+  var arm: DJProbeArm = .music {
+    didSet { if oldValue != arm { keepAwake = arm == .music } }
+  }
   var style: DJProbeStyle = .overIntro
   var keepAwake = true
   private(set) var state: RunState = .stopped
@@ -69,7 +71,7 @@ final class DJProbeModel {
   }
 
   func previewVoice(identifier: String?, rate: Float) {
-    Task { _ = await client.speak("This is a preview of the selected voice.", keepAwake, identifier, rate) }
+    Task { _ = await client.speak("This is a preview of the selected voice.", arm, keepAwake, identifier, rate) }
   }
 
   func start() async {
@@ -95,7 +97,8 @@ final class DJProbeModel {
         try FileManager.default.createDirectory(at: probes, withIntermediateDirectories: true)
       }
       logFilename = filename
-      if keepAwake { try client.startKeepAwake() }
+      if arm == .vinylFever { keepAwake = false }
+      if keepAwake { recordSlowSessionCalls(try await client.startKeepAwake()) }
       let selectedVoice = DJVoiceSelection.resolve(preferredID: voiceIdentifier, voices: client.voices())
       voiceIdentifier = selectedVoice?.id
       voice = selectedVoice?.label ?? "system default"
@@ -132,7 +135,8 @@ final class DJProbeModel {
     } catch {
       write("error", where: "start", error: error.localizedDescription)
       showError(error.localizedDescription)
-      client.stopKeepAwake()
+      if let sessionError = error as? DJAudioSessionError { recordSlowSessionCalls(sessionError.slowCalls) }
+      if arm == .music { Task { recordSlowSessionCalls(await client.stopKeepAwake()) } }
     }
   }
 
@@ -144,7 +148,12 @@ final class DJProbeModel {
     signalTask?.cancel(); signalTask = nil
     announcementTask?.cancel(); announcementTask = nil
     client.stopSpeaking()
-    client.stopKeepAwake()
+    if arm == .music {
+      Task { [weak self] in
+        guard let self else { return }
+        recordSlowSessionCalls(await client.stopKeepAwake())
+      }
+    }
     Task { await client.stopPlayer(arm) }
     write("stop", batteryLevel: battery(), songCountTotal: songCount,
       announcementCount: announcementCount, heartbeatCount: heartbeatCount)
@@ -181,7 +190,8 @@ final class DJProbeModel {
         try await client.seekToStart(arm)
       }
       let text = DJAnnouncement.text(title: track.title, artist: track.artist, album: track.album, releaseYear: track.releaseYear)
-      let result = await client.speak(text, keepAwake, voiceIdentifier, voiceRate)
+      let result = await client.speak(text, arm, keepAwake, voiceIdentifier, voiceRate)
+      recordSlowSessionCalls(result.sessionSlowCalls)
       announcementCount += 1
       write("announced", track: track, text: text,
         delayMilliseconds: max(0, Int(result.startedAt.timeIntervalSince(changedAt) * 1_000)),
@@ -220,6 +230,7 @@ final class DJProbeModel {
         case let .interruptionEnded(reason): write("interruption", reason: "ended: \(reason)")
         case let .routeChange(outputs): write("routeChange", outputs: outputs)
         case let .keepAwake(trigger, error): write("keepAwake", reason: trigger, error: error)
+        case let .sessionSlow(milliseconds): recordSlowSessionCalls([milliseconds])
         }
       }
     }
@@ -254,6 +265,11 @@ final class DJProbeModel {
   }
 
   private func showError(_ message: String) { lastError = message }
+  private func recordSlowSessionCalls(_ calls: [Int]) {
+    for milliseconds in calls {
+      write("error", where: "session", error: "Audio session call took \(milliseconds) ms")
+    }
+  }
   private func playerClient(for arm: DJProbeArm) -> PlaylistMusicClient {
     arm == .vinylFever ? client.applicationMusicClient(musicClient) : musicClient
   }

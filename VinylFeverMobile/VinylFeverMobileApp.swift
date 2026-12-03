@@ -1681,8 +1681,13 @@ private struct DJProbeView: View {
             Text("Pause, then play").tag(DJProbeStyle.pauseThenPlay)
           }
           .disabled(model.state == .running)
+          if model.arm == .vinylFever {
+            Text("Vinyl Fever plays can't lower its own music; the voice plays over it.")
+              .font(.footnote)
+              .foregroundStyle(.secondary)
+          }
           Toggle("Keep awake with silence", isOn: $model.keepAwake)
-            .disabled(model.state == .running)
+            .disabled(model.state == .running || model.arm == .vinylFever)
           HStack {
             Button("Start") { Task { await model.start() } }.disabled(model.state == .running)
             Button("Stop", role: .destructive) { model.stop() }.disabled(model.state == .stopped)
