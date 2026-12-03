@@ -86,7 +86,7 @@ final class DJProbeModel {
         case let .failed(message): throw DJProbeStartError(message: message)
         }
       case .vinylFever:
-        try await client.start(arm, songs)
+        try await client.startApplicationPlayer(songs)
       }
       state = .running
       songCount = 0; announcementCount = 0; heartbeatCount = 0; lastAnnouncedID = nil
@@ -145,13 +145,17 @@ final class DJProbeModel {
         try await client.seekToStart(arm)
       }
       let text = DJAnnouncement.text(title: track.title, artist: track.artist, album: track.album, releaseYear: track.releaseYear)
-      let result = await client.speak(text)
+      let result = await client.speak(text, keepAwake)
       announcementCount += 1
       write("announced", track: track, text: text,
         delayMilliseconds: max(0, Int(result.startedAt.timeIntervalSince(changedAt) * 1_000)),
         durationMilliseconds: result.durationMilliseconds, wasCutOff: result.wasCutOff, voice: result.voice,
         occurredAt: Date())
-      guard !Task.isCancelled, !result.wasCutOff else { return }
+      if let restoreError = result.restoreError {
+        write("error", where: "unduck", error: restoreError)
+        showError(restoreError)
+      }
+      guard !Task.isCancelled else { return }
       if style == .pauseThenPlay { try await client.play(arm) }
     } catch {
       write("error", where: "announcement", error: error.localizedDescription)

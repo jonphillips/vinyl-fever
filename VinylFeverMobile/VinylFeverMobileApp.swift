@@ -1672,11 +1672,14 @@ private struct DJProbeView: View {
             Text("Music plays").tag(DJProbeArm.music)
             Text("Vinyl Fever plays").tag(DJProbeArm.vinylFever)
           }
+          .disabled(model.state == .running)
           Picker("Style", selection: $model.style) {
             Text("Over the intro").tag(DJProbeStyle.overIntro)
             Text("Pause, then play").tag(DJProbeStyle.pauseThenPlay)
           }
+          .disabled(model.state == .running)
           Toggle("Keep awake with silence", isOn: $model.keepAwake)
+            .disabled(model.state == .running)
           HStack {
             Button("Start") { Task { await model.start() } }.disabled(model.state == .running)
             Button("Stop", role: .destructive) { model.stop() }.disabled(model.state == .stopped)

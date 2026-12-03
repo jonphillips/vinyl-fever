@@ -22,6 +22,11 @@ struct DJProbeSnapshot: Codable, Equatable, Sendable {
   var catalogID: String?
 }
 
+private func djTrack(for song: Song?) -> DJTrack? {
+  song.map { DJTrack(catalogID: $0.id.rawValue, title: $0.title, artist: $0.artistName,
+    album: $0.albumTitle, releaseYear: $0.releaseDate.map { Calendar.current.component(.year, from: $0) }) }
+}
+
 enum DJProbeSignal: Sendable {
   case interruptionBegan(String)
   case interruptionEnded(String)
@@ -33,11 +38,20 @@ struct DJSpeechResult: Sendable {
   var startedAt: Date
   var durationMilliseconds: Int
   var wasCutOff: Bool
+  var restoreError: String?
+
+  init(voice: String, startedAt: Date, durationMilliseconds: Int, wasCutOff: Bool, restoreError: String? = nil) {
+    self.voice = voice
+    self.startedAt = startedAt
+    self.durationMilliseconds = durationMilliseconds
+    self.wasCutOff = wasCutOff
+    self.restoreError = restoreError
+  }
 }
 
 @DependencyClient
 struct DJProbeClient: Sendable {
-  var start: @MainActor @Sendable (DJProbeArm, [Song]) async throws -> Void
+  var startApplicationPlayer: @MainActor @Sendable ([Song]) async throws -> Void
   var stopPlayer: @MainActor @Sendable (DJProbeArm) async -> Void
   var changes: @MainActor @Sendable (DJProbeArm) -> AsyncStream<(DJTrack?, DJProbeSnapshot)> = { _ in AsyncStream { $0.finish() } }
   var snapshot: @MainActor @Sendable (DJProbeArm) -> DJProbeSnapshot = { _ in .init(playbackStatus: "unknown", playbackTime: 0) }
@@ -46,7 +60,7 @@ struct DJProbeClient: Sendable {
   var play: @MainActor @Sendable (DJProbeArm) async throws -> Void
   var startKeepAwake: @MainActor @Sendable () throws -> Void
   var stopKeepAwake: @MainActor @Sendable () -> Void
-  var speak: @MainActor @Sendable (String) async -> DJSpeechResult = { _ in .init(voice: "system default", startedAt: Date(), durationMilliseconds: 0, wasCutOff: false) }
+  var speak: @MainActor @Sendable (String, Bool) async -> DJSpeechResult = { _, _ in .init(voice: "system default", startedAt: Date(), durationMilliseconds: 0, wasCutOff: false) }
   var stopSpeaking: @MainActor @Sendable () -> Void = {}
   var voiceName: @MainActor @Sendable () -> String = { "system default" }
   var batteryLevel: @MainActor @Sendable () -> Double = { -1 }
@@ -63,17 +77,10 @@ extension DJProbeClient: TestDependencyKey { static var testValue: Self { Self()
 private enum DJProbeClientKey: DependencyKey {
   typealias Value = DJProbeClient
   static let liveValue = DJProbeClient(
-    start: { arm, songs in
-      switch arm {
-      case .music:
-        let player = SystemMusicPlayer.shared
-        player.queue = MusicPlayer.Queue(for: songs, startingAt: songs.first)
-        try await player.play()
-      case .vinylFever:
-        let player = ApplicationMusicPlayer.shared
-        player.queue = ApplicationMusicPlayer.Queue(for: songs, startingAt: songs.first)
-        try await player.play()
-      }
+    startApplicationPlayer: { songs in
+      let player = ApplicationMusicPlayer.shared
+      player.queue = ApplicationMusicPlayer.Queue(for: songs, startingAt: songs.first)
+      try await player.play()
     },
     stopPlayer: { arm in
       switch arm {
@@ -84,17 +91,14 @@ private enum DJProbeClientKey: DependencyKey {
     changes: { arm in
       AsyncStream { continuation in
         let task = Task { @MainActor in
-          func track(_ song: Song?) -> DJTrack? {
-            song.map { DJTrack(catalogID: $0.id.rawValue, title: $0.title, artist: $0.artistName,
-              album: $0.albumTitle, releaseYear: $0.releaseDate.map { Calendar.current.component(.year, from: $0) }) }
-          }
           switch arm {
           case .music:
             let player = SystemMusicPlayer.shared
             func value() -> (DJTrack?, DJProbeSnapshot) {
               let entry = player.queue.currentEntry
               let song: Song? = if case let .song(value)? = entry?.item { value } else { nil }
-              return (track(song), DJProbeSnapshot(playbackStatus: String(describing: player.state.playbackStatus), playbackTime: player.playbackTime, catalogID: song?.id.rawValue))
+              let track = djTrack(for: song)
+              return (track, DJProbeSnapshot(playbackStatus: String(describing: player.state.playbackStatus), playbackTime: player.playbackTime, catalogID: track?.catalogID))
             }
             continuation.yield(value())
             for await _ in player.queue.objectWillChange.values { await Task.yield(); continuation.yield(value()) }
@@ -103,7 +107,8 @@ private enum DJProbeClientKey: DependencyKey {
             func value() -> (DJTrack?, DJProbeSnapshot) {
               let entry = player.queue.currentEntry
               let song: Song? = if case let .song(value)? = entry?.item { value } else { nil }
-              return (track(song), DJProbeSnapshot(playbackStatus: String(describing: player.state.playbackStatus), playbackTime: player.playbackTime, catalogID: song?.id.rawValue))
+              let track = djTrack(for: song)
+              return (track, DJProbeSnapshot(playbackStatus: String(describing: player.state.playbackStatus), playbackTime: player.playbackTime, catalogID: track?.catalogID))
             }
             continuation.yield(value())
             for await _ in player.queue.objectWillChange.values { await Task.yield(); continuation.yield(value()) }
@@ -116,12 +121,16 @@ private enum DJProbeClientKey: DependencyKey {
       switch arm {
       case .music:
         let player = SystemMusicPlayer.shared
+        let song: Song? = if case let .song(song)? = player.queue.currentEntry?.item { song } else { nil }
+        let track = djTrack(for: song)
         return DJProbeSnapshot(playbackStatus: String(describing: player.state.playbackStatus), playbackTime: player.playbackTime,
-          catalogID: player.queue.currentEntry?.id)
+          catalogID: track?.catalogID)
       case .vinylFever:
         let player = ApplicationMusicPlayer.shared
+        let song: Song? = if case let .song(song)? = player.queue.currentEntry?.item { song } else { nil }
+        let track = djTrack(for: song)
         return DJProbeSnapshot(playbackStatus: String(describing: player.state.playbackStatus), playbackTime: player.playbackTime,
-          catalogID: player.queue.currentEntry?.id)
+          catalogID: track?.catalogID)
       }
     },
     pause: { arm in
@@ -135,7 +144,7 @@ private enum DJProbeClientKey: DependencyKey {
     },
     startKeepAwake: { try DJAudioRuntime.shared.startKeepAwake() },
     stopKeepAwake: { DJAudioRuntime.shared.stopKeepAwake() },
-    speak: { text in await DJAudioRuntime.shared.speak(text) },
+    speak: { text, keepAwake in await DJAudioRuntime.shared.speak(text, keepAwake: keepAwake) },
     stopSpeaking: { DJAudioRuntime.shared.stopSpeaking() },
     voiceName: { DJAudioRuntime.shared.voiceName },
     batteryLevel: { UIDevice.current.isBatteryMonitoringEnabled = true; return Double(UIDevice.current.batteryLevel) },
@@ -169,10 +178,14 @@ extension DependencyValues {
 @MainActor
 private final class DJAudioRuntime: NSObject, @preconcurrency AVSpeechSynthesizerDelegate {
   static let shared = DJAudioRuntime()
+  @Dependency(\.continuousClock) private var clock
   private let synthesizer = AVSpeechSynthesizer()
   private var engine: AVAudioEngine?
+  private var playerNode: AVAudioPlayerNode?
+  private var keepAwakeRequested = false
   private var continuation: CheckedContinuation<DJSpeechResult, Never>?
   private var speechStart: Date?
+  private var speechKeepsAwake = false
   private var selectedVoice = "system default"
   var voiceName: String {
     let voices = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("en") }
@@ -183,33 +196,46 @@ private final class DJAudioRuntime: NSObject, @preconcurrency AVSpeechSynthesize
   override private init() { super.init(); synthesizer.delegate = self }
 
   func startKeepAwake() throws {
+    keepAwakeRequested = true
     let session = AVAudioSession.sharedInstance()
     try session.setCategory(.playback, mode: .spokenAudio, options: [.mixWithOthers])
     try session.setActive(true)
-    let engine = AVAudioEngine()
-    let node = AVAudioPlayerNode()
-    engine.attach(node)
-    let format = engine.mainMixerNode.outputFormat(forBus: 0)
-    let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4_800)!
-    buffer.frameLength = 4_800
-    if let channels = buffer.floatChannelData {
-      for channel in 0..<Int(format.channelCount) { channels[channel].initialize(repeating: 0, count: Int(buffer.frameLength)) }
-    }
-    engine.connect(node, to: engine.mainMixerNode, format: format)
-    try engine.start()
-    node.scheduleBuffer(buffer, at: nil, options: .loops)
-    node.play()
-    self.engine = engine
+    try startSilentPlayback()
   }
 
   func stopKeepAwake() {
-    engine?.stop(); engine = nil
+    keepAwakeRequested = false
+    engine?.stop(); engine = nil; playerNode = nil
     try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
   }
 
-  func speak(_ text: String) async -> DJSpeechResult {
+  private func startSilentPlayback() throws {
+    if engine == nil {
+      let engine = AVAudioEngine()
+      let node = AVAudioPlayerNode()
+      engine.attach(node)
+      let format = engine.mainMixerNode.outputFormat(forBus: 0)
+      let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4_800)!
+      buffer.frameLength = 4_800
+      if let channels = buffer.floatChannelData {
+        for channel in 0..<Int(format.channelCount) {
+          channels[channel].initialize(repeating: 0, count: Int(buffer.frameLength))
+        }
+      }
+      engine.connect(node, to: engine.mainMixerNode, format: format)
+      node.scheduleBuffer(buffer, at: nil, options: .loops)
+      self.engine = engine
+      self.playerNode = node
+    }
+    guard let engine, let playerNode else { return }
+    if !engine.isRunning { try engine.start() }
+    playerNode.play()
+  }
+
+  func speak(_ text: String, keepAwake: Bool) async -> DJSpeechResult {
     await withCheckedContinuation { continuation in
       self.continuation = continuation
+      speechKeepsAwake = keepAwake
       let session = AVAudioSession.sharedInstance()
       try? session.setCategory(.playback, mode: .spokenAudio, options: [.mixWithOthers, .duckOthers])
       try? session.setActive(true)
@@ -229,13 +255,42 @@ private final class DJAudioRuntime: NSObject, @preconcurrency AVSpeechSynthesize
   func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { finish(cutOff: true) }
   private func finish(cutOff: Bool) {
     guard let continuation else { return }
-    self.continuation = nil
     let start = speechStart ?? Date()
-    if engine != nil {
-      try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.mixWithOthers])
-      try? AVAudioSession.sharedInstance().setActive(true)
+    let shouldRestoreKeepAwake = speechKeepsAwake
+    let voice = selectedVoice
+    Task { @MainActor in
+      let restoreError = await restoreAudioSession(keepAwake: shouldRestoreKeepAwake)
+      guard self.continuation != nil else { return }
+      self.continuation = nil
+      continuation.resume(returning: DJSpeechResult(voice: voice, startedAt: start,
+        durationMilliseconds: Int(Date().timeIntervalSince(start) * 1_000), wasCutOff: cutOff,
+        restoreError: restoreError))
     }
-    continuation.resume(returning: DJSpeechResult(voice: selectedVoice, startedAt: start,
-      durationMilliseconds: Int(Date().timeIntervalSince(start) * 1_000), wasCutOff: cutOff))
+  }
+
+  private func restoreAudioSession(keepAwake: Bool) async -> String? {
+    engine?.pause()
+    let session = AVAudioSession.sharedInstance()
+    var deactivationError: Error?
+    for attempt in 0...1 {
+      do {
+        try session.setActive(false, options: .notifyOthersOnDeactivation)
+        deactivationError = nil
+        break
+      } catch {
+        deactivationError = error
+        if attempt == 0 { try? await clock.sleep(for: .milliseconds(250)) }
+      }
+    }
+    if let deactivationError { return deactivationError.localizedDescription }
+    guard keepAwake, keepAwakeRequested else { return nil }
+    do {
+      try session.setCategory(.playback, mode: .spokenAudio, options: [.mixWithOthers])
+      try session.setActive(true)
+      try startSilentPlayback()
+      return nil
+    } catch {
+      return error.localizedDescription
+    }
   }
 }
