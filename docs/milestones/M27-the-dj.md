@@ -47,7 +47,8 @@ phone or the watch.
      Music's audio (another app) and its own `ApplicationMusicPlayer`'s? Or must it pause, speak,
      and play?
   3. **History.** Do songs played through `ApplicationMusicPlayer` show up in recently played, so
-     the listening log and Catchup see them? If they don't, that player can't serve Catchup.
+     the listening log and Catchup see them? If they don't, Vinyl Fever logs its own plays
+     (Decision 7).
 - **No App Review applies.** Vinyl Fever ships to internal TestFlight testers only and never to
   the App Store, so a silent keep-alive, which App Review would reject, is fine here.
 
@@ -196,6 +197,15 @@ Added 2026-12-03 with M27. Merging this plan PR approves them.
 5. **The probe logs, so Jon only gives impressions (architect, 2026-12-03).** Every event goes to
    the Probes folder, which the architect reads from the mini. Jon reports which way felt right.
 6. **Which player** → decided from S0's results.
+7. **Missing history isn't fatal (Jon, 2026-12-03).** If arm A's plays don't reach recently
+   played, the phone writes its own append-only plays log (`plays-<device>.jsonl` in the shared
+   folder; per M24 the phone never writes a file the Mac owns), and the mini's hourly poll merges
+   it into the listening log. The merge drops a play Apple also recorded (same catalog ID, close
+   in time), so nothing counts twice. Catchup, taste, and the chat lose nothing. What it can't
+   restore is Apple's side: Apple Music's recommendations, Replay, and library play counts never
+   see those plays. A logged play must mean what the listening log already means (whether a
+   quick skip counts, for example); the architect checks that before planning S1. S0's
+   `songChange` lines are the data for the comparison.
 
 ## Constants
 
