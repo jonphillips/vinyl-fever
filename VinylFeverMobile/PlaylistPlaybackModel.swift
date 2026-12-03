@@ -260,7 +260,7 @@ final class PlaylistPlaybackModel {
           errorMessage = nil
         }
         let player = CatchupPlayer(client: client)
-        catchupFillTask = Task { @MainActor in await player.fill(remaining) }
+        catchupFillTask = Task { @MainActor in _ = await player.fill(remaining) }
       case let .failed(message):
         Self.logger.error("Catchup playback failed: \(message, privacy: .public)")
         if playbackAttemptID == attemptID {

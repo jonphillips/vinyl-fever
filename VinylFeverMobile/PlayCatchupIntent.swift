@@ -55,7 +55,7 @@ struct PlayCatchupRunner: Sendable {
         } catch {
           Self.logger.error("Couldn't save Catchup run: \(error.localizedDescription, privacy: .public)")
         }
-        await CatchupPlayer(client: musicClient).fill(remaining)
+        _ = await CatchupPlayer(client: musicClient).fill(remaining)
         return "Playing Catchup, starting with \(song.title)."
       case let .failed(message):
         return message

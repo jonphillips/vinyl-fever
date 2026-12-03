@@ -201,7 +201,7 @@ results here from Jon's walks and the probe file, then plans S1 and S2 in a plan
 - **A crash** Jon reported through TestFlight hadn't reached App Store Connect by 13:20 ET. Read it
   with `testflight --feedback` before reviewing S0b.
 
-- [ ] **S0b — Fix the probe so arm A can start and keep-awake survives interruptions.**
+- [x] **S0b — Fix the probe so arm A can start and keep-awake survives interruptions.**
   - **Arm A starts like Catchup.** Build a `PlaylistMusicClient` value whose `startSong` sets
     `ApplicationMusicPlayer.shared.queue` to the one song and plays it, and whose `appendSongs`
     inserts at the queue's tail. Pass it to `CatchupPlayer`, so arm A gets the same start from

@@ -1,4 +1,5 @@
 import Dependencies
+import AVFoundation
 import AVKit
 import MediaPlayer
 import MusicKit
@@ -1663,6 +1664,8 @@ private struct DJProbeView: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var scenePhase
   @Bindable var model: DJProbeModel
+  @AppStorage("djProbeVoiceIdentifier") private var savedVoiceIdentifier = ""
+  @AppStorage("djProbeVoiceRate") private var savedVoiceRate = 0.5
 
   var body: some View {
     NavigationStack {
@@ -1685,6 +1688,46 @@ private struct DJProbeView: View {
             Button("Stop", role: .destructive) { model.stop() }.disabled(model.state == .stopped)
           }
         }
+        Section("Voice") {
+          Picker("Voice", selection: Binding(
+            get: {
+              return DJVoiceSelection.resolve(preferredID: savedVoiceIdentifier.isEmpty ? nil : savedVoiceIdentifier,
+                voices: model.voiceOptions)?.id ?? ""
+            },
+            set: { value in
+              savedVoiceIdentifier = value
+              model.configureVoice(identifier: value.isEmpty ? nil : value, rate: Float(savedVoiceRate))
+            }
+          )) {
+            ForEach([DJVoiceQuality.premium, .enhanced, .defaultVoice], id: \.self) { quality in
+              let voices = model.voiceOptions.filter { $0.quality == quality }
+              if !voices.isEmpty {
+                Section(quality == .defaultVoice ? "Default" : quality.rawValue.capitalized) {
+                  ForEach(voices) { voice in Text(voice.label).tag(voice.id) }
+                }
+              }
+            }
+            let personalVoices = model.voiceOptions.filter { $0.quality == .personal }
+            if !personalVoices.isEmpty {
+              Section("Personal Voice") {
+                ForEach(personalVoices) { voice in Text(voice.label).tag(voice.id) }
+              }
+            }
+          }
+          Text("More voices: Settings → Accessibility → Read & Speak → Voices → English")
+            .font(.footnote).foregroundStyle(.secondary)
+          Button("Use my Personal Voice") { Task { await model.usePersonalVoice() } }
+          LabeledContent("Rate", value: savedVoiceRate.formatted(.number.precision(.fractionLength(2))))
+          Slider(value: $savedVoiceRate, in: 0.4...0.6, step: 0.01) { Text("Rate") }
+            .onChange(of: savedVoiceRate) { _, value in
+              model.configureVoice(identifier: savedVoiceIdentifier.isEmpty ? nil : savedVoiceIdentifier, rate: Float(value))
+            }
+          Button("Preview") {
+            let voice = DJVoiceSelection.resolve(preferredID: savedVoiceIdentifier.isEmpty ? nil : savedVoiceIdentifier,
+              voices: model.voiceOptions)
+            model.previewVoice(identifier: voice?.id, rate: Float(savedVoiceRate))
+          }
+        }
         Section("Status") {
           LabeledContent("State", value: model.state == .running ? "Running" : "Stopped")
           LabeledContent("Player", value: model.arm == .music ? "Music plays" : "Vinyl Fever plays")
@@ -1703,7 +1746,10 @@ private struct DJProbeView: View {
       .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { model.close(); dismiss() } } }
       .onChange(of: scenePhase) { _, phase in
         model.appState = switch phase { case .active: "active"; case .inactive: "inactive"; case .background: "background"; @unknown default: "inactive" }
+        if phase == .active { model.refreshVoices() }
       }
+      .onReceive(NotificationCenter.default.publisher(for: AVSpeechSynthesizer.availableVoicesDidChangeNotification)) { _ in model.refreshVoices() }
+      .task { model.configureVoice(identifier: savedVoiceIdentifier.isEmpty ? nil : savedVoiceIdentifier, rate: Float(savedVoiceRate)) }
       .onDisappear { model.stop() }
     }
   }

@@ -19,6 +19,9 @@ struct DJProbeRecord: Codable, Equatable {
   var durationMilliseconds: Int? = nil
   var wasCutOff: Bool? = nil
   var voice: String? = nil
+  var voiceIdentifier: String? = nil
+  var voiceQuality: String? = nil
+  var rate: Float? = nil
   var songCount: Int? = nil
   var batteryLevel: Double? = nil
   var outputs: [String]? = nil
@@ -35,7 +38,7 @@ struct DJProbeRecord: Codable, Equatable {
   private enum CodingKeys: String, CodingKey {
     case time, event, device, arm, style, keepAwake, appState, catalogID, title, artist, album
     case playbackStatus, playbackTime, text, delayMilliseconds, durationMilliseconds, wasCutOff
-    case voice, songCount, batteryLevel, outputs, reason, songCountTotal, announcementCount
+    case voice, voiceIdentifier, voiceQuality, rate, songCount, batteryLevel, outputs, reason, songCountTotal, announcementCount
     case heartbeatCount, `where`, error, previousWriteFailure
   }
 
@@ -50,7 +53,9 @@ struct DJProbeRecord: Codable, Equatable {
     try values.encodeIfPresent(playbackStatus, forKey: .playbackStatus); try values.encodeIfPresent(playbackTime, forKey: .playbackTime)
     try values.encodeIfPresent(text, forKey: .text); try values.encodeIfPresent(delayMilliseconds, forKey: .delayMilliseconds)
     try values.encodeIfPresent(durationMilliseconds, forKey: .durationMilliseconds); try values.encodeIfPresent(wasCutOff, forKey: .wasCutOff)
-    try values.encodeIfPresent(voice, forKey: .voice); try values.encodeIfPresent(songCount, forKey: .songCount)
+    try values.encodeIfPresent(voice, forKey: .voice); try values.encodeIfPresent(voiceIdentifier, forKey: .voiceIdentifier)
+    try values.encodeIfPresent(voiceQuality, forKey: .voiceQuality); try values.encodeIfPresent(rate, forKey: .rate)
+    try values.encodeIfPresent(songCount, forKey: .songCount)
     try values.encodeIfPresent(batteryLevel, forKey: .batteryLevel); try values.encodeIfPresent(outputs, forKey: .outputs)
     try values.encodeIfPresent(reason, forKey: .reason); try values.encodeIfPresent(songCountTotal, forKey: .songCountTotal)
     try values.encodeIfPresent(announcementCount, forKey: .announcementCount); try values.encodeIfPresent(heartbeatCount, forKey: .heartbeatCount)
