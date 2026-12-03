@@ -49,6 +49,15 @@ phone or the watch.
   3. **History.** Do songs played through `ApplicationMusicPlayer` show up in recently played, so
      the listening log and Catchup see them? If they don't, Vinyl Fever logs its own plays
      (Decision 7).
+- **What others show (architect, 2026-12-03).**
+  - **Marvis** needs the Music app installed and by default drives Music's player, as Vinyl Fever
+    does. A Marvis play reached recently played at M13's gate (2026-10-20). A user review and a
+    developer reply mention a setting that makes Marvis the player itself, which is likely an
+    app-owned player like arm A's. Nobody has published whether those plays reach recently
+    played.
+  - **A developer forum answer** (Apr 2023, not from Apple) says `ApplicationMusicPlayer` keeps a
+    song out of the Music app's history. It doesn't say whether the plays reach the recently
+    played that the poll reads, so assume they might not (Decision 7).
 - **No App Review applies.** Vinyl Fever ships to internal TestFlight testers only and never to
   the App Store, so a silent keep-alive, which App Review would reject, is fine here.
 
@@ -140,6 +149,10 @@ results here from Jon's walks and the probe file, then plans S1 and S2 in a plan
       probe lines don't count.
   - **Gate (Jon, iPhone with AirPods, outdoors).** Install the TestFlight build, grant the folder
     if asked, then Setup → DJ probe.
+    0. **Before the build, no build needed:** in Marvis, switch Settings → Player to Marvis's
+       own player and play two songs through to the end. Tell the architect the time, and the
+       architect checks the next hourly poll. If they're there, arm A's history question
+       probably answers itself.
     1. *Music plays*, *Over the intro*, keep-awake on. Start, lock the phone, pocket it, and walk
        for 20 minutes. Was every song announced? Was it the right song?
     2. Same player, *Pause, then play*, 10 minutes.
