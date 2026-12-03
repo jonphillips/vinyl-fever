@@ -53,8 +53,19 @@ phone or the watch.
   - **Marvis** needs the Music app installed and by default drives Music's player, as Vinyl Fever
     does. A Marvis play reached recently played at M13's gate (2026-10-20). A user review and a
     developer reply mention a setting that makes Marvis the player itself, which is likely an
-    app-owned player like arm A's. Nobody has published whether those plays reach recently
-    played.
+    app-owned player like arm A's. Marvis's own notes on that setting (screenshots from Jon,
+    2026-12-03) say:
+    - "Regardless of which player type you choose, the last played date, play/skip counts shall
+      be updated as expected." That's a good sign for history, though not proof that the plays
+      reach recently played.
+    - The application player "is originally designed to work only if the app is in foreground".
+      Marvis enables background playback anyway and calls the mode experimental. Its known
+      issues: after some time in the background, or many skips from the Lock Screen, playback
+      stops until a restart. If iOS kills the app, playback stops and the queue resets. Marvis
+      recommends its system player for reliability. The notes mention iOS 12, so they may predate
+      MusicKit's `ApplicationMusicPlayer` (iOS 15). Arm A's keep-awake runs test that risk.
+    - Neither player gives an app the raw audio. That doesn't matter here, because the DJ speaks
+      through its own audio session, as workout and navigation apps do over Music.
   - **A developer forum answer** (Apr 2023, not from Apple) says `ApplicationMusicPlayer` keeps a
     song out of the Music app's history. It doesn't say whether the plays reach the recently
     played that the poll reads, so assume they might not (Decision 7).
