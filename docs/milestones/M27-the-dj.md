@@ -8,7 +8,7 @@ its results. Rules in [../technical-architecture.md](../technical-architecture.m
 conflict, stop and flag it.*
 
 Status: Dispatched
-Summary: S0e makes arm A hand over to the next 10 songs when the last one ends or is skipped, instead of wrapping to the first (S0d's walk: arm A works, no crashes). S0d stops arm A from inserting into ApplicationMusicPlayer's queue, which crashed Apple's player service and hung the app (crash logs, 2026-12-03); it plays 10 songs at a time and replaces the queue instead. S0c stops the speech code from reconfiguring and deactivating the audio session that arm A's own player uses (which stopped the music and froze the app), and moves session calls off the main actor. S0b fixes the probe after its first walk: arm A starts from one song (the long-queue error 6), and keep-awake restarts after an interruption; it also adds a voice picker with rate and preview. S0 probes on Jon's iPhone whether Vinyl Fever can stay awake with the phone locked and speak each song before it plays: once with Music as the player and the app kept awake by a silent audio session, and once with the app playing the songs itself through ApplicationMusicPlayer. Each run logs every song change, announcement, and heartbeat to the Probes folder. S1 (the DJ for real) and S2 (facts from real sources) are planned from those results.
+Summary: S1 makes the DJ real: a DJ setting plays Catchup and the playlists through Vinyl Fever's own player in batches of 10, announces each song with Pause, then play in Zoe, and routes the bar, the full-screen player, Catchup marks, and the intents to whichever player is active. S2 adds the phone's own plays log and removes the probe; S3 adds facts. S0e makes arm A hand over to the next 10 songs when the last one ends or is skipped, instead of wrapping to the first (S0d's walk: arm A works, no crashes). S0d stops arm A from inserting into ApplicationMusicPlayer's queue, which crashed Apple's player service and hung the app (crash logs, 2026-12-03); it plays 10 songs at a time and replaces the queue instead. S0c stops the speech code from reconfiguring and deactivating the audio session that arm A's own player uses (which stopped the music and froze the app), and moves session calls off the main actor. S0b fixes the probe after its first walk: arm A starts from one song (the long-queue error 6), and keep-awake restarts after an interruption; it also adds a voice picker with rate and preview. S0 probes on Jon's iPhone whether Vinyl Fever can stay awake with the phone locked and speak each song before it plays: once with Music as the player and the app kept awake by a silent audio session, and once with the app playing the songs itself through ApplicationMusicPlayer. Each run logs every song change, announcement, and heartbeat to the Probes folder. S1 (the DJ for real) and S2 (facts from real sources) are planned from those results.
 
 Jon asked for this on 2026-12-03, walking around New York City listening to Playlist Catchup: "I'm
 having to look at my watch every three minutes to figure out the song and the artist. Could we do
@@ -362,12 +362,88 @@ results here from Jon's walks and the probe file, then plans S1 and S2 in a plan
     - **Gate:** arm A, past the 10th song twice: once letting it end, once skipping it. Each time
       the 11th song is from the next batch.
 
-- [ ] **S1 — The DJ, for real.** *Planned from S0's results.* The DJ as a setting for Catchup and
-  the playlists, through the player and style S0 picks. It can be started from Play Catchup by
-  voice. If arm A wins, S1 also says what moving Catchup to Vinyl Fever's own player means for
-  Music Feedback, Why This Song, CarPlay, and M26's Up Next (Decision 7 there).
+## S0's results (architect, 2026-12-04)
 
-- [ ] **S2 — A few facts, from real sources.** *Planned after S1.* Before Jon leaves, while he's on
+- **Arm A, Vinyl Fever plays, is the DJ's player** (Jon, 2026-12-04: "the basic functionality
+  works"). With S0d and S0e it played past song 10 and kept going, with the phone locked,
+  announcing every song. It never inserts into the queue: it plays 10 songs at a time, sets
+  repeat and shuffle off, and replaces the queue when a batch ends, or when a skip past the last
+  song wraps back to the first. Inserting crashed Apple's `RemotePlayerService` and hung the app
+  (S0c's walk).
+- **Arm M, Music plays, also works** (S0's first walk), kept awake by a silent loop. It stays as
+  the fallback if arm A regresses, but S1 doesn't build on it.
+- **Pause, then play** starts speech about 0.2 seconds after the pause. *Over the intro* can't
+  duck arm A's own audio.
+- **History is lossy for both players.** Of arm A's 10 plays on 2026-12-03 between 17:07 and
+  17:27 ET, only KOYSAR and kiss me goodbye reached the listening log (the 22:55Z poll). Of arm
+  M's three plays between 12:39 and 12:56 ET, only Look At All The Happy People did. The Marvis
+  test that morning got all three, so the loss is intermittent. Either the recently-played feed
+  drops plays or the poller's diff stops early at an overlap. S2 checks the poller and adds the
+  phone's own plays log (Decision 7), whichever player S1 uses.
+
+- [ ] **S1 — The DJ, for real: Vinyl Fever plays Catchup and playlists and says what's next.**
+  - **The setting.** "DJ" on the shelf's toolbar (a toggle, `@AppStorage`, off by default),
+    with Voice and Rate under Setup, moved from the probe's picker (Decision 9). When it's on,
+    every Play in Catchup and the playlists, and the Play Catchup intent, plays through Vinyl
+    Fever's own player and announces each song. When it's off, everything is as today, through
+    Music.
+  - **One playback route.** Add `PlaybackRoute` (`.music` or `.vinylFever`) behind
+    `PlaylistMusicClient`. Every field of the live client (`nowPlaying`, `currentEntry`,
+    `playbackTime`, `seek`, `play`, `pause`, `skipToNext`, `skipToPrevious`, `seekToStart`,
+    shuffle and repeat) acts on the active player, so the bar, the full-screen player, lyrics,
+    and Catchup's played marks follow it with no change of their own. The route is `.vinylFever`
+    from a DJ start until playback starts through Music, or until `ApplicationMusicPlayer` has no
+    current entry. If Jon starts something in the Music app, Vinyl Fever's player is interrupted
+    and the route falls back to Music.
+  - **The DJ queue** (`DJQueue`, lifted from the probe's S0d and S0e logic, not copied): Vinyl
+    Fever's own ordered list of the songs to play. It hands `ApplicationMusicPlayer` 10 at a time
+    and never inserts. A start at a tapped song uses that song and the songs after it, as Music
+    does today. Library playlists go by their songs, not `Queue(playlist:)`.
+    - **Play Next** in DJ mode adds the song to the front of `DJQueue`'s pending list. At the next
+      song change, the DJ pauses, replaces the queue so it starts with that song (then the rest of
+      the batch), announces it, and plays. Nothing is ever inserted.
+    - Shuffle in DJ mode shuffles `DJQueue`'s list. Repeat stays off.
+  - **The DJ** (`DJAnnouncer`, from the probe's speech code): *Pause, then play* only
+    (Decision 8), in the chosen voice (Zoe (Premium) by default when installed, otherwise S0's
+    rule). The synthesizer uses its own session (`usesApplicationAudioSession = false`), the
+    delegate is `nonisolated`, and nothing touches the app's audio session. With the screen
+    locked it announces as the probe did.
+  - **Shorter announcements.** `DJAnnouncement.text` drops a trailing `[…]` or `(feat. …)` from
+    the title, and " - Single", " - EP", and " - The Album" from the album. It leaves out the album
+    when it's longer than 40 characters after that, or when it matches the title.
+  - **The intents follow the route.** When the route is `.vinylFever`, Music Feedback and Why This
+    Song read `ApplicationMusicPlayer`'s current entry. It's the app's own player, so it's trusted
+    and skips the staleness rule. Play Catchup honors the DJ setting.
+  - **What doesn't change:** M26's Up Next panel (S1 hides it in DJ mode, since its toggles talk
+    to Music), CarPlay (Music only; Vinyl Fever's player may not appear there), and the Mac.
+  - **The probe stays** until S1's gate passes, then S2 removes it.
+  - **DoD:**
+    - `DJQueue` tests (pure, in the phone target): batches of 10; the start at a tapped song; Play
+      Next ahead of the rest; a wrap or end hands over the next batch; shuffle reorders the
+      pending list; the end of the list stops.
+    - route tests: DJ on starts through Vinyl Fever's player and off through Music; the
+      `nowPlaying` stream switches with the route; the fallback to Music when the app player has
+      no entry.
+    - `DJAnnouncement` tests for the new trimming, with the long-album example from S0d's walk
+      ("…The Hunger Games: Sunrise on the Reaping - The Album" drops the album).
+    - the intents read the active route's player (both cases, stubbed).
+    - green per [../verification.md](../verification.md).
+    - **Gate (Jon, iPhone, AirPods, outdoors):**
+      1. DJ on. Play Catchup, lock the phone, and walk for 30 minutes past song 10. Every song is
+         announced and the next batch follows.
+      2. Open the bar and the full-screen player: the right song, with lyrics and transport
+         working.
+      3. Play Next a song from a playlist. It's the next song announced.
+      4. Leave a Music Feedback note and ask Why This Song by voice while DJ playback is on. Both
+         name the right song.
+      5. DJ off. Play a playlist: it plays through Music as before.
+
+- [ ] **S2 — Everything follows, and no play is lost.** *Planned after S1's gate.* The phone's own
+  plays log (Decision 7) merged by the mini's poll, and a check of the poller's diff against a
+  reordered feed. Removing the probe. Up Next in DJ mode, where `DJQueue` makes the list M26
+  couldn't show possible.
+
+- [ ] **S3 — A few facts, from real sources.** *Planned after S2.* Before Jon leaves, while he's on
   Wi-Fi, Vinyl Fever writes the DJ's lines for the songs ahead and keeps them, so they work
   offline. The sources are:
   - Apple Music's catalog: album, release date, genre, label, and Apple's editorial notes on the
@@ -376,8 +452,9 @@ results here from Jon's walks and the probe file, then plans S1 and S2 in a plan
     artist, and the chat's reason when it picked the song.
 
   The writing goes through `ModelClient`. A fact is spoken only if it traces to one of those
-  sources (Decision 3). There will be a setting for how much it says. Before planning S2, the
-  architect reads jon-platform `docs/ios/ai-model-access.md` and `docs/ios/semantic-fidelity.md`.
+  sources (Decision 3). There will be a setting for how much it says. A cloud voice through Jon's
+  own key is an option here if Zoe wears thin. Before planning S3, the architect reads
+  jon-platform `docs/ios/ai-model-access.md` and `docs/ios/semantic-fidelity.md`.
 
 ## Out of scope — with destinations
 
@@ -405,7 +482,8 @@ Added 2026-12-03 with M27. Merging this plan PR approves them.
    writes the lines ahead of time on Wi-Fi so the walk needs no network.
 5. **The probe logs, so Jon only gives impressions (architect, 2026-12-03).** Every event goes to
    the Probes folder, which the architect reads from the mini. Jon reports which way felt right.
-6. **Which player** → decided from S0's results.
+6. **Vinyl Fever plays (arm A) is the DJ's player (Jon, 2026-12-04).** It works with the phone
+   locked once it never inserts into the queue (S0's results). Arm M stays the fallback.
 7. **Missing history isn't fatal (Jon, 2026-12-03).** If arm A's plays don't reach recently
    played, the phone writes its own append-only plays log (`plays-<device>.jsonl` in the shared
    folder; per M24 the phone never writes a file the Mac owns), and the mini's hourly poll merges
@@ -415,6 +493,14 @@ Added 2026-12-03 with M27. Merging this plan PR approves them.
    see those plays. A logged play must mean what the listening log already means (whether a
    quick skip counts, for example); the architect checks that before planning S1. S0's
    `songChange` lines are the data for the comparison.
+
+8. **Pause, then play (Jon, 2026-12-04).** It's clean and quiet, and *Over the intro* can't lower
+   Vinyl Fever's own music.
+9. **Zoe (Premium) by default, with a picker (Jon, 2026-12-04).** It's free and on the device. A
+   cloud voice is an S3 option.
+10. **The DJ covers Catchup and the playlists, behind a setting (Jon, 2026-12-04).** With it off,
+    Music plays as today. Vinyl Fever doesn't become the player everywhere: CarPlay and Siri's
+    "play…" stay with Music.
 
 ## Constants
 
