@@ -381,7 +381,7 @@ results here from Jon's walks and the probe file, then plans S1 and S2 in a plan
   drops plays or the poller's diff stops early at an overlap. S2 checks the poller and adds the
   phone's own plays log (Decision 7), whichever player S1 uses.
 
-- [ ] **S1 — The DJ, for real: Vinyl Fever plays Catchup and playlists and says what's next.**
+- [x] **S1 — The DJ, for real: Vinyl Fever plays Catchup and playlists and says what's next.**
   - **The setting.** "DJ" on the shelf's toolbar (a toggle, `@AppStorage`, off by default),
     with Voice and Rate under Setup, moved from the probe's picker (Decision 9). When it's on,
     every Play in Catchup and the playlists, and the Play Catchup intent, plays through Vinyl

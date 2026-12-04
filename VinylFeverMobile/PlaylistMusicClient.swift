@@ -20,6 +20,8 @@ enum MusicRepeatMode: Equatable, Sendable { case off, all, one }
 
 @DependencyClient
 struct PlaylistMusicClient: Sendable {
+  var playbackRoute: @MainActor @Sendable () -> PlaybackRoute = { .music }
+  var djIsEnabled: @MainActor @Sendable () -> Bool = { false }
   var isAuthorized: @MainActor @Sendable () -> Bool = { false }
   var hasCurrentEntry: @MainActor @Sendable () -> Bool = { false }
   var playbackTime: @MainActor @Sendable () -> TimeInterval = { 0 }
@@ -56,17 +58,34 @@ extension PlaylistMusicClient: TestDependencyKey {
 }
 
 private enum PlaylistMusicClientKey: DependencyKey {
+  typealias Value = PlaylistMusicClient
+  @MainActor private static let djPlayback = DJPlaybackController()
   static let liveValue = PlaylistMusicClient(
+    playbackRoute: { djPlayback.currentRoute() },
+    djIsEnabled: { UserDefaults.standard.bool(forKey: "djEnabled") },
     isAuthorized: { MusicAuthorization.currentStatus == .authorized },
-    hasCurrentEntry: { SystemMusicPlayer.shared.queue.currentEntry != nil },
-    playbackTime: { SystemMusicPlayer.shared.playbackTime },
-    seek: { time in SystemMusicPlayer.shared.playbackTime = time },
+    hasCurrentEntry: {
+      if djPlayback.currentRoute() == .vinylFever { return ApplicationMusicPlayer.shared.queue.currentEntry != nil }
+      return SystemMusicPlayer.shared.queue.currentEntry != nil
+    },
+    playbackTime: {
+      djPlayback.currentRoute() == .vinylFever
+        ? ApplicationMusicPlayer.shared.playbackTime
+        : SystemMusicPlayer.shared.playbackTime
+    },
+    seek: { time in
+      if djPlayback.currentRoute() == .vinylFever { ApplicationMusicPlayer.shared.playbackTime = time }
+      else { SystemMusicPlayer.shared.playbackTime = time }
+    },
     currentEntry: {
       AsyncStream { continuation in
-        let queue = SystemMusicPlayer.shared.queue
+        let system = SystemMusicPlayer.shared
+        let application = ApplicationMusicPlayer.shared
         let observation = Task { @MainActor in
-          func currentSong() -> FeedbackSong? {
-            guard let entry = queue.currentEntry else { return nil }
+          @MainActor func currentSong() -> FeedbackSong? {
+            let entry = djPlayback.currentRoute() == .vinylFever
+              ? application.queue.currentEntry : system.queue.currentEntry
+            guard let entry else { return nil }
             let artist: String
             if case let .song(song)? = entry.item {
               artist = song.artistName
@@ -76,7 +95,7 @@ private enum PlaylistMusicClientKey: DependencyKey {
             return FeedbackSong(title: entry.title, artist: artist)
           }
           continuation.yield(currentSong())
-          for await _ in queue.objectWillChange.values {
+          for await _ in Publishers.Merge(system.queue.objectWillChange, application.queue.objectWillChange).values {
             await Task.yield()
             continuation.yield(currentSong())
           }
@@ -86,10 +105,13 @@ private enum PlaylistMusicClientKey: DependencyKey {
     },
     nowPlaying: {
       AsyncStream { continuation in
-        let player = SystemMusicPlayer.shared
+        let system = SystemMusicPlayer.shared
+        let application = ApplicationMusicPlayer.shared
         let observation = Task { @MainActor in
-          func currentItem() -> NowPlayingItem? {
-            guard let entry = player.queue.currentEntry else { return nil }
+          @MainActor func currentItem() -> NowPlayingItem? {
+            let isApplicationPlayer = djPlayback.currentRoute() == .vinylFever
+            let entry = isApplicationPlayer ? application.queue.currentEntry : system.queue.currentEntry
+            guard let entry else { return nil }
             let artist: String
             if case let .song(song)? = entry.item {
               artist = song.artistName
@@ -103,12 +125,17 @@ private enum PlaylistMusicClientKey: DependencyKey {
               duration: song?.duration.map { "\(Int($0.rounded()))" }),
               album: song?.albumTitle, catalogID: song?.id.rawValue, catalogURL: song?.url,
               duration: song?.duration, artwork: entry.artwork,
-              isPlaying: player.state.playbackStatus == .playing)
+              isPlaying: isApplicationPlayer
+                ? application.state.playbackStatus == .playing
+                : system.state.playbackStatus == .playing)
           }
           let firstItem = currentItem()
           continuation.yield(firstItem)
           var previousItem = firstItem
-          let changes = Publishers.Merge(player.queue.objectWillChange, player.state.objectWillChange)
+          let changes = Publishers.MergeMany([
+            system.queue.objectWillChange, system.state.objectWillChange,
+            application.queue.objectWillChange, application.state.objectWillChange
+          ])
           for await _ in changes.values {
             await Task.yield()
             let nextItem = currentItem()
@@ -152,11 +179,26 @@ private enum PlaylistMusicClientKey: DependencyKey {
       return songs
     },
     playPlaylist: { playlist, entry in
+      if UserDefaults.standard.bool(forKey: "djEnabled"),
+        let songs = playlist.entries?.compactMap({ entry -> Song? in
+          if case let .song(song)? = entry.item { return song }
+          return nil
+        }),
+        let startingSong = songs.first(where: { $0.title == entry.title && $0.artistName == entry.artistName }) {
+        try await djPlayback.start(songs, at: startingSong)
+        return
+      }
+      djPlayback.stop()
       let player = SystemMusicPlayer.shared
       player.queue = MusicPlayer.Queue(playlist: playlist, startingAt: entry)
       try await player.play()
     },
     startSong: { song in
+      if UserDefaults.standard.bool(forKey: "djEnabled") {
+        try await djPlayback.start([song], at: song)
+        return
+      }
+      djPlayback.stop()
       let player = SystemMusicPlayer.shared
       player.queue = MusicPlayer.Queue(for: [song], startingAt: song)
       try await player.play()
@@ -165,35 +207,67 @@ private enum PlaylistMusicClientKey: DependencyKey {
       try await SystemMusicPlayer.shared.queue.insert(songs, position: .tail)
     },
     playSongs: { songs, startingSong in
+      if UserDefaults.standard.bool(forKey: "djEnabled") {
+        try await djPlayback.start(songs, at: startingSong)
+        return
+      }
+      djPlayback.stop()
       let player = SystemMusicPlayer.shared
       player.queue = MusicPlayer.Queue(for: songs, startingAt: startingSong)
       try await player.play()
     },
     insertSong: { song, skip in
+      if UserDefaults.standard.bool(forKey: "djEnabled") {
+        djPlayback.playNext(song)
+        return
+      }
+      djPlayback.stop()
       let player = SystemMusicPlayer.shared
       try await player.queue.insert(song, position: .afterCurrentEntry)
       if skip { try await player.skipToNextEntry() }
     },
-    play: { try await SystemMusicPlayer.shared.play() },
-    pause: { SystemMusicPlayer.shared.pause() },
-    skipToPrevious: { try await SystemMusicPlayer.shared.skipToPreviousEntry() },
-    seekToStart: { SystemMusicPlayer.shared.restartCurrentEntry() },
-    skipToNext: { try await SystemMusicPlayer.shared.skipToNextEntry() },
+    play: {
+      if djPlayback.currentRoute() == .vinylFever { try await ApplicationMusicPlayer.shared.play() }
+      else { try await SystemMusicPlayer.shared.play() }
+    },
+    pause: {
+      if djPlayback.currentRoute() == .vinylFever { ApplicationMusicPlayer.shared.pause() }
+      else { SystemMusicPlayer.shared.pause() }
+    },
+    skipToPrevious: {
+      if djPlayback.currentRoute() == .vinylFever { try await ApplicationMusicPlayer.shared.skipToPreviousEntry() }
+      else { try await SystemMusicPlayer.shared.skipToPreviousEntry() }
+    },
+    seekToStart: {
+      if djPlayback.currentRoute() == .vinylFever { ApplicationMusicPlayer.shared.restartCurrentEntry() }
+      else { SystemMusicPlayer.shared.restartCurrentEntry() }
+    },
+    skipToNext: {
+      if djPlayback.currentRoute() == .vinylFever { try await ApplicationMusicPlayer.shared.skipToNextEntry() }
+      else { try await SystemMusicPlayer.shared.skipToNextEntry() }
+    },
     shuffleMode: {
-      SystemMusicPlayer.shared.state.shuffleMode == .songs ? .on : .off
+      if djPlayback.currentRoute() == .vinylFever { return djPlayback.isShuffled ? .on : .off }
+      return SystemMusicPlayer.shared.state.shuffleMode == .songs ? .on : .off
     },
     setShuffleMode: { mode in
+      if djPlayback.currentRoute() == .vinylFever {
+        djPlayback.setShuffle(mode == .on)
+        return
+      }
       SystemMusicPlayer.shared.state.shuffleMode = mode == .on ? .songs : .off
     },
     repeatMode: {
+      if djPlayback.currentRoute() == .vinylFever { return .off }
       switch SystemMusicPlayer.shared.state.repeatMode {
-      case nil, .some(.none): .off
-      case .some(.all): .all
-      case .some(.one): .one
-      @unknown default: .off
+      case nil, .some(.none): return MusicRepeatMode.off
+      case .some(.all): return MusicRepeatMode.all
+      case .some(.one): return MusicRepeatMode.one
+      @unknown default: return MusicRepeatMode.off
       }
     },
     setRepeatMode: { mode in
+      if djPlayback.currentRoute() == .vinylFever { return }
       switch mode {
       case .off: SystemMusicPlayer.shared.state.repeatMode = MusicPlayer.RepeatMode.none
       case .all: SystemMusicPlayer.shared.state.repeatMode = .all

@@ -117,11 +117,14 @@ struct MusicFeedbackIntent: AppIntent {
 
   func perform() async throws -> some IntentResult & ProvidesDialog {
     let instant = Date()
-    let player = SystemMusicPlayer.shared
-    let entry = player.queue.currentEntry
+    let applicationPlayer = ApplicationMusicPlayer.shared
+    let useDJPlayer = UserDefaults.standard.bool(forKey: "djPlaybackRoute") && applicationPlayer.queue.currentEntry != nil
+    let entry = useDJPlayer ? applicationPlayer.queue.currentEntry : SystemMusicPlayer.shared.queue.currentEntry
     let currentSong: Song?
     if case let .song(song)? = entry?.item { currentSong = song } else { currentSong = nil }
-    let playbackStatus = String(describing: player.state.playbackStatus)
+    let playbackStatus = useDJPlayer
+      ? String(describing: applicationPlayer.state.playbackStatus)
+      : String(describing: SystemMusicPlayer.shared.state.playbackStatus)
     let entrySong = entry.map {
       FeedbackSong(
         title: $0.title,
@@ -150,7 +153,7 @@ struct MusicFeedbackIntent: AppIntent {
 
     let selected: FeedbackSong?
     let source: String
-    if identification.isTrusted, let entrySong {
+    if (useDJPlayer || identification.isTrusted), let entrySong {
       selected = entrySong
       source = "now-playing"
     } else {
@@ -191,7 +194,8 @@ struct MusicFeedbackIntent: AppIntent {
       startedFrom: nil,
       player: ProbeRecord.Player(
         playbackStatus: playbackStatus,
-        playbackTime: player.playbackTime.isFinite ? player.playbackTime : nil,
+        playbackTime: (useDJPlayer ? applicationPlayer.playbackTime : SystemMusicPlayer.shared.playbackTime).isFinite
+          ? (useDJPlayer ? applicationPlayer.playbackTime : SystemMusicPlayer.shared.playbackTime) : nil,
         currentEntry: entry.map {
           ProbeRecord.Entry(title: $0.title, artist: currentSong?.artistName, album: currentSong?.albumTitle, catalogID: currentSong?.id.rawValue)
         },
@@ -201,7 +205,7 @@ struct MusicFeedbackIntent: AppIntent {
       recentlyPlayed: recent.map { ProbeRecord.RecentSong(title: $0.title, artist: $0.artist, catalogID: $0.catalogID ?? "") },
       recentlyPlayedError: recentlyPlayedError,
       previousWriteFailure: nil,
-      staleReason: identification.staleReason?.rawValue,
+      staleReason: useDJPlayer ? nil : identification.staleReason?.rawValue,
       offeredChoices: identification.choices.map { "\($0.title) by \($0.artist)" },
       savedSong: selected.map { ProbeRecord.Entry(title: $0.title, artist: $0.artist, album: $0.album, catalogID: $0.catalogID) }
     )

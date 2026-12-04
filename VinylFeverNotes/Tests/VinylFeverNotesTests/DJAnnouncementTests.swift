@@ -25,4 +25,12 @@ struct DJAnnouncementTests {
     #expect(DJAnnouncement.text(title: " Song ", artist: " Artist ", album: " Record ", releaseYear: 1998)
       == "Song, by Artist, from the 1998 album Record.")
   }
+
+  @Test func shortensLongTitlesAndAlbums() {
+    #expect(DJAnnouncement.text(title: "Song [Remastered]", artist: "Artist",
+      album: "Record - The Album", releaseYear: 1998) == "Song, by Artist, from the 1998 album Record.")
+    #expect(DJAnnouncement.text(title: "Song (feat. Guest)", artist: "Artist",
+      album: "A very long album title that is more than forty characters - The Album", releaseYear: 2025)
+      == "Song, by Artist.")
+  }
 }
