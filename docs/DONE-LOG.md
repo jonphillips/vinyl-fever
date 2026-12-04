@@ -1,5 +1,11 @@
 # Done log
 
+## 2026-12-04 — The DJ, for real (`effort/the-dj-for-real-dispatch-6`)
+
+- **Result:** Added the phone DJ setting, a ten song ApplicationMusicPlayer queue with a single playback route, spoken announcements, and intent support. DJ off keeps playback routed through Music.
+- **Verification:** Ran against b31f9d9 (pushed to origin/effort/the-dj-for-real-dispatch-6). Passed: swift test --package-path VinylFeverCore; swift test --package-path VinylFeverListening; swift test --package-path VinylFeverNotes; xcodebuild -scheme VinylFeverMobile -destination generic/platform=iOS Simulator -skipMacroValidation build; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation test; xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation test. Failed: none. Notes 95, Listening 57, Core 354, macOS 105, and iPhone Simulator 185 tests passed; both opt-in performance suites, the generic iOS build, and MCP smoke passed.
+- **Owed:** M27 S1's device gate, in [device-passes.md](device-passes.md).
+
 ## 2026-12-03 — The DJ probe: arm A hands over to the next 10 (`effort/the-dj-probe-arm-a-hands-over-to`)
 
 - **Result:** Arm A now disables repeat and shuffle whenever it sets a queue, records both modes in queue logs, and treats a wrap from the batch’s last song to an earlier song as an end that replaces the queue with the next 10.
