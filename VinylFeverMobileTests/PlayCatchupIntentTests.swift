@@ -132,6 +132,27 @@ struct PlayCatchupIntentTests {
     #expect(message == "Playing Catchup, starting with song-1.")
   }
 
+  @Test @MainActor
+  func intentUsesTheDJPlayerWhenEnabled() async throws {
+    let database = try MobileDatabase.openInMemory()
+    var playedIDs: [String] = []
+    let message = await withDependencies({ dependencies in
+      dependencies.defaultDatabase = database
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.playlistMusicClient.djIsEnabled = { true }
+      dependencies.playlistMusicClient.catalogSongsByIDs = { ids in try ids.map { try song($0, playable: true) } }
+      dependencies.playlistMusicClient.playSongs = { songs, _ in playedIDs = songs.map { $0.id.rawValue } }
+      dependencies.playlistMusicClient.startSong = { _ in Issue.record("DJ Catchup should replace its queue in one operation") }
+      dependencies.playlistMusicClient.appendSongs = { _ in Issue.record("DJ Catchup must not append to Music's queue") }
+    }) {
+      await PlayCatchupRunner(loadCache: { (0..<12).map { catchupSong("song-\($0)") } }).run()
+    }
+
+    #expect(playedIDs == (0..<12).map { "song-\($0)" })
+    #expect(message == "Playing Catchup with the DJ, starting with song-0.")
+    #expect(try ShelfCache.loadCatchupRun(from: database).map(\.id) == (0..<12).map { "song-\($0)" })
+  }
+
   @Test
   @MainActor
   func returnsTheLastStartErrorWhenThreeStartsFail() async throws {

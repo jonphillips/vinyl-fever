@@ -235,6 +235,25 @@ final class PlaylistPlaybackModel {
         Self.logger.error("Catchup playback timed out after \(Self.playbackTimeout, privacy: .public)")
       }
       let queueStart = ContinuousClock.now
+      if client.djIsEnabled() {
+        let startingSong = playable[0]
+        do {
+          try await client.playSongs(playable, startingSong)
+          guard playbackAttemptID == attemptID else { return }
+          if let cacheDatabase {
+            try ShelfCache.replaceCatchupRun(playable.map {
+              CatchupRunSong(id: $0.id.rawValue, title: $0.title, artist: $0.artistName)
+            }, to: cacheDatabase)
+          }
+          errorMessage = nil
+        } catch {
+          errorMessage = network.isOnline() ? error.localizedDescription : Self.offlinePlaybackMessage
+        }
+        Self.logger.info(
+          "DJ Catchup start catalogID=\(startingSong.id.rawValue, privacy: .public) elapsed=\(ContinuousClock.now - queueStart, privacy: .public)"
+        )
+        return
+      }
       switch await CatchupPlayer(client: client).start(playable) {
       case let .started(startingSong, skipped, remaining):
         Self.logger.info(

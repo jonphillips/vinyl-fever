@@ -27,6 +27,9 @@ struct DJVoice: Equatable, Identifiable, Sendable {
 enum DJVoiceSelection {
   static func resolve(preferredID: String?, voices: [DJVoice]) -> DJVoice? {
     if let preferredID, let saved = voices.first(where: { $0.id == preferredID }) { return saved }
+    if let zoe = voices.first(where: { $0.quality == .premium && $0.name.localizedCaseInsensitiveContains("Zoe") }) {
+      return zoe
+    }
     return voices.first(where: { $0.quality == .premium })
       ?? voices.first(where: { $0.quality == .enhanced })
       ?? voices.first(where: { $0.quality == .defaultVoice })
