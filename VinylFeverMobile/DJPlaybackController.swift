@@ -136,7 +136,10 @@ final class DJPlaybackController {
     }
     pendingPlayNextID = nil
     if let priorID = lastObservedID, priorID != track.catalogID,
-      queue.isAtEndOfBatch, queue.nextBatch.first?.id.rawValue == track.catalogID {
+      // A skip past the batch's last song wraps to its first (S0d's walk). Previous from the last
+      // song goes to the one before it, which isn't a handover.
+      queue.isAtEndOfBatch, queue.currentBatch.count > 1,
+      queue.currentBatch.first?.id.rawValue == track.catalogID {
       let nextBatch = queue.advanceToNextBatch()
       if !nextBatch.isEmpty {
         self.queue = queue
