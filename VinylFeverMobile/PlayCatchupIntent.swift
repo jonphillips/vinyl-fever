@@ -46,6 +46,18 @@ struct PlayCatchupRunner: Sendable {
       guard !playable.isEmpty else {
         return "None of these songs are playable in Apple Music."
       }
+      if await musicClient.djIsEnabled() {
+        let song = playable[0]
+        try await musicClient.playSongs(playable, song)
+        do {
+          try ShelfCache.replaceCatchupRun(playable.map {
+            CatchupRunSong(id: $0.id.rawValue, title: $0.title, artist: $0.artistName)
+          }, to: database)
+        } catch {
+          Self.logger.error("Couldn't save Catchup run: \(error.localizedDescription, privacy: .public)")
+        }
+        return "Playing Catchup with the DJ, starting with \(song.title)."
+      }
       switch await CatchupPlayer(client: musicClient).start(playable) {
       case let .started(song, _, remaining):
         do {

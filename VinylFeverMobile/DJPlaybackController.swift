@@ -1,0 +1,266 @@
+import Dependencies
+import Foundation
+import OSLog
+import MusicKit
+import VinylFeverNotes
+
+@MainActor
+final class DJPlaybackController {
+  @Dependency(\.djPlayerClient) private var player
+  @Dependency(\.djSpeechClient) private var speech
+  @Dependency(\.continuousClock) private var clock
+  private(set) var route: PlaybackRoute = .music
+  private(set) var isShuffled = false
+  private var queue: DJQueue?
+  private var observation: Task<Void, Never>?
+  private var endMonitor: Task<Void, Never>?
+  private var announcement: Task<Void, Never>?
+  private var lastObservedID: String?
+  private var musicEntryIDAtStart: String?
+  private var pendingPlayNextID: String?
+  private var musicObservation: Task<Void, Never>?
+  private let logger = Logger(subsystem: "VinylFever", category: "DJPlayback")
+  private var errorContinuations: [UUID: AsyncStream<String>.Continuation] = [:]
+
+  func errors() -> AsyncStream<String> {
+    AsyncStream { continuation in
+      let id = UUID()
+      errorContinuations[id] = continuation
+      continuation.onTermination = { [weak self] _ in
+        Task { @MainActor in self?.errorContinuations[id] = nil }
+      }
+    }
+  }
+
+  func currentRoute() -> PlaybackRoute {
+    route
+  }
+
+  func start(_ songs: [Song], at song: Song) async throws {
+    queue = DJQueue(songs: songs, startingAt: song)
+    pendingPlayNextID = nil
+    isShuffled = false
+    let batch = queue?.currentBatch ?? []
+    guard !batch.isEmpty else { return }
+    musicEntryIDAtStart = player.snapshot(.music).catalogID
+    var startError: Error?
+    var didStart = false
+    for candidate in batch.prefix(3) {
+      do {
+        guard let index = batch.firstIndex(where: { $0.id == candidate.id }) else { continue }
+        try await player.startQueue(Array(batch[index...]), candidate)
+        if var queue { _ = queue.startBatch(at: candidate.id.rawValue); self.queue = queue }
+        didStart = true
+        break
+      } catch { startError = error }
+    }
+    if !didStart, let startError { throw startError }
+    route = .vinylFever
+    lastObservedID = nil
+    observe()
+    observeMusicRoute()
+    monitorBatchEnd()
+  }
+
+  func playNext(_ song: Song) -> Bool {
+    guard route == .vinylFever, queue != nil else { return false }
+    queue?.playNext(song)
+    pendingPlayNextID = song.id.rawValue
+    return true
+  }
+
+  func shuffle() {
+    guard var queue else { return }
+    let current = queue.currentID
+    let ordered = queue.songs.map(\.id.rawValue).filter { $0 != current }.shuffled()
+    queue.reorder(ordered)
+    self.queue = queue
+    isShuffled = true
+  }
+
+  func setShuffle(_ enabled: Bool) {
+    guard enabled != isShuffled else { return }
+    if enabled { shuffle() }
+    else {
+      queue?.restoreOrder()
+      isShuffled = false
+    }
+  }
+
+  func stop() {
+    if route == .vinylFever { Task { await player.stop(.vinylFever) } }
+    stopObservation()
+    announcement?.cancel()
+    speech.stop()
+    queue = nil
+    pendingPlayNextID = nil
+    route = .music
+    musicEntryIDAtStart = nil
+    isShuffled = false
+  }
+
+  private func observe() {
+    stopObservation()
+    observation = Task { [weak self] in
+      guard let self else { return }
+      for await (track, snapshot) in player.changes(.vinylFever) {
+        guard !Task.isCancelled else { continue }
+        if let track { await songChanged(track, snapshot: snapshot) }
+        else { await advanceAfterEnd() }
+      }
+    }
+  }
+
+  private func songChanged(_ track: DJTrack, snapshot: DJProbeSnapshot) async {
+    guard var queue else { return }
+    if queue.currentBatch.last?.id.rawValue == track.catalogID,
+      (snapshot.playbackStatus.localizedCaseInsensitiveContains("stopped")
+        || (snapshot.playbackStatus.localizedCaseInsensitiveContains("paused")
+          && snapshot.duration.map { snapshot.playbackTime >= $0 - 2 } == true)) {
+      queue.noteCurrentSong(track.catalogID)
+      self.queue = queue
+      lastObservedID = track.catalogID
+      await advanceAfterEnd()
+      return
+    }
+    guard track.catalogID != lastObservedID else { return }
+    if let pendingPlayNextID, track.catalogID != pendingPlayNextID, track.catalogID != lastObservedID,
+      queue.songs.contains(where: { $0.id.rawValue == pendingPlayNextID }) {
+      let queuedID = pendingPlayNextID
+      let replacement = queue.startBatch(at: queuedID)
+      self.queue = queue
+      self.pendingPlayNextID = nil
+      lastObservedID = nil
+      await replaceQueue(with: replacement)
+      return
+    }
+    pendingPlayNextID = nil
+    if let priorID = lastObservedID, priorID != track.catalogID,
+      // A skip past the batch's last song wraps to its first (S0d's walk). Previous from the last
+      // song goes to the one before it, which isn't a handover.
+      queue.isAtEndOfBatch, queue.currentBatch.count > 1,
+      queue.currentBatch.first?.id.rawValue == track.catalogID {
+      let nextBatch = queue.advanceToNextBatch()
+      if !nextBatch.isEmpty {
+        self.queue = queue
+        lastObservedID = nil
+        await replaceQueue(with: nextBatch)
+        return
+      }
+    }
+    queue.noteCurrentSong(track.catalogID)
+    self.queue = queue
+    lastObservedID = track.catalogID
+    let previousAnnouncement = announcement
+    previousAnnouncement?.cancel()
+    speech.stop()
+    await previousAnnouncement?.value
+    guard lastObservedID == track.catalogID else { return }
+    announcement = Task { [weak self] in await self?.announce(track) }
+  }
+
+  private func advanceAfterEnd() async {
+    guard var queue, let last = queue.currentBatch.last,
+      last.id.rawValue == lastObservedID else { return }
+    let batch = queue.advanceToNextBatch()
+    guard !batch.isEmpty else {
+      route = .music
+      stopObservation()
+      announcement?.cancel()
+      speech.stop()
+      return
+    }
+    self.queue = queue
+    lastObservedID = nil
+    await replaceQueue(with: batch)
+  }
+
+  private func monitorBatchEnd() {
+    endMonitor?.cancel()
+    endMonitor = Task { [weak self] in
+      guard let self else { return }
+      while !Task.isCancelled, route == .vinylFever {
+        do { try await clock.sleep(for: .seconds(2)) } catch { return }
+        let snapshot = player.snapshot(.vinylFever)
+        let atLastSong = queue?.currentBatch.last?.id.rawValue == lastObservedID
+        let stoppedAtLast = atLastSong && snapshot.playbackStatus.localizedCaseInsensitiveContains("stopped")
+        let pausedAtEnd = atLastSong && snapshot.playbackStatus.localizedCaseInsensitiveContains("paused")
+          && snapshot.duration.map { snapshot.playbackTime >= $0 - 2 } == true
+        if snapshot.catalogID == nil || stoppedAtLast || pausedAtEnd {
+          await advanceAfterEnd()
+        }
+      }
+    }
+  }
+
+  private func replaceQueue(with songs: [Song]) async {
+    guard !songs.isEmpty else { return }
+    var lastError: Error?
+    for index in 0..<min(3, songs.count) {
+      do {
+        let candidate = songs[index]
+        try await player.replaceQueue(Array(songs[index...]), candidate)
+        if index > 0, var queue { _ = queue.startBatch(at: candidate.id.rawValue); self.queue = queue }
+        return
+      } catch { lastError = error }
+    }
+    guard let lastError else { return }
+    logger.error("DJ queue replacement failed: \(lastError.localizedDescription, privacy: .public)")
+    errorContinuations.values.forEach { $0.yield(lastError.localizedDescription) }
+  }
+
+  private func announce(_ track: DJTrack) async {
+    guard !Task.isCancelled else { return }
+    try? await player.pause(.vinylFever)
+    try? await player.restart(.vinylFever)
+    let text = DJAnnouncement.text(title: track.title, artist: track.artist, album: track.album,
+      releaseYear: track.releaseYear)
+    let voice = UserDefaults.standard.string(forKey: "djVoiceIdentifier")
+    let rate = (UserDefaults.standard.object(forKey: "djVoiceRate") as? NSNumber)?.floatValue ?? 0.5
+    _ = await speech.speak(text, .vinylFever, false, voice, rate)
+    guard !Task.isCancelled else { return }
+    try? await player.play(.vinylFever)
+  }
+
+  private func stopObservation() {
+    observation?.cancel()
+    observation = nil
+    endMonitor?.cancel()
+    endMonitor = nil
+    musicObservation?.cancel()
+    musicObservation = nil
+  }
+
+  private func observeMusicRoute() {
+    musicObservation?.cancel()
+    musicObservation = Task { [weak self] in
+      guard let self else { return }
+      for await (track, snapshot) in player.changes(.music) {
+        guard !Task.isCancelled, route == .vinylFever else { return }
+        guard snapshot.playbackStatus.localizedCaseInsensitiveContains("playing"),
+          let track, track.catalogID != musicEntryIDAtStart else { continue }
+        route = .music
+        announcement?.cancel()
+        speech.stop()
+        await player.stop(.vinylFever)
+        stopObservation()
+        return
+      }
+    }
+  }
+}
+
+enum PlaybackRoute: Equatable, Sendable {
+  case music, vinylFever
+
+  static func resolve(
+    isDJActive: Bool,
+    applicationHasEntry: Bool,
+    musicIsPlaying: Bool,
+    musicEntryChanged: Bool
+  ) -> Self {
+    guard isDJActive, applicationHasEntry else { return .music }
+    if musicIsPlaying && musicEntryChanged { return .music }
+    return .vinylFever
+  }
+}

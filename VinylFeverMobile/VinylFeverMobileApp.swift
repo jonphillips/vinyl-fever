@@ -55,6 +55,7 @@ private struct PlaylistHomeView: View {
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.scenePhase) private var scenePhase
   @State private var didApplyInitialSelection = false
+  @AppStorage("djEnabled") private var djEnabled = false
   @Bindable var model: PlaylistShelfModel
   let playbackModel: PlaylistPlaybackModel
   let nowPlayingModel: NowPlayingModel
@@ -143,6 +144,10 @@ private struct PlaylistHomeView: View {
         await reviewsModel.refresh()
       }
       .toolbar {
+        ToolbarItem(placement: .topBarLeading) {
+          Toggle(isOn: $djEnabled) { Label("DJ", systemImage: "waveform") }
+            .toggleStyle(.button)
+        }
         ToolbarItem(placement: .topBarTrailing) {
           Button("Setup", systemImage: "gearshape") { model.setupButtonTapped() }
         }
@@ -189,6 +194,10 @@ private struct PlaylistHomeView: View {
         }
       }
       .toolbar {
+        ToolbarItem(placement: .topBarLeading) {
+          Toggle(isOn: $djEnabled) { Label("DJ", systemImage: "waveform") }
+            .toggleStyle(.button)
+        }
         ToolbarItem(placement: .topBarTrailing) {
           Button("Setup", systemImage: "gearshape") { model.setupButtonTapped() }
         }
@@ -865,6 +874,7 @@ private struct FullScreenPlayerView: View {
   @Bindable var model: NowPlayingModel
   @Bindable var notesModel: PlaylistTasteNotesModel
   @Bindable var lyricsModel: LyricsModel
+  @AppStorage("djEnabled") private var djEnabled = false
   let artworkTransition: Namespace.ID
   @State private var scrubberValue: TimeInterval = 0
   @State private var isScrubbing = false
@@ -953,7 +963,7 @@ private struct FullScreenPlayerView: View {
 
   @ViewBuilder
   private func playerPanel(_ item: NowPlayingItem) -> some View {
-    if model.playerPanel == .upNext {
+    if model.playerPanel == .upNext && !djEnabled {
       upNextContent(item)
     } else {
       lyricsContent(item)
@@ -1058,12 +1068,21 @@ private struct FullScreenPlayerView: View {
       Spacer()
       AirPlayPicker().frame(width: 54, height: 44)
       Spacer()
-      Button { toggleUpNext() } label: {
+      if djEnabled {
+        Button { model.toggleShuffle() } label: {
+          Image(systemName: "shuffle")
+            .foregroundStyle(.white.opacity(model.shuffleMode == .on ? 1 : 0.6))
+            .frame(width: 44, height: 44)
+        }.accessibilityLabel(model.shuffleMode == .on ? "Turn Shuffle off" : "Turn Shuffle on")
+      }
+      if !djEnabled {
+        Button { toggleUpNext() } label: {
         Image(systemName: "list.bullet")
           .frame(width: 44, height: 44)
           .background(model.playerPanel == .upNext ? .white.opacity(0.16) : .clear, in: Circle())
           .frame(width: 48, height: 44)
-      }.accessibilityLabel(model.playerPanel == .upNext ? "Hide Up Next" : "Up Next")
+        }.accessibilityLabel(model.playerPanel == .upNext ? "Hide Up Next" : "Up Next")
+      }
     }
   }
 
@@ -1514,6 +1533,8 @@ private struct MobileSetupView: View {
   @State private var whyPreviewChoices: [FeedbackSong] = []
   @State private var isPickingWhyPreview = false
   @State private var djProbeModel = DJProbeModel()
+  @AppStorage("djVoiceIdentifier") private var djVoiceIdentifier = ""
+  @AppStorage("djVoiceRate") private var djVoiceRate = 0.5
 
   var body: some View {
     NavigationStack {
@@ -1527,6 +1548,24 @@ private struct MobileSetupView: View {
           Button("Request Music access") {
             Task { authorizationStatus = await MusicAuthorization.request() }
           }
+        }
+        Section("DJ voice") {
+          Picker("Voice", selection: $djVoiceIdentifier) {
+            Text("Automatic").tag("")
+            ForEach(djProbeModel.voiceOptions) { voice in Text(voice.label).tag(voice.id) }
+          }
+          Button("Use my Personal Voice") { Task { await djProbeModel.usePersonalVoice() } }
+          LabeledContent("Rate", value: djVoiceRate.formatted(.number.precision(.fractionLength(2))))
+          Slider(value: $djVoiceRate, in: 0.4...0.6, step: 0.01) { Text("Rate") }
+          Button("Preview") {
+            let voice = DJVoiceSelection.resolve(
+              preferredID: djVoiceIdentifier.isEmpty ? nil : djVoiceIdentifier,
+              voices: djProbeModel.voiceOptions
+            )
+            djProbeModel.previewVoice(identifier: voice?.id, rate: Float(djVoiceRate))
+          }
+          Text("More voices: Settings → Accessibility → Read & Speak → Voices → English")
+            .font(.footnote).foregroundStyle(.secondary)
         }
         Section("Music Feedback") {
           if let lastNote {
@@ -1561,7 +1600,13 @@ private struct MobileSetupView: View {
           Button("Done") { dismiss() }
         }
       }
-      .onAppear { lastNote = FeedbackLastNote.load() }
+      .onAppear {
+        lastNote = FeedbackLastNote.load()
+        djProbeModel.refreshVoices()
+      }
+      .onReceive(NotificationCenter.default.publisher(for: AVSpeechSynthesizer.availableVoicesDidChangeNotification)) { _ in
+        djProbeModel.refreshVoices()
+      }
       .fileImporter(isPresented: $isImportingFolder, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
         do {
           let folder = try result.get().first ?? { throw ProbeBookmarkError.folderNotSelected }()
@@ -1664,8 +1709,8 @@ private struct DJProbeView: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var scenePhase
   @Bindable var model: DJProbeModel
-  @AppStorage("djProbeVoiceIdentifier") private var savedVoiceIdentifier = ""
-  @AppStorage("djProbeVoiceRate") private var savedVoiceRate = 0.5
+  @AppStorage("djVoiceIdentifier") private var savedVoiceIdentifier = ""
+  @AppStorage("djVoiceRate") private var savedVoiceRate = 0.5
 
   var body: some View {
     NavigationStack {
