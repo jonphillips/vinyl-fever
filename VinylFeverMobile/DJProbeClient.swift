@@ -268,6 +268,62 @@ extension DependencyValues {
   }
 }
 
+@DependencyClient
+struct DJPlayerClient: Sendable {
+  var startQueue: @MainActor @Sendable ([Song], Song) async throws -> Void
+  var replaceQueue: @MainActor @Sendable ([Song], Song) async throws -> Void
+  var stop: @MainActor @Sendable (DJProbeArm) async -> Void
+  var changes: @MainActor @Sendable (DJProbeArm) -> AsyncStream<(DJTrack?, DJProbeSnapshot)> = { _ in AsyncStream { $0.finish() } }
+  var snapshot: @MainActor @Sendable (DJProbeArm) -> DJProbeSnapshot = { _ in .init(playbackStatus: "unknown", playbackTime: 0) }
+  var pause: @MainActor @Sendable (DJProbeArm) async throws -> Void
+  var restart: @MainActor @Sendable (DJProbeArm) async throws -> Void
+  var play: @MainActor @Sendable (DJProbeArm) async throws -> Void
+}
+
+extension DJPlayerClient: TestDependencyKey { static var testValue: Self { Self() } }
+private enum DJPlayerClientKey: DependencyKey {
+  typealias Value = DJPlayerClient
+  static let liveValue: DJPlayerClient = {
+    let client = DJProbeClientKey.liveValue
+    return DJPlayerClient(startQueue: client.startApplicationQueue,
+      replaceQueue: client.replaceApplicationQueue, stop: client.stopPlayer,
+      changes: client.changes, snapshot: client.snapshot, pause: client.pause,
+      restart: client.seekToStart, play: client.play)
+  }()
+}
+
+extension DependencyValues {
+  var djPlayerClient: DJPlayerClient {
+    get { self[DJPlayerClientKey.self] }
+    set { self[DJPlayerClientKey.self] = newValue }
+  }
+}
+
+@DependencyClient
+struct DJSpeechClient: Sendable {
+  var speak: @MainActor @Sendable (String, DJProbeArm, Bool, String?, Float) async -> DJSpeechResult = { _, _, _, _, _ in
+    .init(voice: "system default", startedAt: Date(), durationMilliseconds: 0, wasCutOff: false)
+  }
+  var stop: @MainActor @Sendable () -> Void = {}
+  var voices: @MainActor @Sendable () -> [DJVoice] = { [] }
+}
+
+extension DJSpeechClient: TestDependencyKey { static var testValue: Self { Self() } }
+private enum DJSpeechClientKey: DependencyKey {
+  typealias Value = DJSpeechClient
+  static let liveValue: DJSpeechClient = {
+    let client = DJProbeClientKey.liveValue
+    return DJSpeechClient(speak: client.speak, stop: client.stopSpeaking, voices: client.voices)
+  }()
+}
+
+extension DependencyValues {
+  var djSpeechClient: DJSpeechClient {
+    get { self[DJSpeechClientKey.self] }
+    set { self[DJSpeechClientKey.self] = newValue }
+  }
+}
+
 @MainActor
 private final class DJAudioRuntime: NSObject, @preconcurrency AVSpeechSynthesizerDelegate {
   static let shared = DJAudioRuntime()

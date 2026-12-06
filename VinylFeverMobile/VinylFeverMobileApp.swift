@@ -145,7 +145,8 @@ private struct PlaylistHomeView: View {
       }
       .toolbar {
         ToolbarItem(placement: .topBarLeading) {
-          Toggle("DJ", isOn: $djEnabled).labelsHidden().accessibilityLabel("DJ")
+          Toggle(isOn: $djEnabled) { Label("DJ", systemImage: "waveform") }
+            .toggleStyle(.button)
         }
         ToolbarItem(placement: .topBarTrailing) {
           Button("Setup", systemImage: "gearshape") { model.setupButtonTapped() }
@@ -194,7 +195,8 @@ private struct PlaylistHomeView: View {
       }
       .toolbar {
         ToolbarItem(placement: .topBarLeading) {
-          Toggle("DJ", isOn: $djEnabled).labelsHidden().accessibilityLabel("DJ")
+          Toggle(isOn: $djEnabled) { Label("DJ", systemImage: "waveform") }
+            .toggleStyle(.button)
         }
         ToolbarItem(placement: .topBarTrailing) {
           Button("Setup", systemImage: "gearshape") { model.setupButtonTapped() }

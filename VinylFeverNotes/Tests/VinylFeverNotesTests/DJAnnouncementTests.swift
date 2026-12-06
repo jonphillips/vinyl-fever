@@ -32,5 +32,8 @@ struct DJAnnouncementTests {
     #expect(DJAnnouncement.text(title: "Song (feat. Guest)", artist: "Artist",
       album: "A very long album title that is more than forty characters - The Album", releaseYear: 2025)
       == "Song, by Artist.")
+    #expect(DJAnnouncement.text(title: "Black Stars", artist: "The Hunger Games & The Smashing Pumpkins",
+      album: "The Hunger Games: Sunrise on the Reaping - The Album", releaseYear: 2026)
+      == "Black Stars, by The Hunger Games & The Smashing Pumpkins.")
   }
 }

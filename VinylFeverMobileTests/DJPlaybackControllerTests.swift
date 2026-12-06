@@ -1,0 +1,90 @@
+import Clocks
+import Dependencies
+import Foundation
+import MusicKit
+import Testing
+@testable import VinylFeverMobile
+
+@MainActor
+struct DJPlaybackControllerTests {
+  @Test func naturalBatchEndStartsFollowingBatch() async throws {
+    let songs = try (0..<13).map { try song($0) }
+    var changes: AsyncStream<(DJTrack?, DJProbeSnapshot)>.Continuation?
+    var replacements: [[String]] = []
+    let controller = withDependencies({ dependencies in
+      dependencies.djPlayerClient.startQueue = { _, _ in }
+      dependencies.djPlayerClient.replaceQueue = { batch, _ in replacements.append(batch.map { $0.id.rawValue }) }
+      dependencies.djPlayerClient.pause = { _ in }
+      dependencies.djPlayerClient.restart = { _ in }
+      dependencies.djPlayerClient.play = { _ in }
+      dependencies.djPlayerClient.stop = { _ in }
+      dependencies.djPlayerClient.changes = { arm in
+        guard arm == DJProbeArm.vinylFever else { return AsyncStream { $0.finish() } }
+        return AsyncStream { changes = $0 }
+      }
+      dependencies.djPlayerClient.snapshot = { _ in .init(playbackStatus: "playing", playbackTime: 0) }
+      dependencies.djSpeechClient.speak = { _, _, _, _, _ in
+        .init(voice: "test", startedAt: Date(), durationMilliseconds: 0, wasCutOff: false)
+      }
+      dependencies.djSpeechClient.stop = {}
+      dependencies.continuousClock = TestClock()
+    }) { DJPlaybackController() }
+
+    try await controller.start(songs, at: songs[0])
+    while changes == nil { await Task.yield() }
+    changes?.yield((track(0), .init(playbackStatus: "playing", playbackTime: 1, catalogID: "song-0")))
+    await Task.yield()
+    changes?.yield((track(9), .init(playbackStatus: "playing", playbackTime: 1, catalogID: "song-9")))
+    for _ in 0..<30 { await Task.yield() }
+    changes?.yield((nil, .init(playbackStatus: "stopped", playbackTime: 180)))
+    for _ in 0..<100 where replacements.isEmpty { await Task.yield() }
+
+    #expect(replacements == [(10..<13).map { "song-\($0)" }])
+    controller.stop()
+  }
+
+  @Test func playNextOnInactiveDJRouteUsesNormalMusicPath() throws {
+    let song = try song(3)
+    let controller = withDependencies({ _ in }) { DJPlaybackController() }
+    #expect(controller.playNext(song) == false)
+  }
+
+  @Test func newMusicSongSwitchesTheObservedPlaybackRoute() async throws {
+    let song = try song(0)
+    var musicChanges: AsyncStream<(DJTrack?, DJProbeSnapshot)>.Continuation?
+    let controller = withDependencies({ dependencies in
+      dependencies.djPlayerClient.startQueue = { _, _ in }
+      dependencies.djPlayerClient.changes = { arm in
+        AsyncStream { continuation in
+          if arm == DJProbeArm.music { musicChanges = continuation }
+        }
+      }
+      dependencies.djPlayerClient.snapshot = { arm in
+        .init(playbackStatus: "paused", playbackTime: 0, catalogID: arm == DJProbeArm.music ? "old-music" : nil)
+      }
+      dependencies.djSpeechClient.stop = {}
+      dependencies.continuousClock = TestClock()
+    }) { DJPlaybackController() }
+
+    try await controller.start([song], at: song)
+    while musicChanges == nil { await Task.yield() }
+    musicChanges?.yield((track(42), .init(playbackStatus: "playing", playbackTime: 1, catalogID: "song-42")))
+    for _ in 0..<50 where controller.currentRoute() != .music { await Task.yield() }
+
+    #expect(controller.currentRoute() == .music)
+    controller.stop()
+  }
+
+  private func track(_ index: Int) -> DJTrack {
+    DJTrack(catalogID: "song-\(index)", title: "Song \(index)", artist: "Artist", album: nil, releaseYear: nil)
+  }
+
+  private func song(_ index: Int) throws -> Song {
+    let id = "song-\(index)"
+    let data = try JSONSerialization.data(withJSONObject: [
+      "id": id, "type": "songs",
+      "attributes": ["name": id, "artistName": "Artist", "playParams": ["id": id, "kind": "song"]],
+    ])
+    return try JSONDecoder().decode(Song.self, from: data)
+  }
+}

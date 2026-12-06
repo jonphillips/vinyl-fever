@@ -117,25 +117,11 @@ struct MusicFeedbackIntent: AppIntent {
 
   func perform() async throws -> some IntentResult & ProvidesDialog {
     let instant = Date()
-    let applicationPlayer = ApplicationMusicPlayer.shared
-    let useDJPlayer = UserDefaults.standard.bool(forKey: "djPlaybackRoute") && applicationPlayer.queue.currentEntry != nil
-    let entry = useDJPlayer ? applicationPlayer.queue.currentEntry : SystemMusicPlayer.shared.queue.currentEntry
-    let currentSong: Song?
-    if case let .song(song)? = entry?.item { currentSong = song } else { currentSong = nil }
-    let playbackStatus = useDJPlayer
-      ? String(describing: applicationPlayer.state.playbackStatus)
-      : String(describing: SystemMusicPlayer.shared.state.playbackStatus)
-    let entrySong = entry.map {
-      FeedbackSong(
-        title: $0.title,
-        artist: currentSong?.artistName ?? "",
-        album: currentSong?.albumTitle,
-        catalogID: currentSong?.id.rawValue,
-        playCount: currentSong?.playCount,
-        releaseDate: currentSong?.releaseDate.map { ISO8601DateFormatter().string(from: $0) },
-        duration: currentSong?.duration.map(Self.durationString)
-      )
-    }
+    MobileDatabase.prepareDefaultDependencies()
+    let snapshot = await IntentPlaybackReader().read()
+    let useDJPlayer = snapshot.route == .vinylFever
+    let entrySong = snapshot.item?.song
+    let playbackStatus = snapshot.item?.isPlaying == true ? "playing" : "paused"
 
     var recent: [FeedbackSong] = []
     var recentlyPlayedError: String?
@@ -194,13 +180,13 @@ struct MusicFeedbackIntent: AppIntent {
       startedFrom: nil,
       player: ProbeRecord.Player(
         playbackStatus: playbackStatus,
-        playbackTime: (useDJPlayer ? applicationPlayer.playbackTime : SystemMusicPlayer.shared.playbackTime).isFinite
-          ? (useDJPlayer ? applicationPlayer.playbackTime : SystemMusicPlayer.shared.playbackTime) : nil,
-        currentEntry: entry.map {
-          ProbeRecord.Entry(title: $0.title, artist: currentSong?.artistName, album: currentSong?.albumTitle, catalogID: currentSong?.id.rawValue)
+        playbackTime: snapshot.playbackTime.isFinite ? snapshot.playbackTime : nil,
+        currentEntry: snapshot.item.map {
+          ProbeRecord.Entry(title: $0.song.title, artist: $0.song.artist,
+            album: $0.song.album, catalogID: $0.song.catalogID)
         },
-        entryMissing: entry == nil,
-        itemMissing: entry != nil && currentSong == nil
+        entryMissing: snapshot.item == nil,
+        itemMissing: snapshot.item?.itemMissing == true
       ),
       recentlyPlayed: recent.map { ProbeRecord.RecentSong(title: $0.title, artist: $0.artist, catalogID: $0.catalogID ?? "") },
       recentlyPlayedError: recentlyPlayedError,

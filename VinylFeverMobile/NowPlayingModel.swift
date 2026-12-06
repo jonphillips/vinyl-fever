@@ -24,6 +24,7 @@ final class NowPlayingModel {
   @ObservationIgnored @Dependency(\.playlistMusicClient) private var client
   @ObservationIgnored @Dependency(\.continuousClock) private var clock
   private var errorTask: Task<Void, Never>?
+  private var playbackErrorObservation: Task<Void, Never>?
   private var errorID = UUID()
 
   var isPlayerOpen: Bool { destination == .player }
@@ -103,6 +104,14 @@ final class NowPlayingModel {
       item = nil
       destination = nil
       return
+    }
+    playbackErrorObservation?.cancel()
+    playbackErrorObservation = Task { [weak self] in
+      guard let self else { return }
+      for await message in client.playbackErrors() {
+        guard !Task.isCancelled else { return }
+        showError(message)
+      }
     }
     for await item in client.nowPlaying() {
       self.item = item

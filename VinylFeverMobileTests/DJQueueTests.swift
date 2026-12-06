@@ -52,6 +52,18 @@ struct DJQueueTests {
     #expect(queue.advanceToNextBatch().isEmpty)
   }
 
+  @Test func playNextStartsANewBatchAtTheInsertedSong() throws {
+    var queue = DJQueue(songs: try songs(15), startingAt: try song(0))
+    let inserted = try song(99)
+    queue.playNext(inserted)
+
+    let replacement = queue.startBatch(at: inserted.id.rawValue)
+
+    #expect(queue.batchStartIndex == 1)
+    #expect(queue.currentID == "song-99")
+    #expect(replacement.map { $0.id.rawValue } == ["song-99", "song-1", "song-2", "song-3", "song-4", "song-5", "song-6", "song-7", "song-8", "song-9"])
+  }
+
   private func songs(_ count: Int) throws -> [Song] { try (0..<count).map(song) }
 
   private func song(_ index: Int) throws -> Song {

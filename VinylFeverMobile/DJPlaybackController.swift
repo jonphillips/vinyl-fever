@@ -1,11 +1,13 @@
 import Dependencies
 import Foundation
+import OSLog
 import MusicKit
 import VinylFeverNotes
 
 @MainActor
 final class DJPlaybackController {
-  @Dependency(\.djProbeClient) private var probe
+  @Dependency(\.djPlayerClient) private var player
+  @Dependency(\.djSpeechClient) private var speech
   @Dependency(\.continuousClock) private var clock
   private(set) var route: PlaybackRoute = .music
   private(set) var isShuffled = false
@@ -16,35 +18,22 @@ final class DJPlaybackController {
   private var lastObservedID: String?
   private var musicEntryIDAtStart: String?
   private var pendingPlayNextID: String?
+  private var musicObservation: Task<Void, Never>?
+  private let logger = Logger(subsystem: "VinylFever", category: "DJPlayback")
+  private var errorContinuations: [UUID: AsyncStream<String>.Continuation] = [:]
+
+  func errors() -> AsyncStream<String> {
+    AsyncStream { continuation in
+      let id = UUID()
+      errorContinuations[id] = continuation
+      continuation.onTermination = { [weak self] _ in
+        Task { @MainActor in self?.errorContinuations[id] = nil }
+      }
+    }
+  }
 
   func currentRoute() -> PlaybackRoute {
-    guard route == .vinylFever else { return .music }
-    let musicEntry = SystemMusicPlayer.shared.queue.currentEntry
-    let musicSong: Song? = if case let .song(song)? = musicEntry?.item { song } else { nil }
-    let resolved = PlaybackRoute.resolve(
-      isDJActive: route == .vinylFever,
-      applicationHasEntry: ApplicationMusicPlayer.shared.queue.currentEntry != nil,
-      musicIsPlaying: SystemMusicPlayer.shared.state.playbackStatus == .playing,
-      musicEntryChanged: musicSong?.id.rawValue != musicEntryIDAtStart
-    )
-    if resolved == .music, SystemMusicPlayer.shared.state.playbackStatus == .playing {
-      route = .music
-      UserDefaults.standard.set(false, forKey: "djPlaybackRoute")
-      ApplicationMusicPlayer.shared.pause()
-      stopObservation()
-      announcement?.cancel()
-      probe.stopSpeaking()
-      return .music
-    }
-    guard ApplicationMusicPlayer.shared.queue.currentEntry != nil else {
-      route = .music
-      UserDefaults.standard.set(false, forKey: "djPlaybackRoute")
-      stopObservation()
-      announcement?.cancel()
-      probe.stopSpeaking()
-      return .music
-    }
-    return .vinylFever
+    route
   }
 
   func start(_ songs: [Song], at song: Song) async throws {
@@ -53,24 +42,31 @@ final class DJPlaybackController {
     isShuffled = false
     let batch = queue?.currentBatch ?? []
     guard !batch.isEmpty else { return }
-    let player = ApplicationMusicPlayer.shared
-    let musicEntry = SystemMusicPlayer.shared.queue.currentEntry
-    if case let .song(musicSong)? = musicEntry?.item { musicEntryIDAtStart = musicSong.id.rawValue }
-    else { musicEntryIDAtStart = nil }
-    player.state.repeatMode = .none
-    player.state.shuffleMode = .off
-    player.queue = ApplicationMusicPlayer.Queue(for: batch, startingAt: batch[0])
-    try await player.play()
+    musicEntryIDAtStart = player.snapshot(.music).catalogID
+    var startError: Error?
+    var didStart = false
+    for candidate in batch.prefix(3) {
+      do {
+        guard let index = batch.firstIndex(where: { $0.id == candidate.id }) else { continue }
+        try await player.startQueue(Array(batch[index...]), candidate)
+        if var queue { _ = queue.startBatch(at: candidate.id.rawValue); self.queue = queue }
+        didStart = true
+        break
+      } catch { startError = error }
+    }
+    if !didStart, let startError { throw startError }
     route = .vinylFever
-    UserDefaults.standard.set(true, forKey: "djPlaybackRoute")
     lastObservedID = nil
     observe()
+    observeMusicRoute()
     monitorBatchEnd()
   }
 
-  func playNext(_ song: Song) {
+  func playNext(_ song: Song) -> Bool {
+    guard route == .vinylFever, queue != nil else { return false }
     queue?.playNext(song)
     pendingPlayNextID = song.id.rawValue
+    return true
   }
 
   func shuffle() {
@@ -92,14 +88,13 @@ final class DJPlaybackController {
   }
 
   func stop() {
-    if route == .vinylFever { ApplicationMusicPlayer.shared.pause() }
+    if route == .vinylFever { Task { await player.stop(.vinylFever) } }
     stopObservation()
     announcement?.cancel()
-    probe.stopSpeaking()
+    speech.stop()
     queue = nil
     pendingPlayNextID = nil
     route = .music
-    UserDefaults.standard.set(false, forKey: "djPlaybackRoute")
     musicEntryIDAtStart = nil
     isShuffled = false
   }
@@ -108,7 +103,7 @@ final class DJPlaybackController {
     stopObservation()
     observation = Task { [weak self] in
       guard let self else { return }
-      for await (track, snapshot) in probe.changes(.vinylFever) {
+      for await (track, snapshot) in player.changes(.vinylFever) {
         guard !Task.isCancelled else { continue }
         if let track { await songChanged(track, snapshot: snapshot) }
         else { await advanceAfterEnd() }
@@ -129,19 +124,19 @@ final class DJPlaybackController {
       return
     }
     guard track.catalogID != lastObservedID else { return }
-    if let pendingPlayNextID, track.catalogID != pendingPlayNextID,
+    if let pendingPlayNextID, track.catalogID != pendingPlayNextID, track.catalogID != lastObservedID,
       queue.songs.contains(where: { $0.id.rawValue == pendingPlayNextID }) {
       let queuedID = pendingPlayNextID
-      queue.noteCurrentSong(queuedID)
+      let replacement = queue.startBatch(at: queuedID)
       self.queue = queue
       self.pendingPlayNextID = nil
       lastObservedID = nil
-      await replaceQueue(with: queue.batch(startingAt: queuedID))
+      await replaceQueue(with: replacement)
       return
     }
     pendingPlayNextID = nil
     if let priorID = lastObservedID, priorID != track.catalogID,
-      queue.isAtEndOfBatch {
+      queue.isAtEndOfBatch, queue.nextBatch.first?.id.rawValue == track.catalogID {
       let nextBatch = queue.advanceToNextBatch()
       if !nextBatch.isEmpty {
         self.queue = queue
@@ -155,7 +150,7 @@ final class DJPlaybackController {
     lastObservedID = track.catalogID
     let previousAnnouncement = announcement
     previousAnnouncement?.cancel()
-    probe.stopSpeaking()
+    speech.stop()
     await previousAnnouncement?.value
     guard lastObservedID == track.catalogID else { return }
     announcement = Task { [weak self] in await self?.announce(track) }
@@ -165,7 +160,13 @@ final class DJPlaybackController {
     guard var queue, let last = queue.currentBatch.last,
       last.id.rawValue == lastObservedID else { return }
     let batch = queue.advanceToNextBatch()
-    guard !batch.isEmpty else { return }
+    guard !batch.isEmpty else {
+      route = .music
+      stopObservation()
+      announcement?.cancel()
+      speech.stop()
+      return
+    }
     self.queue = queue
     lastObservedID = nil
     await replaceQueue(with: batch)
@@ -177,7 +178,7 @@ final class DJPlaybackController {
       guard let self else { return }
       while !Task.isCancelled, route == .vinylFever {
         do { try await clock.sleep(for: .seconds(2)) } catch { return }
-        let snapshot = probe.snapshot(.vinylFever)
+        let snapshot = player.snapshot(.vinylFever)
         let atLastSong = queue?.currentBatch.last?.id.rawValue == lastObservedID
         let stoppedAtLast = atLastSong && snapshot.playbackStatus.localizedCaseInsensitiveContains("stopped")
         let pausedAtEnd = atLastSong && snapshot.playbackStatus.localizedCaseInsensitiveContains("paused")
@@ -190,28 +191,32 @@ final class DJPlaybackController {
   }
 
   private func replaceQueue(with songs: [Song]) async {
-    guard let first = songs.first else { return }
-    do {
-      let player = ApplicationMusicPlayer.shared
-      player.state.repeatMode = .none
-      player.state.shuffleMode = .off
-      player.queue = ApplicationMusicPlayer.Queue(for: songs, startingAt: first)
-      try await player.play()
-    } catch { }
+    guard !songs.isEmpty else { return }
+    var lastError: Error?
+    for index in 0..<min(3, songs.count) {
+      do {
+        let candidate = songs[index]
+        try await player.replaceQueue(Array(songs[index...]), candidate)
+        if index > 0, var queue { _ = queue.startBatch(at: candidate.id.rawValue); self.queue = queue }
+        return
+      } catch { lastError = error }
+    }
+    guard let lastError else { return }
+    logger.error("DJ queue replacement failed: \(lastError.localizedDescription, privacy: .public)")
+    errorContinuations.values.forEach { $0.yield(lastError.localizedDescription) }
   }
 
   private func announce(_ track: DJTrack) async {
     guard !Task.isCancelled else { return }
-    let player = ApplicationMusicPlayer.shared
-    player.pause()
-    player.restartCurrentEntry()
+    try? await player.pause(.vinylFever)
+    try? await player.restart(.vinylFever)
     let text = DJAnnouncement.text(title: track.title, artist: track.artist, album: track.album,
       releaseYear: track.releaseYear)
     let voice = UserDefaults.standard.string(forKey: "djVoiceIdentifier")
     let rate = (UserDefaults.standard.object(forKey: "djVoiceRate") as? NSNumber)?.floatValue ?? 0.5
-    _ = await probe.speak(text, .vinylFever, false, voice, rate)
+    _ = await speech.speak(text, .vinylFever, false, voice, rate)
     guard !Task.isCancelled else { return }
-    try? await player.play()
+    try? await player.play(.vinylFever)
   }
 
   private func stopObservation() {
@@ -219,6 +224,26 @@ final class DJPlaybackController {
     observation = nil
     endMonitor?.cancel()
     endMonitor = nil
+    musicObservation?.cancel()
+    musicObservation = nil
+  }
+
+  private func observeMusicRoute() {
+    musicObservation?.cancel()
+    musicObservation = Task { [weak self] in
+      guard let self else { return }
+      for await (track, snapshot) in player.changes(.music) {
+        guard !Task.isCancelled, route == .vinylFever else { return }
+        guard snapshot.playbackStatus.localizedCaseInsensitiveContains("playing"),
+          let track, track.catalogID != musicEntryIDAtStart else { continue }
+        route = .music
+        announcement?.cancel()
+        speech.stop()
+        await player.stop(.vinylFever)
+        stopObservation()
+        return
+      }
+    }
   }
 }
 

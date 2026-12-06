@@ -13,7 +13,7 @@ public enum DJAnnouncement {
         .trimmingCharacters(in: .whitespacesAndNewlines)
     }
     var sentence = "\(title), by \(artist)"
-    if let album, !album.isEmpty, album.count <= 40, normalizedAlbum?.caseInsensitiveCompare(title) != .orderedSame {
+    if let album, !album.isEmpty, album.count < 40, normalizedAlbum?.caseInsensitiveCompare(title) != .orderedSame {
       if let releaseYear { sentence += ", from the \(releaseYear) album \(album)" }
       else { sentence += ", from the album \(album)" }
     }

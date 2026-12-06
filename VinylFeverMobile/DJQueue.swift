@@ -33,6 +33,13 @@ struct DJQueue {
     return Array(songs[index..<min(index + Self.batchSize, songs.count)])
   }
 
+  mutating func startBatch(at songID: String) -> [Song] {
+    guard let index = songs.firstIndex(where: { $0.id.rawValue == songID }) else { return [] }
+    batchStartIndex = index
+    currentID = songID
+    return Array(songs[index..<min(index + Self.batchSize, songs.count)])
+  }
+
   var nextBatch: [Song] {
     let nextIndex = batchStartIndex + currentBatch.count
     guard nextIndex < songs.count else { return [] }
@@ -79,9 +86,7 @@ struct DJQueue {
 
   mutating func advanceToNextBatch() -> [Song] {
     guard let batch = nextBatch.first else { return [] }
-    batchStartIndex += currentBatch.count
-    currentID = batch.id.rawValue
-    return currentBatch
+    return startBatch(at: batch.id.rawValue)
   }
 
   mutating func reorder(_ orderedIDs: [String]) {

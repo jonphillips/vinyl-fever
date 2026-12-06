@@ -11,15 +11,10 @@ struct WhyThisSongIntent: AppIntent {
 
   func perform() async throws -> some IntentResult & ProvidesDialog {
     let instant = Date()
-    let applicationPlayer = ApplicationMusicPlayer.shared
-    let useDJPlayer = UserDefaults.standard.bool(forKey: "djPlaybackRoute") && applicationPlayer.queue.currentEntry != nil
-    let entry = useDJPlayer ? applicationPlayer.queue.currentEntry : SystemMusicPlayer.shared.queue.currentEntry
-    let currentSong: Song?
-    if case let .song(song)? = entry?.item { currentSong = song } else { currentSong = nil }
-    let entrySong = entry.map {
-      FeedbackSong(title: $0.title, artist: currentSong?.artistName ?? "", album: currentSong?.albumTitle,
-        catalogID: currentSong?.id.rawValue)
-    }
+    MobileDatabase.prepareDefaultDependencies()
+    let snapshot = await IntentPlaybackReader().read()
+    let useDJPlayer = snapshot.route == .vinylFever
+    let entrySong = snapshot.item?.song
     var recent: [FeedbackSong] = []
     var recentlyPlayedError: String?
     do {
@@ -29,9 +24,7 @@ struct WhyThisSongIntent: AppIntent {
         FeedbackSong(title: $0.title, artist: $0.artistName, catalogID: $0.id.rawValue)
       }
     } catch { recentlyPlayedError = error.localizedDescription }
-    let playbackStatus = useDJPlayer
-      ? String(describing: applicationPlayer.state.playbackStatus)
-      : String(describing: SystemMusicPlayer.shared.state.playbackStatus)
+    let playbackStatus = snapshot.item?.isPlaying == true ? "playing" : "paused"
     let identification = MusicFeedback.identify(entry: entrySong, playbackStatus: playbackStatus, recentlyPlayed: recent)
     let selected: FeedbackSong?
     if (useDJPlayer || identification.isTrusted), let entrySong {
@@ -54,14 +47,13 @@ struct WhyThisSongIntent: AppIntent {
       startedFrom: nil,
       player: ProbeRecord.Player(
         playbackStatus: playbackStatus,
-      playbackTime: (useDJPlayer ? applicationPlayer.playbackTime : SystemMusicPlayer.shared.playbackTime).isFinite
-        ? (useDJPlayer ? applicationPlayer.playbackTime : SystemMusicPlayer.shared.playbackTime) : nil,
-        currentEntry: entry.map {
-          ProbeRecord.Entry(title: $0.title, artist: currentSong?.artistName,
-            album: currentSong?.albumTitle, catalogID: currentSong?.id.rawValue)
+        playbackTime: snapshot.playbackTime.isFinite ? snapshot.playbackTime : nil,
+        currentEntry: snapshot.item.map {
+          ProbeRecord.Entry(title: $0.song.title, artist: $0.song.artist,
+            album: $0.song.album, catalogID: $0.song.catalogID)
         },
-        entryMissing: entry == nil,
-        itemMissing: entry != nil && currentSong == nil
+        entryMissing: snapshot.item == nil,
+        itemMissing: snapshot.item?.itemMissing == true
       ),
       recentlyPlayed: recent.map {
         ProbeRecord.RecentSong(title: $0.title, artist: $0.artist, catalogID: $0.catalogID ?? "")
