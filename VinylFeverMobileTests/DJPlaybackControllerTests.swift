@@ -43,6 +43,49 @@ struct DJPlaybackControllerTests {
     controller.stop()
   }
 
+  @Test func playNextReplacementStartsItsOwnBatchAndHandsOffAtTheEnd() async throws {
+    let songs = try (0..<13).map { try song($0) }
+    var changes: AsyncStream<(DJTrack?, DJProbeSnapshot)>.Continuation?
+    var replacements: [[String]] = []
+    let controller = withDependencies({ dependencies in
+      dependencies.djPlayerClient.startQueue = { _, _ in }
+      dependencies.djPlayerClient.replaceQueue = { batch, _ in replacements.append(batch.map { $0.id.rawValue }) }
+      dependencies.djPlayerClient.pause = { _ in }
+      dependencies.djPlayerClient.restart = { _ in }
+      dependencies.djPlayerClient.play = { _ in }
+      dependencies.djPlayerClient.stop = { _ in }
+      dependencies.djPlayerClient.changes = { arm in
+        guard arm == DJProbeArm.vinylFever else { return AsyncStream { $0.finish() } }
+        return AsyncStream { changes = $0 }
+      }
+      dependencies.djPlayerClient.snapshot = { _ in .init(playbackStatus: "playing", playbackTime: 0) }
+      dependencies.djSpeechClient.speak = { _, _, _, _, _ in
+        .init(voice: "test", startedAt: Date(), durationMilliseconds: 0, wasCutOff: false)
+      }
+      dependencies.djSpeechClient.stop = {}
+      dependencies.continuousClock = TestClock()
+    }) { DJPlaybackController() }
+
+    try await controller.start(songs, at: songs[0])
+    while changes == nil { await Task.yield() }
+    changes?.yield((track(0), .init(playbackStatus: "playing", playbackTime: 1, catalogID: "song-0")))
+    for _ in 0..<20 { await Task.yield() }
+    #expect(controller.playNext(songs[12]))
+    changes?.yield((track(1), .init(playbackStatus: "playing", playbackTime: 1, catalogID: "song-1")))
+    for _ in 0..<100 where replacements.isEmpty { await Task.yield() }
+    #expect(replacements.first == ["song-12", "song-1", "song-2", "song-3", "song-4", "song-5", "song-6", "song-7", "song-8", "song-9"])
+    changes?.yield((track(12), .init(playbackStatus: "playing", playbackTime: 1, catalogID: "song-12")))
+    for _ in 0..<20 { await Task.yield() }
+    changes?.yield((track(9), .init(playbackStatus: "playing", playbackTime: 1, catalogID: "song-9")))
+    for _ in 0..<20 { await Task.yield() }
+    changes?.yield((nil, .init(playbackStatus: "stopped", playbackTime: 180)))
+    for _ in 0..<100 where replacements.count < 2 { await Task.yield() }
+
+    #expect(replacements.count == 2)
+    #expect(replacements.last == ["song-10", "song-11"])
+    controller.stop()
+  }
+
   @Test func playNextOnInactiveDJRouteUsesNormalMusicPath() throws {
     let song = try song(3)
     let controller = withDependencies({ _ in }) { DJPlaybackController() }
