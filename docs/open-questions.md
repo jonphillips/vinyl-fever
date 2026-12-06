@@ -6,6 +6,17 @@ plan PR moves it into a milestone or effort and sets `docs/NEXT_UP.md`.
 
 ## Candidates & parked work
 
+- **A visible "recent activity" view** (Jon, 2026-12-06). Codex staged "Between Stations" from
+  chat. Auto-create made it in Apple Music six seconds later (`p.KmYDFmvl8P`) and moved the
+  playlist file to `PlaylistInbox/Processed/`. Jon then went looking for it on the Mac's staged
+  list, found nothing, and had forgotten the pipeline runs end to end. Nothing in the app says
+  what chat or the background jobs just did. The evidence already exists, one line per event, in
+  `playlist-creations/<host>.jsonl` (created, skipped, needs review),
+  `recommendations/<host>.jsonl` (staged batches), and `notes-chat-<host>.jsonl` (chat taste
+  notes). A feed of those, newest first, would answer "did that happen, and where did it go?"
+  Example row: "10:59 Chat staged *Between Stations* (5) → created in Apple Music", with a link to
+  the playlist. Open: whether it's on the Mac, the phone, or both; which events count; and how
+  far back it goes. Not planned.
 - **Siri AI tool intents — wait for the release, not the beta** (Jon and the architect,
   2026-11-16). Apple's Siri AI developer preview
   ([news](https://developer.apple.com/news/?id=gdk2umrf),
