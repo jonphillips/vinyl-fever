@@ -5,7 +5,7 @@ import Observation
 import SQLiteData
 import VinylFeverNotes
 
-enum DJPreference: String, CaseIterable, Equatable, Sendable {
+enum DJPreference: String, CaseIterable, Equatable, Hashable, Sendable {
   case asDefault = "as-default"
   case on
   case off

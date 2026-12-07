@@ -178,7 +178,7 @@ final class PlaylistPlaybackModel {
     }
   }
 
-  func play(_ songID: String, defaultDJEnabled: Bool = false) async {
+  func play(_ songID: String, defaultDJEnabled: Bool) async {
     guard songs.contains(where: { $0.id == songID }) else {
       errorMessage = "That song is no longer in this playlist. Refresh and try again."
       return
@@ -328,7 +328,7 @@ final class PlaylistPlaybackModel {
     }
   }
 
-  func playAllCatchup(defaultDJEnabled: Bool = false) async {
+  func playAllCatchup(defaultDJEnabled: Bool) async {
     guard activeRoute == .catchup else {
       errorMessage = "Playlist Catchup isn't ready yet."
       return

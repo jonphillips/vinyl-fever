@@ -1829,7 +1829,7 @@ struct LibraryMCPServerTests {
     #expect(LibraryMCPServer.instructions.contains("Never claim an outcome a tool didn't report."))
     #expect(LibraryMCPServer.instructions.contains("one-sentence description of the music as `description`"))
     #expect(LibraryMCPServer.instructions.contains("Drop songs recommended before, unless Jon asks for them again."))
-    #expect(LibraryMCPServer.instructions.contains("When Jon asks which New Music songs he'll keep, read kept_and_passed, choose, then call record_new_music_picks right away, even if he has started listening"))
+    #expect(LibraryMCPServer.instructions.contains("If Jon asks which New Music songs he'll keep, read kept_and_passed, choose, call record_new_music_picks first, then call stage_new_music_weekly for the extras and notes so those picks are kept"))
     #expect(LibraryMCPServer.instructions.contains("When Jon says he's finished a New Music week, read kept_and_passed for its lastModifiedDate and call finish_new_music_week without asking him to confirm."))
     #expect(LibraryMCPServer.instructions.contains("Once it's false, review the picks"))
     #expect(LibraryMCPServer.instructions.contains("so `recorded: false` means they're already saved. If the call fails, show Jon the error as reported and say the picks weren't saved."))

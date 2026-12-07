@@ -62,16 +62,53 @@ enum MobileDatabase {
     return startupStatus.error
   }
 
-  static func open(path: String? = nil) -> any DatabaseWriter {
+  static func open(path: String? = nil, backupDirectory: String? = nil) -> any DatabaseWriter {
     do {
-      let database = try openThrowing(path: path)
+      let database = try openThrowing(path: path, backupDirectory: backupDirectory)
       if path == nil { startupStatus.record(nil) }
       return database
+    } catch MobileDatabaseError.olderBuild {
+      let error = MobileDatabaseError.olderBuild
+      NSLog("Vinyl Fever mobile database belongs to a newer build: %@", error.localizedDescription)
+      if path == nil { startupStatus.record(error) }
+      return migratedInMemoryDatabase()
     } catch {
       NSLog("Vinyl Fever mobile database failed to open or migrate: %@", error.localizedDescription)
-      if path == nil { startupStatus.record(error) }
-      do { return try DatabaseQueue() }
-      catch { fatalError("Vinyl Fever mobile in-memory database could not open: \(error.localizedDescription)") }
+      if path == nil { startupStatus.record(nil) }
+      let databasePath = path ?? liveDatabaseURL.path(percentEncoded: false)
+      let backupRoot = backupDirectory ?? URL(fileURLWithPath: databasePath)
+        .deletingLastPathComponent().appending(path: "Backups").path(percentEncoded: false)
+      do {
+        try moveDatabaseFilesAside(at: databasePath, into: backupRoot)
+        return try openThrowing(path: databasePath)
+      } catch {
+        NSLog("Vinyl Fever mobile database recovery failed: %@", error.localizedDescription)
+        return migratedInMemoryDatabase()
+      }
+    }
+  }
+
+  private static func migratedInMemoryDatabase() -> any DatabaseWriter {
+    do { return try openInMemory() }
+    catch { fatalError("Vinyl Fever mobile in-memory database could not migrate: \(error.localizedDescription)") }
+  }
+
+  private static func moveDatabaseFilesAside(at path: String, into directoryPath: String) throws {
+    let fileManager = FileManager.default
+    let databaseURL = URL(fileURLWithPath: path)
+    let directory = URL(fileURLWithPath: directoryPath, isDirectory: true)
+    let existingFiles = [databaseURL, URL(fileURLWithPath: "\(path)-wal"), URL(fileURLWithPath: "\(path)-shm")]
+      .filter { fileManager.fileExists(atPath: $0.path) }
+    guard !existingFiles.isEmpty else { return }
+    try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = TimeZone(secondsFromGMT: 0)
+    formatter.dateFormat = "yyyyMMdd'T'HHmmssSSS'Z'"
+    let timestamp = formatter.string(from: Date())
+    for file in existingFiles {
+      let destination = directory.appending(path: "\(timestamp)-\(file.lastPathComponent)")
+      try fileManager.moveItem(at: file, to: destination)
     }
   }
 

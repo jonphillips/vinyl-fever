@@ -112,6 +112,7 @@ private struct PlaylistHomeView: View {
             HStack {
               Label("Playlist Catchup", systemImage: "arrow.uturn.forward")
               Spacer()
+              DJPreferenceStatus(preference: djPreferenceModel.preference(for: .catchup))
               Text("\(catchupModel.songs.count)").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
             }
           }
@@ -259,7 +260,6 @@ private struct PlaylistHomeView: View {
       progressModel.loadCache()
       catchupModel.loadCache()
       await model.refresh()
-      djPreferenceModel.load([.catchup] + model.playlists.map(DJPreferenceKey.init))
       await catchupModel.refresh(currentWeeklyTrackKeys: model.weeklyTrackKeys)
       await notesModel.refresh()
       await progressModel.refresh(model.playlists, libraryPlaylists: model.libraryPlaylists)
@@ -269,8 +269,9 @@ private struct PlaylistHomeView: View {
         model.selectFirstPlaylistIfNeeded()
       }
     }
+    .task { djPreferenceModel.load([.catchup]) }
     .onChange(of: model.playlists) { _, playlists in
-      djPreferenceModel.load([.catchup] + playlists.map(DJPreferenceKey.init))
+      djPreferenceModel.load(playlists.map(DJPreferenceKey.init))
     }
     .onChange(of: model.selectedSegment) { _, _ in
       if horizontalSizeClass == .regular { model.selectFirstPlaylistIfNeeded() }
@@ -505,15 +506,15 @@ private struct DJPreferenceMenu: View {
 
   var body: some View {
     Menu {
-      Button("Use default (\(defaultEnabled ? "On" : "Off"))", systemImage: preference == .asDefault ? "checkmark" : "") {
-        model.set(.asDefault, for: key)
+      Picker("DJ", selection: Binding(
+        get: { preference },
+        set: { model.set($0, for: key) }
+      )) {
+        Text("Use default (\(defaultEnabled ? "On" : "Off"))").tag(DJPreference.asDefault)
+        Text("DJ on").tag(DJPreference.on)
+        Text("DJ off").tag(DJPreference.off)
       }
-      Button("DJ on", systemImage: preference == .on ? "checkmark" : "waveform") {
-        model.set(.on, for: key)
-      }
-      Button("DJ off", systemImage: preference == .off ? "checkmark" : "waveform.slash") {
-        model.set(.off, for: key)
-      }
+      .pickerStyle(.inline)
     } label: {
       Label("DJ", systemImage: preference.route(defaultEnabled: defaultEnabled) == .vinylFever
         ? "waveform" : "waveform.slash")

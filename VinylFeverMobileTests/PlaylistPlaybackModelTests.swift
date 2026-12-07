@@ -26,7 +26,7 @@ struct PlaylistPlaybackModelTests {
     }) { PlaylistPlaybackModel() }
 
     await model.prepareCatchup(catchup)
-    await model.playAllCatchup()
+    await model.playAllCatchup(defaultDJEnabled: false)
 
     #expect(model.resolvedSongs.isEmpty)
     #expect(model.notFoundSongIDs.isEmpty)
@@ -90,7 +90,7 @@ struct PlaylistPlaybackModelTests {
       return model
     }
 
-    await model.play(first.id)
+    await model.play(first.id, defaultDJEnabled: false)
 
     #expect(requestedBatches == [["catalog-a"]])
     #expect(model.resolvedSongs.keys.sorted() == ["catalog-a"])
@@ -122,11 +122,11 @@ struct PlaylistPlaybackModelTests {
     }
     func queuedRun() throws -> [String] { try ShelfCache.loadCatchupRun(from: database).map(\.id) }
 
-    await model.playAllCatchup()
+    await model.playAllCatchup(defaultDJEnabled: false)
     #expect(try queuedRun() == ["new-1", "new-2"])
-    await model.play("new-2")
+    await model.play("new-2", defaultDJEnabled: false)
     #expect(try queuedRun() == ["new-2"])
-    await model.play("played-1")
+    await model.play("played-1", defaultDJEnabled: false)
     #expect(try queuedRun() == ["played-1", "played-2"])
   }
 
@@ -155,7 +155,7 @@ struct PlaylistPlaybackModelTests {
       return model
     }
 
-    await model.playAllCatchup()
+    await model.playAllCatchup(defaultDJEnabled: false)
     #expect(queuedIDs == ["playable"])
     #expect(model.errorMessage == nil)
     #expect(model.notFoundSongIDs == ["unplayable"])
@@ -208,7 +208,7 @@ struct PlaylistPlaybackModelTests {
       return model
     }
 
-    await model.playAllCatchup()
+    await model.playAllCatchup(defaultDJEnabled: false)
     #expect(model.errorMessage == "None of these songs are playable in Apple Music.")
     #expect(try ShelfCache.loadCatchupRun(from: database) == previousRun)
   }
@@ -240,9 +240,9 @@ struct PlaylistPlaybackModelTests {
       return model
     }
 
-    await model.play("song-0")
+    await model.play("song-0", defaultDJEnabled: false)
     #expect(model.errorMessage == "Skipped Unavailable: Music couldn't play it.")
-    await model.play("song-1")
+    await model.play("song-1", defaultDJEnabled: false)
     #expect(model.errorMessage == nil)
     #expect(try ShelfCache.loadCatchupRun(from: database).map(\.id) == ["song-1"])
   }
@@ -275,9 +275,9 @@ struct PlaylistPlaybackModelTests {
       return model
     }
 
-    await model.play("song-0")
+    await model.play("song-0", defaultDJEnabled: false)
     await gate.waitUntilBlocked()
-    await model.play("song-15")
+    await model.play("song-15", defaultDJEnabled: false)
     gate.release()
     await gate.waitUntilFinished()
 
@@ -311,11 +311,11 @@ struct PlaylistPlaybackModelTests {
       return model
     }
 
-    let stale = Task { await model.play("song-0") }
+    let stale = Task { await model.play("song-0", defaultDJEnabled: false) }
     await gate.waitUntilPlayStarts()
     await clock.advance(by: .seconds(15))
     await Task.yield()
-    await model.play("song-20")
+    await model.play("song-20", defaultDJEnabled: false)
     await gate.release()
     await stale.value
     for _ in 0..<20 { await Task.yield() }
@@ -341,7 +341,7 @@ struct PlaylistPlaybackModelTests {
       return model
     }
 
-    let playback = Task { await model.play("song") }
+    let playback = Task { await model.play("song", defaultDJEnabled: false) }
     await gate.waitUntilPlayStarts()
     await clock.advance(by: .seconds(15))
     await Task.yield()
@@ -579,7 +579,7 @@ struct PlaylistPlaybackModelTests {
       ])
       await model.prepare(first)
       await model.prepare(second)
-      await model.play(second.songs[0].id)
+      await model.play(second.songs[0].id, defaultDJEnabled: false)
       return model
     }
 
@@ -612,7 +612,7 @@ struct PlaylistPlaybackModelTests {
         (title: $0.element.title, artist: $0.element.artistName)
       })
       await model.prepare(shelf)
-      await model.play(shelf.songs[12].id)
+      await model.play(shelf.songs[12].id, defaultDJEnabled: false)
       return model
     }
 
@@ -642,7 +642,7 @@ struct PlaylistPlaybackModelTests {
         (title: "Third", artist: "Artist"),
       ])
       await model.prepare(shelf)
-      await model.play(shelf.songs[1].id)
+      await model.play(shelf.songs[1].id, defaultDJEnabled: false)
       return model
     }
 
