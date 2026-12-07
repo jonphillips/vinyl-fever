@@ -9,6 +9,15 @@ struct KeepLibraryPlaylist: Equatable, Sendable, Identifiable {
   var name: String
   var isJonsOwn: Bool = false
   var lastModifiedDate: Date? = nil
+
+  /// The role Jon gave this playlist, matched by ID, or by name when the name is unique in the library.
+  func role(in library: [KeepLibraryPlaylist], roles: PlaylistRoles?) -> PlaylistRole? {
+    guard let roles else { return nil }
+    if let match = roles.playlists.first(where: { $0.persistentID == id }) { return match.role }
+    guard library.filter({ $0.name == name }).count == 1,
+      let match = roles.playlists.first(where: { $0.name == name }) else { return nil }
+    return match.role
+  }
 }
 
 struct KeepLibraryTrack: Equatable, Sendable {

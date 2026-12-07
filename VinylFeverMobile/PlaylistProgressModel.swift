@@ -72,7 +72,7 @@ final class PlaylistProgressModel {
       let roles = try await keepClient.readRoles()
       let vinylFeverNames = Set(playlists.compactMap { $0.batch.playlist }.filter { !$0.isEmpty })
       let keptPlaylists = library.filter { playlist in
-        KeptPlaylistRule.counts(role: Self.role(for: playlist, in: library, roles: roles),
+        KeptPlaylistRule.counts(role: playlist.role(in: library, roles: roles),
           isJonsOwn: playlist.isJonsOwn, name: playlist.name, vinylFeverNames: vinylFeverNames)
       }
       let keptTrackNamesByKey: [String: Set<String>]
@@ -81,6 +81,8 @@ final class PlaylistProgressModel {
       } catch let error as KeepLibraryTracksReadError {
         let name = keptPlaylists.first(where: { $0.id == error.playlistID })?.name ?? "your playlists"
         throw PlaylistProgressReadError.playlist(name: name, underlying: error.underlying)
+      } catch is CancellationError {
+        throw CancellationError()
       } catch {
         let name = keptPlaylists.first?.name ?? "your playlists"
         throw PlaylistProgressReadError.playlist(name: name, underlying: error)
@@ -125,16 +127,6 @@ final class PlaylistProgressModel {
         refreshFailure = error.localizedDescription
       }
     }
-  }
-
-  private static func role(
-    for playlist: KeepLibraryPlaylist, in library: [KeepLibraryPlaylist], roles: PlaylistRoles?
-  ) -> PlaylistRole? {
-    guard let roles else { return nil }
-    if let match = roles.playlists.first(where: { $0.persistentID == playlist.id }) { return match.role }
-    guard library.filter({ $0.name == playlist.name }).count == 1,
-      let match = roles.playlists.first(where: { $0.name == playlist.name }) else { return nil }
-    return match.role
   }
 
   func loadCache() {

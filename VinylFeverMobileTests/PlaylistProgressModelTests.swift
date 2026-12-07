@@ -158,6 +158,24 @@ struct PlaylistProgressModelTests {
   }
 
   @Test @MainActor
+  func cancelledKeptTrackReadIsNotReportedAsAFailure() async {
+    let playlist = fixture()
+    let model = withDependencies({ dependencies in
+      dependencies.date.now = date(101)
+      dependencies.keepLibraryClient.isAuthorized = { true }
+      dependencies.keepLibraryClient.libraryPlaylists = {
+        [KeepLibraryPlaylist(id: "power-pop", name: "Power Pop", isJonsOwn: true)]
+      }
+      dependencies.keepLibraryClient.readRoles = { nil }
+      dependencies.keepLibraryClient.keptTrackKeys = { _ in throw CancellationError() }
+    }) { PlaylistProgressModel() }
+
+    await model.refresh([playlist])
+
+    #expect(model.refreshFailure == nil)
+  }
+
+  @Test @MainActor
   func unavailableEvidenceHidesEveryStatus() async {
     let playlist = fixture()
     let denied = withDependencies({ dependencies in

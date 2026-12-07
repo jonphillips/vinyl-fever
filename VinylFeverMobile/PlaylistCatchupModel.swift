@@ -156,7 +156,7 @@ final class PlaylistCatchupModel {
       let library = try await keepClient.libraryPlaylists()
       let roles = try await keepClient.readRoles()
       let keptPlaylists = library.filter { playlist in
-        KeptPlaylistRule.counts(role: Self.role(for: playlist, in: library, roles: roles),
+        KeptPlaylistRule.counts(role: playlist.role(in: library, roles: roles),
           isJonsOwn: playlist.isJonsOwn, name: playlist.name, vinylFeverNames: folderRead.vinylFeverNames)
       }
       let keeperTrackKeys = Set(try await keepClient.keptTrackKeys(keptPlaylists).keys)
@@ -193,15 +193,5 @@ final class PlaylistCatchupModel {
         needsRefreshWhenOnline = true
       }
     }
-  }
-
-  private static func role(
-    for playlist: KeepLibraryPlaylist, in library: [KeepLibraryPlaylist], roles: PlaylistRoles?
-  ) -> PlaylistRole? {
-    guard let roles else { return nil }
-    if let match = roles.playlists.first(where: { $0.persistentID == playlist.id }) { return match.role }
-    guard library.filter({ $0.name == playlist.name }).count == 1,
-      let match = roles.playlists.first(where: { $0.name == playlist.name }) else { return nil }
-    return match.role
   }
 }

@@ -33,9 +33,19 @@ struct PlaylistCatchupTests {
     ])
     let songs = PlaylistCatchup.make(snapshots: [value],
       heardTrackKeys: [ListeningTextNormalizer.trackKey(artist: "Artist", title: "Heard")],
-      keeperTrackKeys: [ListeningTextNormalizer.trackKey(artist: "Artist", title: "Kept")],
+      keeperTrackKeys: [ListeningTrackKey.make(artist: "Artist", title: "Kept")],
       currentWeeklyCatalogIDs: ["weekly"])
     #expect(songs.map(\.id) == ["new"])
+  }
+
+  @Test("drops a kept song whose artist key differs from the listening key")
+  func keeperKeyUsesSharedSongKey() {
+    let value = snapshot("Antidote", id: "playlist", modified: 1, tracks: [
+      track("kept", "Expert in a Dying Field", artist: "The Beths"),
+    ])
+    let songs = PlaylistCatchup.make(snapshots: [value], heardTrackKeys: [],
+      keeperTrackKeys: [ListeningTrackKey.make(artist: "The Beths", title: "Expert in a Dying Field")])
+    #expect(songs.isEmpty)
   }
 
   @Test("orders newest first and filters by one source")

@@ -805,7 +805,7 @@ private actor LibraryMCPContext {
         row.playlist.members.compactMap { id -> String? in
           guard let track = trackByID[id] ?? snapshot.outsideTracks[id].map({ LibraryTrack(persistentID: id, name: $0.name, artist: $0.artist) })
           else { return nil }
-          return ListeningTextNormalizer.trackKey(artist: track.artist, title: track.name)
+          return ListeningTrackKey.make(artist: track.artist, title: track.name)
         }
       })
     let trackedFolder = tasteRootURL.appending(path: "tracked", directoryHint: .isDirectory)
@@ -1517,10 +1517,10 @@ public enum LibraryMCPServer {
         let weeks = exposure.records.compactMap { record -> NewMusicWeek? in if case let .week(value) = record { value } else { nil } }
         let (coverage, log) = try await context.tasteCoverage(exposure: exposure, now: instant, snapshotAt: generatedAt)
         let finished = try await context.finishedNewMusicWeeks()
-    let vinylFeverNames = try await context.vinylFeverPlaylistNames()
+        let vinylFeverNames = try await context.vinylFeverPlaylistNames()
         let results = TasteIntelligence.keptAndPassed(weeks: weeks, snapshot: snapshot,
-      roles: roles, log: log, now: instant, limit: payload.weeks ?? 8, finishedAtByWeek: finished,
-      vinylFeverNames: vinylFeverNames)
+          roles: roles, log: log, now: instant, limit: payload.weeks ?? 8, finishedAtByWeek: finished,
+          vinylFeverNames: vinylFeverNames)
         return .json(MCPKeptAndPassed(weeks: results, coverage: coverage))
       },
       MCPTool(name: "new_music_weekly_context", description: "Read the latest New Music week, its familiarity and release bands, eligible unheard Catchup extras, and whether the week is already staged.", inputSchema: weeklyContextSchema, annotations: readOnly) { _ in
