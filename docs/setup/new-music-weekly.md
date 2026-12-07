@@ -1,27 +1,41 @@
 # New Music Weekly automation
 
-Configure this on the M6 mini after the updated `vf-mcp` helper is installed and ChatGPT can
-reach Vinyl Fever's MCP tools.
+**Vinyl Fever doesn't start the week.** A scheduled chat does. Vinyl Fever on the mini only
+reacts: once the chat stages the week, it creates the Music playlist, and if nothing is staged by
+Saturday noon, it sends the missed-run iMessage. Keep exactly one scheduled task. Two would race
+for the same week. The second would get `recorded: false`, so nothing breaks, but there's no point.
 
-## Codex automation
+## The scheduled task
 
-Create a Codex automation on the mini with this prompt, unchanged:
+Use whichever chat you already schedule in. Either one works, provided it can reach the
+`vinyl-fever` MCP tools and call `stage_new_music_weekly` with nobody there to approve it:
+
+- **A ChatGPT scheduled task** in the Vinyl Fever project. Jon's existing one is *Predict New
+  Music Keepers* (created 2026-10-30). Keep it, and replace its prompt with the one below.
+- **A Codex automation** on the mini, with `~/music-chat` as its working folder and no repository,
+  shell, or GitHub access.
+
+The prompt, unchanged:
 
 > Do this week's New Music Weekly for Jon with the vinyl-fever tools.
 
-Schedule it for Friday morning and Saturday morning. The second run is safe: `stage_new_music_weekly`
-records one batch per saved New Music week, and a repeat returns `recorded: false` without writing.
-The Saturday run gives the Friday attempt another chance before the noon missed-run alert.
+Use only this sentence. A longer prompt that describes the old exercise, such as "predict the
+keepers, then stage five extras as their own playlist", overrides the tool instructions and
+brings back the separate "Five Apple Missed" playlist. That's what happened on Nov 27 and Dec 4.
 
-The automation needs the `vinyl-fever` MCP tools, including write access to
-`stage_new_music_weekly`. Its working folder can be `~/music-chat`; it needs no repository,
-shell, or GitHub access.
+Schedule it for Friday morning, and Saturday morning too if the chat allows two times. The second
+run is safe: `stage_new_music_weekly` records one batch per saved New Music week, and a repeat
+returns `recorded: false` without writing. The Saturday run gives a failed Friday another chance
+before the noon alert.
+
+The mini needs the current Vinyl Fever build installed, because `vf-mcp` serves the instructions
+that send the week to `stage_new_music_weekly`.
 
 For each run, the chat reads `new_music_weekly_context`, chooses the picks, writes only useful
 notes about songs or artists, and chooses one to five extras from the Catchup pool first. Any extra
-outside that pool must pass `check_tracks`. Each extra needs a verified release year and one-sentence
-reason. The chat stages the week once, and the listening helper creates the Music playlist when all
-tracks match.
+outside that pool must pass `check_tracks`. Each extra needs a verified release year and a
+one-sentence reason. The chat stages the week once, as **New Music Weekly — YYYY-MM-DD**: Apple's 25
+songs, then the extras. The listening helper creates it in Music when every track matches.
 
 ## Play it with the DJ
 
@@ -48,10 +62,11 @@ no spoken phrase.
 
 ## Unattended-write gate
 
-Confirm the automation can call `stage_new_music_weekly` without a person approving the write. The
-first unattended Friday run is the gate. If Codex automations cannot make that MCP write, use the
-same prompt with `codex exec` from a LaunchAgent on the mini, in `~/music-chat`, with no repository,
-shell, or GitHub access. Do not treat the fallback as configured until Jon sets it up.
+The first unattended Friday run is the gate: **New Music Weekly — YYYY-MM-DD** is on the phone's
+shelf by noon, and no separate "Five Apple Missed" playlist was staged. If the scheduled chat can't
+make the MCP write without approval, fall back to the same prompt with `codex exec` from a
+LaunchAgent on the mini, in `~/music-chat`, with no repository, shell, or GitHub access. Don't
+treat the fallback as configured until Jon sets it up.
 
 If the saved New Music week is more than six days old, staging returns an error. If no weekly batch
 exists by Saturday noon, the listening helper sends one iMessage: “New Music Weekly didn't run this
