@@ -5,3 +5,5 @@ Scoped briefs for off-arc work (defects, spin-offs, standalone fixes) that isn't
 
 This index lists live briefs only. Finished, retired, and parked briefs are in
 [archive/](archive/) (ADR-0005 D10); `DONE-LOG.md` records what shipped.
+
+- [New Music Weekly with the DJ](weekly-with-the-dj.md): the DJ per playlist on the phone, and the Weekly that runs itself.
