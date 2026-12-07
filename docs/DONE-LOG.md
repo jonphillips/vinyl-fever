@@ -1,5 +1,11 @@
 # Done log
 
+## 2026-12-07 — The DJ, Short or Long, per playlist (`effort/dj-long`)
+
+- **Result:** Added per-playlist Off, Short, and Long settings; migrated saved On values to Short; and made Long speak staged commentary.
+- **Verification:** Ran against c182c4b (pushed to origin/effort/dj-long). Passed: swift test --package-path VinylFeverNotes; xcodebuild -scheme VinylFeverMobile -destination generic/platform=iOS Simulator -skipMacroValidation build; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation test; swift test --package-path VinylFeverCore; swift test --package-path VinylFeverListening; xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation test. Failed: none. VinylFeverNotes: 104 tests; VinylFeverListening: 57 tests; VinylFeverCore: 355 tests; macOS: 106 tests; iPhone simulator: 213 tests; iOS simulator build passed.
+- **Owed:** dj-long's device gate, in [device-passes.md](device-passes.md).
+
 ## 2026-12-07 — Any playlist Jon made counts as a keep (`effort/kept-in-any-playlist`)
 
 - **Result:** A shared rule now counts every playlist Jon made except Vinyl Fever’s own and playlists labeled ignore or discovery-inbox. Phone progress and Catchup, Mac reviews, New Music outcomes, and the Weekly Catchup pool use it; the phone caches playlist tracks by modification date.

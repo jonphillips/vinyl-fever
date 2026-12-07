@@ -3,9 +3,9 @@
 Status: Ready
 Summary: Each playlist's DJ setting becomes Off, Short, or Long, in place of On and Off. Short says what the DJ says today: title, artist, and album. Long says that, then reads the song's commentary as staged, the same words the playlist row shows. It reads them as they are, with no "the chat says". The DJ stays off by default, and the default toggle, when on, means Short. Play during a Long announcement stops the talk and starts the song.
 
-Related: [M27 — The DJ](../milestones/M27-the-dj.md) (S1's player, Decision 3 as amended) ·
-[The Weekly with the DJ](archive/weekly-with-the-dj.md) (the per-playlist setting this extends) ·
-[Efforts index](README.md)
+Related: [M27 — The DJ](../../milestones/M27-the-dj.md) (S1's player, Decision 3 as amended) ·
+[The Weekly with the DJ](weekly-with-the-dj.md) (the per-playlist setting this extends) ·
+[Efforts index](../README.md)
 
 Branch `effort/dj-long`, from a fresh `main`. One PR, phone only. No change to synced data or file
 formats: the setting lives in the phone's local cache database, and the commentary is already in
