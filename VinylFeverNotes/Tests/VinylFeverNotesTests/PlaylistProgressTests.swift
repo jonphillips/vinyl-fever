@@ -3,6 +3,22 @@ import Testing
 @testable import VinylFeverNotes
 
 struct PlaylistProgressTests {
+  @Test func keptPlaylistRuleIncludesUnlabeledAndCuratedUserPlaylists() {
+    for role in [nil, PlaylistRole.keepers, .curated, .situational, .collection] as [PlaylistRole?] {
+      #expect(KeptPlaylistRule.counts(role: role, isJonsOwn: true, name: "Power Pop", vinylFeverNames: []))
+    }
+  }
+
+  @Test func keptPlaylistRuleExcludesReservedRolesNonUserAndLedgerPlaylists() {
+    for role in [PlaylistRole.vinylFever, .ignore, .discoveryInbox, .replay, .appleMix,
+      .auditioned, .followed, .tracked] {
+      #expect(!KeptPlaylistRule.counts(role: role, isJonsOwn: true, name: "Power Pop", vinylFeverNames: []))
+    }
+    #expect(!KeptPlaylistRule.counts(role: nil, isJonsOwn: false, name: "Power Pop", vinylFeverNames: []))
+    #expect(!KeptPlaylistRule.counts(role: .keepers, isJonsOwn: false, name: "Keepers", vinylFeverNames: []))
+    #expect(!KeptPlaylistRule.counts(role: nil, isJonsOwn: true, name: "Vinyl Fever Mix", vinylFeverNames: ["Vinyl Fever Mix"]))
+  }
+
   @Test func sharedSongKeyHandlesAppleMusicPunctuationVariants() {
     let pairs = [
       ("You’re Not the One", "You're Not the One"),

@@ -137,9 +137,19 @@ struct LibraryMCPServerTests {
     let root = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
     let snapshotURL = root.appending(path: "snapshot.json")
-    try LibrarySnapshotCodec.encode(s0Fixture()).write(to: snapshotURL)
     let tasteRoot = root.appending(path: "Taste Intelligence", directoryHint: .isDirectory)
     let recordedAt = Date(timeIntervalSince1970: 1_800_000_000.125)
+    var snapshot = s0Fixture(generatedAt: recordedAt)
+    snapshot.tracks.append(LibraryTrack(persistentID: "curated-song", name: "Song", artist: "Artist"))
+    snapshot.playlists = [LibraryPlaylist(persistentID: "curated", name: "Curated Keep", kind: .user,
+      members: ["curated-song"])]
+    try LibrarySnapshotCodec.encode(snapshot).write(to: snapshotURL)
+    let roles = PlaylistRoles(updatedAt: recordedAt, playlists: [
+      PlaylistRoleEntry(persistentID: "curated", name: "Curated Keep", role: .curated),
+    ])
+    let rolesURL = tasteRoot.appending(path: "playlist-roles.json")
+    try FileManager.default.createDirectory(at: tasteRoot, withIntermediateDirectories: true)
+    try PlaylistRolesCodec.encode(roles).write(to: rolesURL)
     let batch = RecommendationBatch(recordedAt: recordedAt, host: "Mac", playlist: "Power Pop",
       tracks: [RecommendationTrack(artist: "Artist", title: "Song", familiar: false,
         reasons: [], artistKnown: true, why: "The chorus opens up.", tag: "Bright bet")],
@@ -192,7 +202,7 @@ struct LibraryMCPServerTests {
     #expect(songs[0]["details"] == nil)
     #expect(songs[0]["section"] == nil)
     #expect(songs[0]["status"] as? String == "kept")
-    #expect(songs[0]["keptIn"] as? [String] == ["Keepers"])
+    #expect(songs[0]["keptIn"] as? [String] == ["Curated Keep", "Keepers"])
     let jonNotes = try #require(waiting[0]["jonNotes"] as? [String])
     #expect(jonNotes == ["I prefer bright hooks without a harsh edge."])
     #expect(!jonNotes.contains("Which vocal quality feels too soft?"))
@@ -225,7 +235,7 @@ struct LibraryMCPServerTests {
     #expect(refreshedCandidate["outcomeSource"] as? String == "mac")
     #expect(refreshedCandidate["snapshotTakenAt"] as? String != nil)
     #expect(refreshedCandidate["finishedAt"] as? String == reviewTimestamp.string(from: macOnlyFinish.at))
-    #expect(refreshedCandidate["kept"] as? Int == 0)
+    #expect(refreshedCandidate["kept"] as? Int == 1)
 
     let refused = await rawCall(server, id: 83, name: "record_playlist_review",
       arguments: #"{"host":"missing","recordedAt":"\#(identity)","text":"No batch."}"#)
@@ -459,7 +469,7 @@ struct LibraryMCPServerTests {
     #expect(tracks.contains("First Song"))
     #expect(tracks.contains("Second Song"))
     #expect(tracks.contains("\"position\":2"))
-    #expect(tracks.contains("\"recommended\":{\"count\":1,\"latestOutcome\":\"pending\",\"latestRecordedAt\":\"2023-11-14T22:12:20Z\"}"))
+    #expect(tracks.contains("\"recommended\":{\"count\":1,\"latestOutcome\":\"kept\",\"latestRecordedAt\":\"2023-11-14T22:12:20Z\"}"))
     #expect(!tracks.contains("private-id"))
     let checked = try #require(await call(server, id: 3, name: "check_tracks", arguments: #"{"tracks":[{"artist":"The Records","title":"First Song"}]}"#))
     #expect(checked.contains("\"playlists\":{}"))
@@ -1173,6 +1183,8 @@ struct LibraryMCPServerTests {
       lastModifiedDate: weekDate, fetchedAt: weekDate, host: "Mini", tracks: [
         TrackedPlaylistTrack(catalogID: "catchup-1", title: "Pool Song", artist: "Pool Artist",
           releaseDate: "2026-11-20"),
+        TrackedPlaylistTrack(catalogID: "catchup-2", title: "Dinner Party Keep", artist: "Library Artist",
+          releaseDate: "2026-11-20"),
       ])
     try TrackedPlaylistExposureCodec.encode(trackedSnapshot).write(to: tracked.appending(path: "mini.jsonl"))
     let recommendations = tasteRoot.appending(path: "recommendations", directoryHint: .isDirectory)
@@ -1184,7 +1196,11 @@ struct LibraryMCPServerTests {
         RecommendationTrack(artist: "Other Artist", title: "Another Song", familiar: false, reasons: [], artistKnown: false, picked: true),
       ], batchDate: weekDate)
     try RecommendationLedgerCodec.encode(priorPicks).write(to: recommendations.appending(path: "picks.jsonl"))
-    let (server, _) = try makeServer(snapshot: LibrarySnapshot(generatedAt: now, tracks: []), inbox: inbox,
+    let snapshot = LibrarySnapshot(generatedAt: now,
+      tracks: [LibraryTrack(persistentID: "dinner-party-keep", name: "Dinner Party Keep", artist: "Library Artist")],
+      playlists: [LibraryPlaylist(persistentID: "dinner-party", name: "Dinner Party", kind: .user,
+        members: ["dinner-party-keep"])])
+    let (server, _) = try makeServer(snapshot: snapshot, inbox: inbox,
       tasteRootURL: tasteRoot, now: { now })
 
     let context = try #require(await resultJSON(server, id: 101, name: "new_music_weekly_context", arguments: "{}") as? [String: Any])
@@ -1198,6 +1214,7 @@ struct LibraryMCPServerTests {
     #expect(contextTracks[0]["familiar"] as? Bool == false)
     let pool = try #require(context["catchupPool"] as? [[String: Any]])
     #expect(pool.count == 1)
+    #expect(pool.first?["title"] as? String == "Pool Song")
     #expect(Set(try #require(pool.first).keys) == ["artist", "title", "year", "releaseDate", "sources"])
     #expect(pool.first?["title"] as? String == "Pool Song")
     #expect(pool.first?["sources"] as? [String] == ["Antidote"])

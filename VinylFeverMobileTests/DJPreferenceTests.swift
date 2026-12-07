@@ -42,7 +42,11 @@ struct DJPreferenceTests {
     let database = try DatabaseQueue()
     var v3 = DatabaseMigrator()
     for migration in ["v1 shelf cache", "v2 catchup cache", "v3 catchup marks"] {
-      v3.registerMigration(migration) { _ in }
+      v3.registerMigration(migration) { db in
+        if migration == "v1 shelf cache" {
+          try db.execute(sql: "CREATE TABLE cachedLibraryPlaylist (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL)")
+        }
+      }
     }
     try v3.migrate(database)
 
@@ -61,7 +65,11 @@ struct DJPreferenceTests {
     let database = try DatabaseQueue(path: path)
     var v3 = DatabaseMigrator()
     for migration in ["v1 shelf cache", "v2 catchup cache", "v3 catchup marks"] {
-      v3.registerMigration(migration) { _ in }
+      v3.registerMigration(migration) { db in
+        if migration == "v1 shelf cache" {
+          try db.execute(sql: "CREATE TABLE cachedLibraryPlaylist (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL)")
+        }
+      }
     }
     try v3.migrate(database)
     try database.close()

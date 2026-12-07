@@ -322,6 +322,11 @@ private actor LibraryMCPContext {
       .appending(path: "Taste Intelligence", directoryHint: .isDirectory)
   }
 
+  func vinylFeverPlaylistNames() throws -> Set<String> {
+    try RecommendationLedgerCodec.playlistNames(inFolder:
+      tasteRootURL.appending(path: "recommendations", directoryHint: .isDirectory))
+  }
+
   func playlistData() throws -> (LibrarySnapshot, PlaylistRoles, PlaylistIndex, Date, ArtistIdentity) {
     let (libraryIndex, generatedAt) = try index()
     let snapshotModified = cachedModifiedAt
@@ -503,7 +508,8 @@ private actor LibraryMCPContext {
     let (_, log) = try tasteCoverage(exposure: exposure, now: at, snapshotAt: generatedAt)
     let finishedAt = undo ? nil : (try finishedNewMusicWeeks())[week.lastModifiedDate]
     let result = TasteIntelligence.keptAndPassed(weeks: [week], snapshot: snapshot, roles: roles,
-      log: log, now: at, finishedAtByWeek: finishedAt.map { [week.lastModifiedDate: $0] } ?? [:])[0]
+      log: log, now: at, finishedAtByWeek: finishedAt.map { [week.lastModifiedDate: $0] } ?? [:],
+      vinylFeverNames: try vinylFeverPlaylistNames())[0]
     let awaiting = result.awaitingSnapshot == true
     if awaiting { requestSnapshotRefresh() }
     return MCPFinishedNewMusicWeek(recorded: recorded, finishedAt: finishedAt,
@@ -606,9 +612,10 @@ private actor LibraryMCPContext {
   private func playlistReviewProgresses(for playlists: [PlaylistShelfPlaylist], at: Date) throws -> [String: PlaylistProgressResult] {
     let (snapshot, roles, _, _, _) = try playlistData()
     let tracksByID = Dictionary(uniqueKeysWithValues: snapshot.tracks.map { ($0.persistentID, $0) })
+    let vinylFeverNames = try vinylFeverPlaylistNames()
     let keepers = PlaylistRoleMatcher.resolve(snapshot: snapshot, roles: roles).compactMap { row -> PlaylistKeeperTracks? in
-      guard row.role == .keepers || (row.role == nil && (row.playlist.name == "Vinyl Fever Keepers" ||
-        row.playlist.name.range(of: SelectionPlaylistName.pattern, options: .regularExpression) != nil)) else { return nil }
+      guard KeptPlaylistRule.counts(role: row.role, isJonsOwn: row.playlist.kind == .user,
+        name: row.playlist.name, vinylFeverNames: vinylFeverNames) else { return nil }
       return PlaylistKeeperTracks(name: row.playlist.name, tracks: row.playlist.members.compactMap { id in
         if let track = tracksByID[id] { return PlaylistTrackIdentity(title: track.name, artist: track.artist) }
         if let track = snapshot.outsideTracks[id] { return PlaylistTrackIdentity(title: track.name, artist: track.artist) }
@@ -791,8 +798,10 @@ private actor LibraryMCPContext {
       ListeningTextNormalizer.trackKey(artist: $0.item.artist, title: $0.item.title)
     }) ?? [])
     let trackByID = Dictionary(snapshot.tracks.map { ($0.persistentID, $0) }, uniquingKeysWith: { first, _ in first })
+    let vinylFeverNames = try vinylFeverPlaylistNames()
     let keeperKeys = Set(PlaylistRoleMatcher.resolve(snapshot: snapshot, roles: roles)
-      .filter { $0.role == .keepers }.flatMap { row in
+      .filter { row in KeptPlaylistRule.counts(role: row.role, isJonsOwn: row.playlist.kind == .user,
+        name: row.playlist.name, vinylFeverNames: vinylFeverNames) }.flatMap { row in
         row.playlist.members.compactMap { id -> String? in
           guard let track = trackByID[id] ?? snapshot.outsideTracks[id].map({ LibraryTrack(persistentID: id, name: $0.name, artist: $0.artist) })
           else { return nil }
@@ -1057,7 +1066,7 @@ private actor LibraryMCPContext {
     }
     let outcomes = TasteIntelligence.recommendationOutcomes(ledger: ledger, weeks: weeks,
       snapshot: snapshot, roles: roles, log: log, now: now, limit: limit,
-      finishedAtByWeek: try finishedNewMusicWeeks())
+      finishedAtByWeek: try finishedNewMusicWeeks(), vinylFeverNames: try vinylFeverPlaylistNames())
     return (outcomes, coverage)
   }
 
@@ -1508,8 +1517,10 @@ public enum LibraryMCPServer {
         let weeks = exposure.records.compactMap { record -> NewMusicWeek? in if case let .week(value) = record { value } else { nil } }
         let (coverage, log) = try await context.tasteCoverage(exposure: exposure, now: instant, snapshotAt: generatedAt)
         let finished = try await context.finishedNewMusicWeeks()
+    let vinylFeverNames = try await context.vinylFeverPlaylistNames()
         let results = TasteIntelligence.keptAndPassed(weeks: weeks, snapshot: snapshot,
-          roles: roles, log: log, now: instant, limit: payload.weeks ?? 8, finishedAtByWeek: finished)
+      roles: roles, log: log, now: instant, limit: payload.weeks ?? 8, finishedAtByWeek: finished,
+      vinylFeverNames: vinylFeverNames)
         return .json(MCPKeptAndPassed(weeks: results, coverage: coverage))
       },
       MCPTool(name: "new_music_weekly_context", description: "Read the latest New Music week, its familiarity and release bands, eligible unheard Catchup extras, and whether the week is already staged.", inputSchema: weeklyContextSchema, annotations: readOnly) { _ in
@@ -1666,11 +1677,14 @@ public enum LibraryMCPServer {
       }
       let (coverage, log) = try await context.tasteCoverage(exposure: exposure, now: instant, snapshotAt: generatedAt)
       let finished = try await context.finishedNewMusicWeeks()
+      let vinylFeverNames = try await context.vinylFeverPlaylistNames()
       let classified = TasteIntelligence.keptAndPassed(weeks: weeks, snapshot: snapshot, roles: roles,
-        log: log, now: instant, limit: max(1, weeks.count), finishedAtByWeek: finished)
+        log: log, now: instant, limit: max(1, weeks.count), finishedAtByWeek: finished,
+        vinylFeverNames: vinylFeverNames)
       let ledger = (try? await context.recommendationLedger()) ?? RecommendationLedgerReadResult(batches: [], skippedLines: 0)
       let outcomes = TasteIntelligence.recommendationOutcomes(ledger: ledger, weeks: weeks, snapshot: snapshot,
-        roles: roles, log: log, now: instant, limit: max(1, min(ledger.batches.count, 50)), finishedAtByWeek: finished)
+        roles: roles, log: log, now: instant, limit: max(1, min(ledger.batches.count, 50)),
+        finishedAtByWeek: finished, vinylFeverNames: vinylFeverNames)
       let baselines = TasteIntelligence.baselines(weeks: classified, snapshot: snapshot, ledger: ledger,
         outcomes: outcomes, curation: await context.curationChanges())
       return .json(MCPBaselines(baselines: baselines, coverage: coverage))

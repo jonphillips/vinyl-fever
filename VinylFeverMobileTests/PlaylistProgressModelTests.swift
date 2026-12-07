@@ -5,6 +5,56 @@ import VinylFeverNotes
 @testable import VinylFeverMobile
 
 struct PlaylistProgressModelTests {
+  @Test @MainActor
+  func unlabeledUserPlaylistCountsAsKept() async {
+    let playlist = fixture()
+    let model = withDependencies({ dependencies in
+      dependencies.date.now = date(101)
+      dependencies.keepLibraryClient.isAuthorized = { true }
+      dependencies.keepLibraryClient.libraryPlaylists = {
+        [KeepLibraryPlaylist(id: "power-pop", name: "Power Pop", isJonsOwn: true)]
+      }
+      dependencies.keepLibraryClient.readRoles = { nil }
+      dependencies.keepLibraryClient.keptTrackKeys = { playlists in
+        guard playlists.map(\.name) == ["Power Pop"] else { return [:] }
+        return [ListeningTrackKey.make(artist: "Artist", title: "Kept"): ["Power Pop"]]
+      }
+      dependencies.playlistTasteNotesClient.read = { emptyNotes() }
+      dependencies.playlistListeningLogClient.read = { _, _ in [] }
+    }) { PlaylistProgressModel() }
+
+    await model.refresh([playlist])
+
+    #expect(model.results[playlist.id]?.songs["kept"] == .kept(in: ["Power Pop"]))
+  }
+
+  @Test @MainActor
+  func nonEditableAndLedgerNamedPlaylistsDoNotCountAsKept() async {
+    let staged = fixture()
+    var batch = staged.batch
+    batch.playlist = "Power Pop"
+    let playlist = PlaylistShelfPlaylist(id: staged.id, batch: batch, stagedDate: staged.stagedDate,
+      songCount: staged.songCount, newSongCount: staged.newSongCount, songs: staged.songs)
+    let model = withDependencies({ dependencies in
+      dependencies.date.now = date(101)
+      dependencies.keepLibraryClient.isAuthorized = { true }
+      dependencies.keepLibraryClient.libraryPlaylists = {
+        [KeepLibraryPlaylist(id: "smart", name: "Smart Mix", isJonsOwn: false),
+         KeepLibraryPlaylist(id: "power-pop", name: "Power Pop", isJonsOwn: true)]
+      }
+      dependencies.keepLibraryClient.readRoles = { try roles() }
+      dependencies.keepLibraryClient.keptTrackKeys = { playlists in
+        [ListeningTrackKey.make(artist: "Artist", title: "Kept"): Set(playlists.map(\.name))]
+      }
+      dependencies.playlistTasteNotesClient.read = { emptyNotes() }
+      dependencies.playlistListeningLogClient.read = { _, _ in [play("Kept", end: 101)] }
+    }) { PlaylistProgressModel() }
+
+    await model.refresh([playlist])
+
+    #expect(model.results[playlist.id]?.songs["kept"] == .passed(withFeedback: false))
+  }
+
   @Test
   func listeningLogReaderLoadsEligiblePollerMonths() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -33,10 +83,12 @@ struct PlaylistProgressModelTests {
       dependencies.date.now = date(101)
       dependencies.keepLibraryClient.isAuthorized = { true }
       dependencies.keepLibraryClient.libraryPlaylists = {
-        [KeepLibraryPlaylist(id: "keepers", name: "Vinyl Fever Keepers")]
+        [KeepLibraryPlaylist(id: "keepers", name: "Vinyl Fever Keepers", isJonsOwn: true)]
       }
       dependencies.keepLibraryClient.readRoles = { try roles() }
-      dependencies.keepLibraryClient.tracks = { _ in [KeepLibraryTrack(title: "Kept", artist: "Artist")] }
+      dependencies.keepLibraryClient.keptTrackKeys = { _ in
+        [ListeningTrackKey.make(artist: "Artist", title: "Kept"): ["Vinyl Fever Keepers"]]
+      }
       dependencies.playlistTasteNotesClient.read = { emptyNotes() }
       dependencies.playlistListeningLogClient.read = { _, _ in [play("Played", end: 101)] }
     }) { PlaylistProgressModel() }
@@ -60,10 +112,10 @@ struct PlaylistProgressModelTests {
       dependencies.date.now = date(101)
       dependencies.keepLibraryClient.isAuthorized = { true }
       dependencies.keepLibraryClient.libraryPlaylists = {
-        [KeepLibraryPlaylist(id: "keepers", name: "Vinyl Fever Keepers")]
+        [KeepLibraryPlaylist(id: "keepers", name: "Vinyl Fever Keepers", isJonsOwn: true)]
       }
       dependencies.keepLibraryClient.readRoles = { try roles() }
-      dependencies.keepLibraryClient.tracks = { _ in try await trackReads.read() }
+      dependencies.keepLibraryClient.keptTrackKeys = { _ in try await trackReads.read() }
       dependencies.playlistTasteNotesClient.read = { emptyNotes() }
       dependencies.playlistListeningLogClient.read = { _, _ in [] }
     }) { PlaylistProgressModel() }
@@ -87,10 +139,10 @@ struct PlaylistProgressModelTests {
       dependencies.date.now = date(101)
       dependencies.keepLibraryClient.isAuthorized = { true }
       dependencies.keepLibraryClient.libraryPlaylists = {
-        [KeepLibraryPlaylist(id: "keepers", name: "Vinyl Fever Keepers")]
+        [KeepLibraryPlaylist(id: "keepers", name: "Vinyl Fever Keepers", isJonsOwn: true)]
       }
       dependencies.keepLibraryClient.readRoles = { try roles() }
-      dependencies.keepLibraryClient.tracks = { _ in [] }
+      dependencies.keepLibraryClient.keptTrackKeys = { _ in [:] }
       dependencies.playlistTasteNotesClient.read = { emptyNotes() }
       dependencies.playlistListeningLogClient.read = { _, _ in [] }
     }) { PlaylistProgressModel() }
@@ -130,10 +182,10 @@ struct PlaylistProgressModelTests {
       dependencies.date.now = date(101)
       dependencies.keepLibraryClient.isAuthorized = { true }
       dependencies.keepLibraryClient.libraryPlaylists = {
-        [KeepLibraryPlaylist(id: "keepers", name: "Vinyl Fever Keepers")]
+        [KeepLibraryPlaylist(id: "keepers", name: "Vinyl Fever Keepers", isJonsOwn: true)]
       }
       dependencies.keepLibraryClient.readRoles = { try roles() }
-      dependencies.keepLibraryClient.tracks = { _ in throw CocoaError(.fileReadUnknown) }
+      dependencies.keepLibraryClient.keptTrackKeys = { _ in throw CocoaError(.fileReadUnknown) }
     }) { PlaylistProgressModel() }
     await failedKeepers.refresh([playlist])
     #expect(!failedKeepers.isAvailable)
@@ -144,6 +196,7 @@ struct PlaylistProgressModelTests {
       dependencies.keepLibraryClient.isAuthorized = { true }
       dependencies.keepLibraryClient.libraryPlaylists = { [] }
       dependencies.keepLibraryClient.readRoles = { try roles() }
+      dependencies.keepLibraryClient.keptTrackKeys = { _ in [:] }
       dependencies.playlistTasteNotesClient.read = { emptyNotes() }
       dependencies.playlistListeningLogClient.read = { _, _ in throw CocoaError(.fileReadUnknown) }
     }) { PlaylistProgressModel() }
@@ -167,6 +220,7 @@ struct PlaylistProgressModelTests {
       dependencies.keepLibraryClient.isAuthorized = { true }
       dependencies.keepLibraryClient.libraryPlaylists = { [] }
       dependencies.keepLibraryClient.readRoles = { try roles() }
+      dependencies.keepLibraryClient.keptTrackKeys = { _ in [:] }
       dependencies.playlistTasteNotesClient.read = { emptyNotes() }
       dependencies.playlistListeningLogClient.read = { oldest, now in
         try PlaylistListeningLogReader.read(folder: root, from: oldest, now: now)
@@ -213,8 +267,8 @@ private actor ProgressTrackReadSwitch {
   private var shouldFail = false
   func fail() { shouldFail = true }
   func succeed() { shouldFail = false }
-  func read() throws -> [KeepLibraryTrack] {
+  func read() throws -> [String: Set<String>] {
     if shouldFail { throw NSError(domain: "Music", code: 503, userInfo: [NSLocalizedDescriptionKey: "Unavailable"]) }
-    return [KeepLibraryTrack(title: "Kept", artist: "Artist")]
+    return [ListeningTrackKey.make(artist: "Artist", title: "Kept"): ["Vinyl Fever Keepers"]]
   }
 }

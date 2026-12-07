@@ -7,11 +7,18 @@ import VinylFeverNotes
 struct KeepLibraryPlaylist: Equatable, Sendable, Identifiable {
   var id: String
   var name: String
+  var isJonsOwn: Bool = false
+  var lastModifiedDate: Date? = nil
 }
 
 struct KeepLibraryTrack: Equatable, Sendable {
   var title: String
   var artist: String
+}
+
+struct KeepLibraryTracksReadError: Error {
+  var playlistID: String
+  var underlying: Error
 }
 
 @DependencyClient
@@ -21,6 +28,7 @@ struct KeepLibraryClient {
   var libraryPlaylists: @Sendable () async throws -> [KeepLibraryPlaylist]
   var editablePlaylists: @Sendable () async throws -> [KeepLibraryPlaylist]
   var tracks: @Sendable (String) async throws -> [KeepLibraryTrack]
+  var keptTrackKeys: @Sendable ([KeepLibraryPlaylist]) async throws -> [String: Set<String>]
   var append: @Sendable (String, PlaylistSongReference) async throws -> Void
 }
 
@@ -29,7 +37,11 @@ extension KeepLibraryClient: TestDependencyKey {
 }
 
 private enum KeepLibraryClientKey: DependencyKey {
-  static let liveValue = KeepLibraryClient(
+  static let liveValue: KeepLibraryClient = {
+    let trackCache = KeepLibraryTrackCache { playlistID in
+      try await Self.readTracks(playlistID)
+    }
+    return KeepLibraryClient(
     isAuthorized: { MusicAuthorization.currentStatus == .authorized },
     readRoles: {
       try await Task.detached { try PlaylistRolesFolderReader.read() }.value
@@ -39,7 +51,11 @@ private enum KeepLibraryClientKey: DependencyKey {
       var playlists: [KeepLibraryPlaylist] = []
       while let page = next {
         let response = try await Self.getPage(path: page)
-        playlists += response.data.map { KeepLibraryPlaylist(id: $0.id, name: $0.attributes.name) }
+        playlists += response.data.map { playlist in
+          KeepLibraryPlaylist(id: playlist.id, name: playlist.attributes.name,
+            isJonsOwn: playlist.attributes.canEdit == true,
+            lastModifiedDate: playlist.attributes.lastModifiedDate)
+        }
         next = response.next
       }
       return playlists
@@ -51,30 +67,35 @@ private enum KeepLibraryClientKey: DependencyKey {
         let response = try await Self.getPage(path: page)
         playlists += response.data.compactMap { playlist in
           guard playlist.attributes.canEdit == true else { return nil }
-          return KeepLibraryPlaylist(id: playlist.id, name: playlist.attributes.name)
+          return KeepLibraryPlaylist(id: playlist.id, name: playlist.attributes.name,
+            isJonsOwn: true, lastModifiedDate: playlist.attributes.lastModifiedDate)
         }
         next = response.next
       }
       return playlists
     },
-    tracks: { playlistID in
-      var next: String? = "/v1/me/library/playlists/\(playlistID)/tracks"
-      var tracks: [KeepLibraryTrack] = []
-      while let page = next {
-        let response = try await Self.getTrackPage(path: page)
-        tracks += response.data.map { KeepLibraryTrack(title: $0.attributes.name, artist: $0.attributes.artistName) }
-        for id in response.skipped {
-          NSLog("Vinyl Fever skipped an unreadable track %@ in playlist %@", id, playlistID)
-        }
-        next = response.next
-      }
-      return tracks
-    },
+    tracks: { playlistID in try await Self.readTracks(playlistID) },
+    keptTrackKeys: { playlists in try await trackCache.keptTrackKeys(playlists) },
     append: { playlistID, song in
       let body = try AppleMusicPlaylistRequestEncoder.appendBody(songs: [song])
       _ = try await Self.request(path: "/v1/me/library/playlists/\(playlistID)/tracks", method: "POST", body: body)
     }
-  )
+    )
+  }()
+
+  private static func readTracks(_ playlistID: String) async throws -> [KeepLibraryTrack] {
+    var next: String? = "/v1/me/library/playlists/\(playlistID)/tracks"
+    var tracks: [KeepLibraryTrack] = []
+    while let page = next {
+      let response = try await getTrackPage(path: page)
+      tracks += response.data.map { KeepLibraryTrack(title: $0.attributes.name, artist: $0.attributes.artistName) }
+      for id in response.skipped {
+        NSLog("Vinyl Fever skipped an unreadable track %@ in playlist %@", id, playlistID)
+      }
+      next = response.next
+    }
+    return tracks
+  }
 
   private static func getPage(path: String) async throws -> KeepLibraryPages.PlaylistPage {
     guard let url = path.hasPrefix("https://") ? URL(string: path) : URL(string: "https://api.music.apple.com\(path)") else {
@@ -198,7 +219,26 @@ enum KeepLibraryPages {
   struct Playlist: Decodable, Sendable {
     var id: String
     var attributes: Attributes
-    struct Attributes: Decodable, Sendable { var name: String; var canEdit: Bool? }
+    struct Attributes: Decodable, Sendable {
+      var name: String
+      var canEdit: Bool?
+      var lastModifiedDate: Date?
+
+      enum CodingKeys: String, CodingKey { case name, canEdit, lastModifiedDate }
+
+      init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        name = try values.decode(String.self, forKey: .name)
+        canEdit = try values.decodeIfPresent(Bool.self, forKey: .canEdit)
+        if let value = try values.decodeIfPresent(String.self, forKey: .lastModifiedDate) {
+          let formatter = ISO8601DateFormatter()
+          formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+          lastModifiedDate = formatter.date(from: value) ?? ISO8601DateFormatter().date(from: value)
+        } else {
+          lastModifiedDate = nil
+        }
+      }
+    }
   }
 
   struct PlaylistPage: Sendable {
@@ -249,6 +289,66 @@ enum KeepLibraryPages {
   }
 
   private enum CodingKeys: String, CodingKey { case data, next }
+}
+
+actor KeepLibraryTrackCache {
+  private struct Entry {
+    var lastModifiedDate: Date?
+    var tracks: [KeepLibraryTrack]
+  }
+
+  private let readTracks: @Sendable (String) async throws -> [KeepLibraryTrack]
+  private var entries: [String: Entry] = [:]
+
+  init(readTracks: @escaping @Sendable (String) async throws -> [KeepLibraryTrack]) {
+    self.readTracks = readTracks
+  }
+
+  func keptTrackKeys(_ playlists: [KeepLibraryPlaylist]) async throws -> [String: Set<String>] {
+    let changed = playlists.filter { playlist in
+      guard let modified = playlist.lastModifiedDate,
+        let entry = entries[playlist.id], entry.lastModifiedDate == modified else { return true }
+      return false
+    }
+    let reader = readTracks
+    let updates = try await withThrowingTaskGroup(of: (KeepLibraryPlaylist, [KeepLibraryTrack]).self) { group in
+      var pending = changed.makeIterator()
+      for _ in 0..<4 {
+        guard let playlist = pending.next() else { break }
+        group.addTask {
+          do { return (playlist, try await reader(playlist.id)) }
+          catch is CancellationError { throw CancellationError() }
+          catch { throw KeepLibraryTracksReadError(playlistID: playlist.id, underlying: error) }
+        }
+      }
+      var values: [(KeepLibraryPlaylist, [KeepLibraryTrack])] = []
+      for try await value in group {
+        values.append(value)
+        if let playlist = pending.next() {
+          group.addTask {
+            do { return (playlist, try await reader(playlist.id)) }
+            catch is CancellationError { throw CancellationError() }
+            catch { throw KeepLibraryTracksReadError(playlistID: playlist.id, underlying: error) }
+          }
+        }
+      }
+      return values
+    }
+    for (playlist, tracks) in updates {
+      entries[playlist.id] = Entry(lastModifiedDate: playlist.lastModifiedDate, tracks: tracks)
+    }
+
+    var result: [String: Set<String>] = [:]
+    for playlist in playlists {
+      guard playlist.isJonsOwn,
+        let tracks = entries[playlist.id]?.tracks else { continue }
+      for track in tracks {
+        let key = ListeningTrackKey.make(artist: track.artist, title: track.title)
+        result[key, default: []].insert(playlist.name)
+      }
+    }
+    return result
+  }
 }
 
 private struct KeepLibraryError: LocalizedError {

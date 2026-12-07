@@ -9,8 +9,8 @@ milestones are right, and this guide needs fixing.*
 
 ## The short version
 
-- **Keep a song by filing it.** Add it to a `keepers` playlist: the Selections playlist for its
-  release year, or Vinyl Fever Keepers. That's the whole keep signal. There's no button to press
+- **Keep a song by filing it.** Add it to any playlist you made. Vinyl Fever's own playlists,
+  and playlists labeled `ignore` or `discovery-inbox`, don't count. There's no button to press
   and no note to leave.
 - **Pass by doing nothing.** If you play a song and don't file it within 14 days, it's a pass.
   A skip counts as playing it.
@@ -24,7 +24,7 @@ milestones are right, and this guide needs fixing.*
 | You do | Vinyl Fever sees it through | It means |
 | --- | --- | --- |
 | Start a song, even for a few seconds, or let autoplay start it | the listening log (hourly, from Apple's recently played) | heard |
-| Add a song to a `keepers` playlist | the library snapshot and the curation log | kept |
+| Add a song to any playlist you made, except Vinyl Fever's own or one labeled `ignore` or `discovery-inbox` | the library snapshot and the curation log | kept |
 | Play a song and not file it within 14 days | the log and the snapshot together | passed |
 | Never start a song | nothing | unheard: it counts neither way |
 | Leave a Music Feedback note, or tell the chat something | the notes in `Taste Intelligence/` | your reasons, word for word |
@@ -73,15 +73,16 @@ When you ask the chat for recommendations, it stages a playlist, and you create 
 Fever. Vinyl Fever records which songs were new to you at that moment (M18 S1's ledger).
 
 1. **Listen within 14 days.** Start every song, and skip freely.
-2. **Keep:** add the song to **Vinyl Fever Keepers**. If it also belongs in the Selections
-   playlist for its release year, add it there too. Both count as kept. Selections exist from
-   2020 on, so older finds go only in Vinyl Fever Keepers.
+2. **Keep:** add the song to any playlist you made, such as **Vinyl Fever Keepers**, the
+   Selections playlist for its release year, or Power Pop. Vinyl Fever's own playlists and
+   playlists labeled `ignore` or `discovery-inbox` don't count.
 3. **Don't keep:** leave it alone. A song you played and didn't file is a pass.
 4. **Feedback goes on the misses.** For a song you didn't like, say why in a sentence if you
    know: "too slick", "the vocals grate", "this is the AOR I keep passing on". A keep needs no
    note. Its filing says it. The chat learns most from what separates a pass from a keep.
 5. **When you're done, delete the playlist if you like.** Nothing depends on it after staging.
-   The ledger has the list, and kept means filed in a `keepers` playlist.
+   The ledger has the list, and kept means filed in any playlist you made that counts under the
+   rule above.
 6. **Telling the chat directly works too.** "Note that I passed on X because …" is recorded word
    for word, the same as a Music Feedback note.
 
@@ -119,7 +120,9 @@ the tempo or the vocals?". At the start of a taste conversation, it asks at most
   song's 14-day window.
 - **A new playlist needs a role.** If you make a playlist you choose songs into, label it in
   **Settings → Taste → Playlist Roles…** (`keepers`, `curated`, `situational`, and so on).
-  Unlabeled playlists still count as "you know this song", but only `keepers` count as kept.
+  Any playlist you made counts as kept by default, including an unlabeled playlist. Mark one
+  `ignore` if it should not count; `discovery-inbox` is also excluded because Shazam adds songs
+  there. Vinyl Fever's own playlists never count.
 - **After installing a new Vinyl Fever, refresh the Vinyl Fever tools** in ChatGPT and Codex, or
   start a new thread. Open threads keep the old tool list, and a Codex session can keep running
   an old copy of the connector. Ask the chat which tools it has (or, once M16 S4 ships, which
