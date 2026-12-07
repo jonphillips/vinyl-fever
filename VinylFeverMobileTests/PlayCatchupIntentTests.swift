@@ -135,16 +135,18 @@ struct PlayCatchupIntentTests {
   @Test @MainActor
   func intentUsesTheDJPlayerWhenEnabled() async throws {
     let database = try MobileDatabase.openInMemory()
-    try DJPreferenceStore.set(.on, for: .catchup, in: database)
+    try DJPreferenceStore.set(.short, for: .catchup, in: database)
     var playedIDs: [String] = []
     var route: PlaybackRoute?
     let message = await withDependencies({ dependencies in
       dependencies.defaultDatabase = database
       dependencies.playlistMusicClient.isAuthorized = { true }
       dependencies.playlistMusicClient.catalogSongsByIDs = { ids in try ids.map { try song($0, playable: true) } }
-      dependencies.playlistMusicClient.playSongs = { songs, _, routeValue in
+      dependencies.playlistMusicClient.playSongs = { songs, _, routeValue, script in
         playedIDs = songs.map { $0.id.rawValue }
         route = routeValue
+        #expect(script?.length == .short)
+        #expect(script?.lines.map(\.title) == songs.map(\.title))
       }
       dependencies.playlistMusicClient.startSong = { _, _ in Issue.record("DJ Catchup should replace its queue in one operation") }
       dependencies.playlistMusicClient.appendSongs = { _ in Issue.record("DJ Catchup must not append to Music's queue") }

@@ -7,6 +7,15 @@ struct DJAnnouncementTests {
       == "Song, by Artist, from the 1998 album Record.")
   }
 
+  @Test func appendsCommentaryWithoutLeavingTrailingSpace() {
+    #expect(DJAnnouncement.text(title: "Song", artist: "Artist", album: "Record", releaseYear: 1998,
+      commentary: "The bridge opens up.") == "Song, by Artist, from the 1998 album Record. The bridge opens up.")
+    #expect(DJAnnouncement.text(title: "Song", artist: "Artist", album: nil, releaseYear: nil,
+      commentary: nil) == "Song, by Artist.")
+    #expect(DJAnnouncement.text(title: "Song", artist: "Artist", album: nil, releaseYear: nil,
+      commentary: "  \n ") == "Song, by Artist.")
+  }
+
   @Test func omitsMissingOrMatchingAlbum() {
     #expect(DJAnnouncement.text(title: "Song", artist: "Artist", album: nil, releaseYear: 2000)
       == "Song, by Artist.")

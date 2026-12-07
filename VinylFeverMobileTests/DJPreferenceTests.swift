@@ -8,8 +8,13 @@ struct DJPreferenceTests {
   @Test(arguments: [false, true])
   func preferencesResolveAgainstTheShelfDefault(defaultEnabled: Bool) {
     #expect(DJPreference.asDefault.route(defaultEnabled: defaultEnabled) == (defaultEnabled ? .vinylFever : .music))
-    #expect(DJPreference.on.route(defaultEnabled: defaultEnabled) == .vinylFever)
     #expect(DJPreference.off.route(defaultEnabled: defaultEnabled) == .music)
+    #expect(DJPreference.short.route(defaultEnabled: defaultEnabled) == .vinylFever)
+    #expect(DJPreference.long.route(defaultEnabled: defaultEnabled) == .vinylFever)
+    #expect(DJPreference.asDefault.length(defaultEnabled: defaultEnabled) == (defaultEnabled ? .short : nil))
+    #expect(DJPreference.off.length(defaultEnabled: defaultEnabled) == nil)
+    #expect(DJPreference.short.length(defaultEnabled: defaultEnabled) == .short)
+    #expect(DJPreference.long.length(defaultEnabled: defaultEnabled) == .long)
   }
 
   @Test
@@ -54,6 +59,23 @@ struct DJPreferenceTests {
 
     let columns = try database.read { try Row.fetchAll($0, sql: "PRAGMA table_info(djPreference)") }
     #expect(columns.map { $0["name"] as String } == ["key", "preference"])
+  }
+
+  @Test
+  func v6MigrationChangesStoredOnToShort() throws {
+    let database = try DatabaseQueue()
+    var v5 = DatabaseMigrator()
+    for migration in ["v1 shelf cache", "v2 catchup cache", "v3 catchup marks", "v4 dj preferences",
+      "v5 library playlist metadata"] {
+      v5.registerMigration(migration) { _ in }
+    }
+    try v5.migrate(database)
+    try database.write { db in
+      try db.execute(sql: "CREATE TABLE djPreference (key TEXT PRIMARY KEY NOT NULL, preference TEXT NOT NULL)")
+      try db.execute(sql: "INSERT INTO djPreference (key, preference) VALUES ('playlist:old', 'on')")
+    }
+    try MobileDatabase.migrate(database)
+    #expect(try DJPreferenceStore.preference(for: .playlist("old"), in: database) == .short)
   }
 
   @Test

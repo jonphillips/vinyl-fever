@@ -215,6 +215,9 @@ enum MobileDatabase {
       try #sql("ALTER TABLE \"cachedLibraryPlaylist\" ADD COLUMN \"isJonsOwn\" INTEGER NOT NULL DEFAULT 0").execute(db)
       try #sql("ALTER TABLE \"cachedLibraryPlaylist\" ADD COLUMN \"lastModifiedDate\" REAL").execute(db)
     }
+    migrator.registerMigration("v6 dj lengths") { db in
+      try #sql("UPDATE \"djPreference\" SET \"preference\" = 'short' WHERE \"preference\" = 'on'").execute(db)
+    }
     guard try !database.read({ try migrator.hasBeenSuperseded($0) }) else {
       throw MobileDatabaseError.olderBuild
     }

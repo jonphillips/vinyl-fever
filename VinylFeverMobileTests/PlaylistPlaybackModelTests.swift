@@ -7,8 +7,8 @@ import VinylFeverNotes
 
 struct PlaylistPlaybackModelTests {
   @Test @MainActor
-  func DJOnPlaylistOverridesDefaultOff() async throws {
-    #expect(try await playbackRoute(preference: .on, defaultEnabled: false) == .vinylFever)
+  func DJShortPlaylistOverridesDefaultOff() async throws {
+    #expect(try await playbackRoute(preference: .short, defaultEnabled: false) == .vinylFever)
   }
 
   @Test @MainActor
@@ -568,7 +568,7 @@ struct PlaylistPlaybackModelTests {
       dependencies.playlistMusicClient.librarySongs = { title in
         [try song(title, "Artist", id: "i.\(title)")]
       }
-      dependencies.playlistMusicClient.playSongs = { songs, _, _ in
+      dependencies.playlistMusicClient.playSongs = { songs, _, _, _ in
         queuedIDs = songs.map { $0.id.rawValue }
       }
     }) {
@@ -605,7 +605,7 @@ struct PlaylistPlaybackModelTests {
         catalogSearches += 1
         return []
       }
-      dependencies.playlistMusicClient.playPlaylist = { _, entry, _ in playedEntry = entry.title }
+      dependencies.playlistMusicClient.playPlaylist = { _, entry, _, _ in playedEntry = entry.title }
     }) {
       let model = PlaylistPlaybackModel()
       let shelf = stagedPlaylist(name: "Staged", tracks: musicSongs.enumerated().map {
@@ -630,7 +630,7 @@ struct PlaylistPlaybackModelTests {
       dependencies.playlistMusicClient.isAuthorized = { true }
       dependencies.playlistMusicClient.playlists = { [] }
       dependencies.playlistMusicClient.librarySongs = { title in [try song(title, "Artist", id: "i.\(title)")] }
-      dependencies.playlistMusicClient.playSongs = { songs, startingSong, _ in
+      dependencies.playlistMusicClient.playSongs = { songs, startingSong, _, _ in
         queuedIDs = songs.map { $0.id.rawValue }
         startingID = startingSong.id.rawValue
       }
@@ -651,6 +651,36 @@ struct PlaylistPlaybackModelTests {
   }
 
   @Test @MainActor
+  func longPlaylistPassesStagedCommentaryToTheDJ() async throws {
+    let database = try MobileDatabase.openInMemory()
+    let batch = RecommendationBatch(recordedAt: Date(timeIntervalSince1970: 1), host: "Test", playlist: "Long",
+      tracks: [RecommendationTrack(artist: "Artist", title: "Song", familiar: false, reasons: [],
+        artistKnown: true, story: "A staged story.")])
+    let playlist = PlaylistShelf.make(from: RecommendationLedgerReadResult(batches: [batch], skippedLines: 0),
+      now: Date(timeIntervalSince1970: 2), calendar: .current, timeZone: .current)[0]
+    try DJPreferenceStore.set(.long, for: DJPreferenceKey(playlist: playlist), in: database)
+    var script: DJScript?
+    await withDependencies({ dependencies in
+      dependencies.mobileCacheDatabase = database
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.playlistMusicClient.playlists = { [] }
+      dependencies.playlistMusicClient.librarySongs = { _ in [try song("Song", "Artist", id: "song")] }
+      dependencies.playlistMusicClient.playSongs = { _, _, route, value in
+        #expect(route == .vinylFever)
+        script = value
+      }
+    }) {
+      let model = PlaylistPlaybackModel()
+      await model.prepare(playlist)
+      await model.play(playlist.songs[0].id, defaultDJEnabled: false)
+    }
+
+    #expect(script == DJScript(length: .long, lines: [
+      DJScriptLine(title: "Song", artist: "Artist", commentary: "A staged story."),
+    ]))
+  }
+
+  @Test @MainActor
   func soundsLikePlaysAfterSkippingOrStartsAnEmptyQueue() async throws {
     var hasCurrentEntry = true
     var actions: [String] = []
@@ -665,7 +695,7 @@ struct PlaylistPlaybackModelTests {
         routes.append(route)
       }
       dependencies.playlistMusicClient.play = { actions.append("play") }
-      dependencies.playlistMusicClient.playSongs = { _, _, _ in actions.append("queue-and-play") }
+      dependencies.playlistMusicClient.playSongs = { _, _, _, _ in actions.append("queue-and-play") }
     }) {
       let model = PlaylistPlaybackModel()
       await model.prepare(stagedPlaylist(tracks: [(title: "Song", artist: "Artist")]))
@@ -758,7 +788,7 @@ struct PlaylistPlaybackModelTests {
       dependencies.playlistMusicClient.isAuthorized = { true }
       dependencies.playlistMusicClient.playlists = { [] }
       dependencies.playlistMusicClient.librarySongs = { _ in [try song("Song", "Artist", id: "song")] }
-      dependencies.playlistMusicClient.playSongs = { _, _, selectedRoute in route = selectedRoute }
+      dependencies.playlistMusicClient.playSongs = { _, _, selectedRoute, _ in route = selectedRoute }
       dependencies.networkPathClient.isOnline = { true }
     }) {
       let model = PlaylistPlaybackModel()
