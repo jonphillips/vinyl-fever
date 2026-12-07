@@ -169,13 +169,11 @@ trap cleanup EXIT
 
 count="$(vinyl_fever_running_count)" || exit 1
 if ((count > 0)); then
+  vinyl_fever_confirm_quit "$yes" "$built_build" || exit 1
   quit_for_install=true
-  if ! vinyl_fever_confirm_quit "$yes" "$built_build"; then
-    quit_for_install=false
-    exit 1
-  fi
   while IFS= read -r pid; do
-    [[ -n "$pid" ]] && kill -TERM "$pid"
+    # The app may have quit since ps listed it; the wait below is the check.
+    [[ -n "$pid" ]] && { kill -TERM "$pid" 2>/dev/null || true; }
   done < <(vinyl_fever_gui_pids)
   for _ in {1..30}; do
     count="$(vinyl_fever_running_count)" || exit 1

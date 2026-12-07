@@ -8,10 +8,12 @@ vinyl_fever_gui_pids() {
     listing="$(ps -axo pid= -o command=)" || return 1
   fi
   while IFS= read -r line; do
-    pid="${line%%[[:space:]]*}"
-    command="${line#*[[:space:]]}"
+    # ps right-aligns the PID column, so most lines start with spaces; read splits past them.
+    read -r pid command <<< "$line"
     [[ "$pid" =~ ^[0-9]+$ ]] || continue
-    [[ "$command" == *"/VinylFever.app/Contents/MacOS/VinylFever"* ]] || continue
+    # Match the executable, not the arguments: a shell or tail whose command line mentions the
+    # path isn't the app.
+    [[ "${command%%[[:space:]]*}" == *"/VinylFever.app/Contents/MacOS/VinylFever" ]] || continue
     [[ ! "$command" =~ (^|[[:space:]])--poll-listening([[:space:]]|$) ]] || continue
     printf '%s\n' "$pid"
   done <<< "$listing"
