@@ -652,32 +652,25 @@ struct PlaylistPlaybackModelTests {
 
   @Test @MainActor
   func longPlaylistPassesStagedCommentaryToTheDJ() async throws {
-    let database = try MobileDatabase.openInMemory()
-    let batch = RecommendationBatch(recordedAt: Date(timeIntervalSince1970: 1), host: "Test", playlist: "Long",
-      tracks: [RecommendationTrack(artist: "Artist", title: "Song", familiar: false, reasons: [],
-        artistKnown: true, story: "A staged story.")])
-    let playlist = PlaylistShelf.make(from: RecommendationLedgerReadResult(batches: [batch], skippedLines: 0),
-      now: Date(timeIntervalSince1970: 2), calendar: .current, timeZone: .current)[0]
-    try DJPreferenceStore.set(.long, for: DJPreferenceKey(playlist: playlist), in: database)
-    var script: DJScript?
-    await withDependencies({ dependencies in
-      dependencies.mobileCacheDatabase = database
-      dependencies.playlistMusicClient.isAuthorized = { true }
-      dependencies.playlistMusicClient.playlists = { [] }
-      dependencies.playlistMusicClient.librarySongs = { _ in [try song("Song", "Artist", id: "song")] }
-      dependencies.playlistMusicClient.playSongs = { _, _, route, value in
-        #expect(route == .vinylFever)
-        script = value
-      }
-    }) {
-      let model = PlaylistPlaybackModel()
-      await model.prepare(playlist)
-      await model.play(playlist.songs[0].id, defaultDJEnabled: false)
-    }
-
+    let (route, script) = try await djScript(preference: .long, defaultEnabled: false)
+    #expect(route == .vinylFever)
     #expect(script == DJScript(length: .long, lines: [
       DJScriptLine(title: "Song", artist: "Artist", commentary: "A staged story."),
     ]))
+  }
+
+  @Test @MainActor
+  func shortPlaylistPassesAShortScriptToTheDJ() async throws {
+    let (route, script) = try await djScript(preference: .short, defaultEnabled: false)
+    #expect(route == .vinylFever)
+    #expect(script?.length == .short)
+  }
+
+  @Test @MainActor
+  func playlistPlayingThroughMusicPassesNoScript() async throws {
+    let (route, script) = try await djScript(preference: .asDefault, defaultEnabled: false)
+    #expect(route == .music)
+    #expect(script == nil)
   }
 
   @Test @MainActor
@@ -775,6 +768,35 @@ struct PlaylistPlaybackModelTests {
       "attributes": attributes,
     ])
     return try JSONDecoder().decode(Song.self, from: data)
+  }
+
+  @MainActor
+  private func djScript(preference: DJPreference, defaultEnabled: Bool) async throws -> (PlaybackRoute?, DJScript?) {
+    let database = try MobileDatabase.openInMemory()
+    let batch = RecommendationBatch(recordedAt: Date(timeIntervalSince1970: 1), host: "Test", playlist: "Staged",
+      tracks: [RecommendationTrack(artist: "Artist", title: "Song", familiar: false, reasons: [],
+        artistKnown: true, story: "A staged story.")])
+    let playlist = PlaylistShelf.make(from: RecommendationLedgerReadResult(batches: [batch], skippedLines: 0),
+      now: Date(timeIntervalSince1970: 2), calendar: .current, timeZone: .current)[0]
+    try DJPreferenceStore.set(preference, for: DJPreferenceKey(playlist: playlist), in: database)
+    var route: PlaybackRoute?
+    var script: DJScript?
+    await withDependencies({ dependencies in
+      dependencies.mobileCacheDatabase = database
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.playlistMusicClient.playlists = { [] }
+      dependencies.playlistMusicClient.librarySongs = { _ in [try song("Song", "Artist", id: "song")] }
+      dependencies.playlistMusicClient.playSongs = { _, _, selectedRoute, value in
+        route = selectedRoute
+        script = value
+      }
+      dependencies.networkPathClient.isOnline = { true }
+    }) {
+      let model = PlaylistPlaybackModel()
+      await model.prepare(playlist)
+      await model.play(playlist.songs[0].id, defaultDJEnabled: defaultEnabled)
+    }
+    return (route, script)
   }
 
   @MainActor
