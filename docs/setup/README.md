@@ -31,7 +31,10 @@ must be a Mac where Vinyl Fever runs and has built a snapshot.
 1. Sign in with Jon's Apple ID. Turn on **Apple Music** (Music → Settings → General → Sync
    Library) and **iCloud Drive**.
 2. In System Settings → Apple Account → iCloud → Drive, turn **Optimize Mac Storage off** so
-   iCloud never offloads the listening log.
+   iCloud never offloads the listening log. On the Polling Mac and the chat host, also right-click
+   **iCloud Drive → jon-platform** in Finder and choose **Keep Downloaded**. With Optimize off, a
+   Mac still leaves files other devices wrote (the phone's notes, other Macs' backups) as
+   iCloud-only placeholders until something opens them (2026-12-07: 37 on the mini).
 3. Turn on **iCloud Keychain**. It carries the Claude API key the Setlist Normalizer uses
    (LLMClientKit stores it as a synchronizable item).
 4. **Register the Mac for development signing.** Both apps are signed by hand with development

@@ -1,5 +1,10 @@
 # Done log
 
+## 2026-12-07 — Device passes: M27 S1 and dj-long
+
+- **Result:** Jon passed both gates on the iPhone with AirPods: S1's walk (announcements, batch handoff, the player, Play Next, Music Feedback, Why This Song, DJ off through Music), and dj-long's Long, Short, and Play-skips-the-talk checks. The DJ's 18 plays that afternoon all reached the listening log; Dec 3's missing plays were Apple's feed (M27 § S1's results).
+- **Owed:** none for these two.
+
 ## 2026-12-07 — The DJ, Short or Long, per playlist (`effort/dj-long`)
 
 - **Result:** Added per-playlist Off, Short, and Long settings; migrated saved On values to Short; and made Long speak staged commentary.

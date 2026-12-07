@@ -8,7 +8,7 @@ its results. Rules in [../technical-architecture.md](../technical-architecture.m
 conflict, stop and flag it.*
 
 Status: Dispatched
-Summary: S1 makes the DJ real: a DJ setting plays Catchup and the playlists through Vinyl Fever's own player in batches of 10, announces each song with Pause, then play in Zoe, and routes the bar, the full-screen player, Catchup marks, and the intents to whichever player is active. S2 adds the phone's own plays log and removes the probe; S3 adds facts. S0e makes arm A hand over to the next 10 songs when the last one ends or is skipped, instead of wrapping to the first (S0d's walk: arm A works, no crashes). S0d stops arm A from inserting into ApplicationMusicPlayer's queue, which crashed Apple's player service and hung the app (crash logs, 2026-12-03); it plays 10 songs at a time and replaces the queue instead. S0c stops the speech code from reconfiguring and deactivating the audio session that arm A's own player uses (which stopped the music and froze the app), and moves session calls off the main actor. S0b fixes the probe after its first walk: arm A starts from one song (the long-queue error 6), and keep-awake restarts after an interruption; it also adds a voice picker with rate and preview. S0 probes on Jon's iPhone whether Vinyl Fever can stay awake with the phone locked and speak each song before it plays: once with Music as the player and the app kept awake by a silent audio session, and once with the app playing the songs itself through ApplicationMusicPlayer. Each run logs every song change, announcement, and heartbeat to the Probes folder. S1 (the DJ for real) and S2 (facts from real sources) are planned from those results.
+Summary: S2 removes the probe, moving the voice picker to a DJ voice model, and gives Up Next a real list in DJ mode: the songs `DJQueue` will play, with Shuffle, and a tap plays a song now. Plays reach the listening log (S1's results, 2026-12-07), so the phone's own plays log (Decision 7) isn't built. S1 makes the DJ real: a DJ setting plays Catchup and the playlists through Vinyl Fever's own player in batches of 10, announces each song with Pause, then play in Zoe, and routes the bar, the full-screen player, Catchup marks, and the intents to whichever player is active. S2 adds the phone's own plays log and removes the probe; S3 adds facts. S0e makes arm A hand over to the next 10 songs when the last one ends or is skipped, instead of wrapping to the first (S0d's walk: arm A works, no crashes). S0d stops arm A from inserting into ApplicationMusicPlayer's queue, which crashed Apple's player service and hung the app (crash logs, 2026-12-03); it plays 10 songs at a time and replaces the queue instead. S0c stops the speech code from reconfiguring and deactivating the audio session that arm A's own player uses (which stopped the music and froze the app), and moves session calls off the main actor. S0b fixes the probe after its first walk: arm A starts from one song (the long-queue error 6), and keep-awake restarts after an interruption; it also adds a voice picker with rate and preview. S0 probes on Jon's iPhone whether Vinyl Fever can stay awake with the phone locked and speak each song before it plays: once with Music as the player and the app kept awake by a silent audio session, and once with the app playing the songs itself through ApplicationMusicPlayer. Each run logs every song change, announcement, and heartbeat to the Probes folder. S1 (the DJ for real) and S2 (facts from real sources) are planned from those results.
 
 Jon asked for this on 2026-12-03, walking around New York City listening to Playlist Catchup: "I'm
 having to look at my watch every three minutes to figure out the song and the artist. Could we do
@@ -438,10 +438,93 @@ results here from Jon's walks and the probe file, then plans S1 and S2 in a plan
          name the right song.
       5. DJ off. Play a playlist: it plays through Music as before.
 
-- [ ] **S2 — Everything follows, and no play is lost.** *Planned after S1's gate.* The phone's own
-  plays log (Decision 7) merged by the mini's poll, and a check of the poller's diff against a
-  reordered feed. Removing the probe. Up Next in DJ mode, where `DJQueue` makes the list M26
-  couldn't show possible.
+## S1's results (architect, 2026-12-07)
+
+- **S1's gate passed** (Jon, 2026-12-07: "S1 totally passed"), and so did the dj-long effort's
+  gate ("Long DJ and short DJ work great").
+- **The DJ's plays reach the listening log.** On 2026-12-07 Jon played Brooklyn After Dark through
+  the DJ, and the mini's polls at 21:34Z, 22:34Z, and 22:55Z logged all 18 plays (Rebounder, Meg
+  Smith, Endearments, and the rest). Jon: "This afternoon's listening looks right."
+- **Dec 3's loss was Apple's feed, not the poller.** Two pollers ran that day: the mini's, and a
+  stray older install on the laptop writing to the pre-migration folder (`iCloud Drive/Vinyl
+  Fever/Listening`, poller `715ABFCE…`). Each diffs the feed on its own, and both logged exactly
+  the same plays: KOYSAR and kiss me goodbye from arm A's ten, Look At All The Happy People from
+  arm M's three. So the feed never had the rest. That was the day arm A's inserts crashed Apple's
+  `RemotePlayerService` (S0c), which likely kept those plays from counting.
+- **So S2 drops the plays log and the poller check.** Decision 7 stays the plan if plays go missing
+  again with the DJ working; it isn't built now (Decision 11).
+- **Housekeeping found on the way** (Jon, 2026-12-07): the laptop's stray poller is being turned
+  off, and every polling Mac keeps the jon-platform iCloud folder downloaded
+  ([setup](../setup/README.md#every-mac)). With Optimize Mac Storage off, the mini still held 37
+  files that other devices wrote as iCloud-only placeholders.
+
+**Dispatch 7: S2.** Its completing PR empties `NEXT_UP.md`. S3 is planned after S2's gate.
+
+- [ ] **S2 — The probe goes, and Up Next shows the DJ's list.**
+  - **Remove the probe.** Its job ended at S1's gate.
+    - Delete `DJProbeModel`, `DJProbeLogWriter`, `DJProbeRecord`, the probe screen and Setup's
+      "DJ probe" section, the `DJProbeClient` dependency (`djProbeClient`), arm M's silent
+      keep-awake, and the probe-only fields (battery, outputs, signals), with
+      `DJProbeModelTests` and `DJProbeRecordTests`. Arm M, Decision 6's fallback, stays in git
+      history (last on `main` at `b78ccc6`).
+    - What the DJ uses moves to `DJClients.swift`: `DJTrack`, `DJVoice`, `DJVoiceQuality`,
+      `DJVoiceSelection`, `DJSpeechResult`, `DJPlayerClient`, `DJSpeechClient`, and the live
+      runtime behind them. Rename `DJProbeSnapshot` to `DJPlayerSnapshot`, and replace
+      `DJProbeArm` with `PlaybackRoute`, which has the same two cases. Drop `DJProbeStyle` and
+      `speak`'s over-the-intro flag: the DJ only pauses, then plays (Decision 8).
+    - **Repeat and shuffle off, again.** S0e set `ApplicationMusicPlayer`'s repeat to none and
+      shuffle off on every queue it set, but only the probe still does: the DJ's live
+      `startQueue` and `replaceQueue` don't. Fold that into both, so a wrap stays an end. The DJ's
+      own Shuffle reorders `DJQueue`, never the player.
+    - **The voice picker stays.** Setup's "DJ voice" section reads from a new `DJVoiceModel`
+      (`@Observable`, on `djSpeechClient`) with `voiceOptions`, `refreshVoices()`,
+      `usePersonalVoice()`, and `previewVoice(identifier:rate:)`, moved from `DJProbeModel`. Add
+      `requestPersonalVoice` to `DJSpeechClient`. The stored `djVoiceIdentifier` and `djVoiceRate`
+      don't change.
+    - **What stays:** `UIBackgroundModes: [audio]` (arm A needs it), and the Probes folder access
+      in Setup with `ProbeBookmarkStore`, `ProbeIntent`, and `ProbeRecord`, which Music Feedback
+      and Why This Song still use.
+  - **Up Next in DJ mode** (Decision 12). When the route is `.vinylFever`, the full-screen player
+    shows the Up Next button again, and its panel is a list instead of M26's "Open Music" message:
+    - **The list.** `DJQueue.upcoming`: the songs after the current one, in play order (the rest
+      of the batch, then the songs after it). Each row shows the artwork (40 pt), the title, and
+      the artist. The whole list scrolls; Catchup can run past 100 songs. An empty list says
+      "Nothing after this song."
+    - **The header** keeps the DJ's Shuffle toggle (the same `toggleShuffle()` the bar's button
+      uses) and has no Repeat, since the DJ's repeat stays off (S1).
+    - **Tap a row to play it now.** `DJPlaybackController.playNow(songID:)` starts a batch at that
+      song (`DJQueue.startBatch(at:)`), replaces the player's queue with it as a batch end does,
+      and the song is announced as usual. The songs it skipped stay behind it, as in Music.
+    - **Wiring.** `PlaylistMusicClient` gains `upNext: () -> [UpNextSong]` (`id`, `title`,
+      `artist`, `artwork`; empty on the Music route) and `playUpNext: (String) async throws ->
+      Void`. `NowPlayingModel` reads the list when the panel opens, on each now-playing change,
+      and after Shuffle. Nothing is streamed.
+    - **The Music route is unchanged:** Shuffle, Repeat, the message, and Open in Music.
+    - **Out of scope:** reordering or removing songs from the list.
+  - **DoD:**
+    - `DJQueue` tests: `upcoming` starts after the current song and runs across the batch boundary;
+      a Play Next song comes first; it follows a shuffle and a restored order; it's empty at the
+      last song.
+    - a test that the live client's queue setup sets repeat none and shuffle off, through a
+      small seam if `ApplicationMusicPlayer` can't be read in tests, or a note in the PR if not.
+    - `DJPlaybackController` test (stubbed player): `playNow` replaces the queue starting at the
+      tapped song, and `upcoming` then starts after it.
+    - `NowPlayingModel` tests: on the DJ route, opening Up Next reads the list, Shuffle re-reads
+      it, and a tapped row calls `playUpNext` with its ID; on the Music route the list is empty
+      and the existing Up Next tests pass unchanged.
+    - `DJVoiceModel` tests: voice options come from the speech client, and preview speaks with the
+      chosen voice and rate (stubbed).
+    - No `DJProbe` symbol is left in the app or its tests (`git grep DJProbe -- VinylFeverMobile
+      VinylFeverMobileTests` is empty).
+    - green per [../verification.md](../verification.md).
+    - **Gate (Jon, iPhone, AirPods):**
+      1. DJ on. Play a playlist, open the player, and tap Up Next: the next songs, in order.
+      2. Tap Shuffle: the list reorders, and the next song announced is the list's first.
+      3. Tap the third song in the list: it's announced and plays, and the list now starts after
+         it.
+      4. From the playlist, Play Next a song, then reopen Up Next: that song is first.
+      5. Setup has no DJ probe. The voice picker, Personal Voice, Rate, and Preview still work.
+      6. DJ off. Up Next shows Music's message, as before.
 
 - [ ] **S3 — A few facts, from real sources.** *Planned after S2.* Before Jon leaves, while he's on
   Wi-Fi, Vinyl Fever writes the DJ's lines for the songs ahead and keeps them, so they work
@@ -499,6 +582,8 @@ Added 2026-12-03 with M27. Merging this plan PR approves them.
    see those plays. A logged play must mean what the listening log already means (whether a
    quick skip counts, for example); the architect checks that before planning S1. S0's
    `songChange` lines are the data for the comparison.
+   *Not built (architect, 2026-12-07):* the DJ's plays reach recently played once it works (S1's
+   results), so S2 doesn't add the plays log. It's still the plan if plays go missing again.
 
 8. **Pause, then play (Jon, 2026-12-04).** It's clean and quiet, and *Over the intro* can't lower
    Vinyl Fever's own music.
@@ -507,6 +592,14 @@ Added 2026-12-03 with M27. Merging this plan PR approves them.
 10. **The DJ covers Catchup and the playlists, behind a setting (Jon, 2026-12-04).** With it off,
     Music plays as today. Vinyl Fever doesn't become the player everywhere: CarPlay and Siri's
     "play…" stay with Music.
+11. **No plays log for now (architect, 2026-12-07).** Two pollers that diff on their own logged the
+    same plays on Dec 3, so the loss was Apple's feed on a day arm A was crashing Apple's player.
+    On Dec 7, with the DJ working, all 18 plays arrived. Building Decision 7's log would add a
+    phone-written file, a merge, and a dedupe rule for no loss seen since.
+12. **Up Next lists the DJ's queue (architect, 2026-12-07).** M26 Decision 7 refused to mirror
+    Music's queue because a mirror goes wrong when Music shuffles or Jon edits the queue in Music.
+    In DJ mode the list isn't a mirror: `DJQueue` is what feeds the player, Shuffle reorders it
+    there, and starting anything in Music ends the DJ route. So the list is right by construction.
 
 ## Constants
 
