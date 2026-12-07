@@ -21,6 +21,7 @@ final class NowPlayingModel {
   private(set) var shuffleMode: MusicShuffleMode = .off
   private(set) var repeatMode: MusicRepeatMode = .off
   private(set) var playbackRoute: PlaybackRoute = .music
+  private(set) var upNextSongs: [UpNextSong] = []
 
   @ObservationIgnored @Dependency(\.playlistMusicClient) private var client
   @ObservationIgnored @Dependency(\.continuousClock) private var clock
@@ -72,6 +73,7 @@ final class NowPlayingModel {
     playbackRoute = client.playbackRoute()
     shuffleMode = client.shuffleMode()
     repeatMode = client.repeatMode()
+    upNextSongs = client.upNext()
   }
 
   func toggleShuffle() {
@@ -89,6 +91,16 @@ final class NowPlayingModel {
     }
     client.setRepeatMode(nextMode)
     refreshPlayerModes()
+  }
+
+  func playUpNext(_ song: UpNextSong) async {
+    do {
+      try await client.playUpNext(song.id)
+      refreshPlayerModes()
+      clearError()
+    } catch {
+      showError(error.localizedDescription)
+    }
   }
 
   func refreshAuthorization() {
@@ -118,6 +130,7 @@ final class NowPlayingModel {
     for await item in client.nowPlaying() {
       self.item = item
       playbackRoute = client.playbackRoute()
+      if playerPanel == .upNext { upNextSongs = client.upNext() }
       if item == nil { destination = nil }
     }
   }

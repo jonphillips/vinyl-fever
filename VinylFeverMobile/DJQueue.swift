@@ -51,6 +51,13 @@ struct DJQueue {
     return songs[currentIndex + 1]
   }
 
+  var upcoming: [UpNextSong] {
+    guard let currentIndex else { return [] }
+    return songs.dropFirst(currentIndex + 1).map { song in
+      UpNextSong(id: song.id.rawValue, title: song.title, artist: song.artistName, artwork: song.artwork)
+    }
+  }
+
   var isAtEndOfBatch: Bool {
     guard let currentIndex else { return false }
     return currentIndex + 1 >= batchStartIndex + currentBatch.count
