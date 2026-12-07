@@ -69,6 +69,7 @@ goes in `DONE-LOG.md`.
 - **M27 S0d:** On iPhone with AirPods and the phone locked, run arm A in both styles through at least one queue replacement. Confirm music continues after each announcement, the app stays responsive, and Analytics Data has no RemotePlayerService crash. ([M27](milestones/M27-the-dj.md))
 - **M27 S0e:** Arm A, pass the 10th song twice: once letting it end and once skipping it; confirm each time that song 11 is from the next batch. ([M27](milestones/M27-the-dj.md))
 - **M27 S1:** With DJ on, play Catchup locked for 30 minutes past song 10; verify announcements and batch handoff, bar and full screen playback with lyrics and transport, Play Next, Music Feedback and Why This Song, then DJ off and confirm playlists play through Music. ([M27](milestones/M27-the-dj.md))
+- **effort:** On iPhone: with the default off, set New Music Weekly to DJ on, play it, and verify the first announcement and another playlist playing through Music. With the default on, set Catchup to DJ off and invoke Play Catchup by voice; verify Music plays it. Next Friday, verify the shelf shows the combined 25 New Music songs and extras playlist and that Play starts it with the DJ. ([brief](efforts/archive/weekly-with-the-dj.md))
 ## Setup steps held for Jon
 
 - **M25, any time:** follow Antidote, ALT-CTRL, Breaking Alternative, Pop Deluxe, and AltPop in

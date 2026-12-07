@@ -1,5 +1,11 @@
 # Done log
 
+## 2026-12-07 — New Music Weekly with the DJ (`effort/new-music-weekly-with-the-dj`)
+
+- **Result:** Added device-local DJ preferences for Catchup, every New Music Weekly, and each playlist. Playback callers now choose the route, the chat instructions stage the combined weekly playlist, and the setup guide explains its DJ setting.
+- **Verification:** Ran against 55766bf (pushed to origin/effort/new-music-weekly-with-the-dj). Passed: swift test --package-path VinylFeverListening; swift test --package-path VinylFeverCore; xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation test -onlyUsePackageVersionsFromResolvedFile; xcodebuild -scheme VinylFeverMobile -destination generic/platform=iOS Simulator -skipMacroValidation build -onlyUsePackageVersionsFromResolvedFile; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation test -onlyUsePackageVersionsFromResolvedFile; swift test --package-path VinylFeverNotes. Failed: none. The vf-mcp smoke check passed. Both opt-in performance suites passed. The phone database now refuses older builds and makes a retained backup before a live migration.
+- **Owed:** effort's device gate, in [device-passes.md](device-passes.md).
+
 ## 2026-12-04 — The DJ, for real (`effort/the-dj-for-real-dispatch-6`)
 
 - **Result:** Added the phone DJ setting, a ten song ApplicationMusicPlayer queue with a single playback route, spoken announcements, and intent support. DJ off keeps playback routed through Music.
