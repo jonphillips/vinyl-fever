@@ -1,5 +1,11 @@
 # Done log
 
+## 2026-12-07 — The DJ: the probe goes, Up Next shows the list, and the voice reaches the car (`effort/the-dj-the-probe-goes-up-next-sh`)
+
+- **Result:** Removed the DJ probe and moved the reusable player and speech runtime to DJClients.swift, with Setup using DJVoiceModel. Added a voice output choice with a shared session configured once per DJ run, and a DJ queue-backed Up Next list with Shuffle and play now.
+- **Verification:** Ran against 7408d74 (NOT pushed: no upstream branch). Passed: swift test --package-path VinylFeverListening; swift test --package-path VinylFeverCore; xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation test; xcodebuild -scheme VinylFeverMobile -destination generic/platform=iOS Simulator -skipMacroValidation build; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation test; swift test --package-path VinylFeverNotes. Failed: none. All package, macOS, iOS simulator, and opt-in performance verification passed; check-handoff passed. CarPlay and AirPods checks remain Jon’s device gate.
+- **Owed:** M27 S2's device gate, in [device-passes.md](device-passes.md).
+
 ## 2026-12-07 — Device passes: M27 S1 and dj-long
 
 - **Result:** Jon passed both gates on the iPhone with AirPods: S1's walk (announcements, batch handoff, the player, Play Next, Music Feedback, Why This Song, DJ off through Music), and dj-long's Long, Short, and Play-skips-the-talk checks. The DJ's 18 plays that afternoon all reached the listening log; Dec 3's missing plays were Apple's feed (M27 § S1's results).
