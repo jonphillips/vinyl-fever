@@ -1,5 +1,11 @@
 # Done log
 
+## 2026-12-07 — Install Vinyl Fever over SSH (`effort/install-vinyl-fever-over-ssh`)
+
+- **Result:** The installer detects the GUI app with ps, confirms on the terminal or with --yes, then sends SIGTERM for a normal app quit. The GUI launch routes SIGTERM through NSApplication.terminate; SSH setup docs include the login-keychain recovery command.
+- **Verification:** Ran against b8de48f (pushed to origin/effort/install-vinyl-fever-over-ssh). Passed: swift test --package-path VinylFeverListening; swift test --package-path VinylFeverCore; xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation test; xcodebuild -scheme VinylFeverMobile -destination generic/platform=iOS Simulator -skipMacroValidation build; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation test; swift test --package-path VinylFeverNotes. Failed: none. Process fixture checks and the installer dry-run passed. The device install remains Jon’s gate.
+- **Owed:** effort's device gate, in [device-passes.md](device-passes.md).
+
 ## 2026-12-07 — New Music Weekly with the DJ (`effort/new-music-weekly-with-the-dj`)
 
 - **Result:** Added device-local DJ preferences for Catchup, every New Music Weekly, and each playlist. Playback callers now choose the route, the chat instructions stage the combined weekly playlist, and the setup guide explains its DJ setting.

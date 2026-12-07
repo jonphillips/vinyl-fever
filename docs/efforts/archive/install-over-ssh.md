@@ -3,8 +3,8 @@
 Status: Ready
 Summary: `scripts/install-vinyl-fever` needs the mini's screen three times: a `display dialog` to confirm the quit, an Apple Event to System Events to see whether the app is running, and an Apple Event to quit it. Over SSH, the dialog waits on a screen nobody is watching, and each Apple Event can stop on a permission prompt. The script now finds the app with `ps`, quits it with SIGTERM, which the app turns into a normal quit, and asks on the terminal or takes `--yes`. A whole install runs from an SSH session.
 
-Related: [Setting up a Mac](../setup/README.md) · jon-platform `docs/always-on-mac.md` ·
-[Efforts index](README.md)
+Related: [Setting up a Mac](../../setup/README.md) · jon-platform `docs/always-on-mac.md` ·
+[Efforts index](../README.md)
 
 Branch `effort/install-over-ssh`, from a fresh `main`. One PR: the script, one small app change,
 and the setup doc. No change to data formats.
@@ -66,7 +66,7 @@ I have to run them on the Mini over screen sharing rather than SSH."
 - An app test, or a test of a pure helper: the SIGTERM handler is installed for a GUI launch and
   not for `--poll-listening`.
 - `scripts/install-vinyl-fever -n` prints the new plan.
-- Green per [../verification.md](../verification.md).
+- Green per [../verification.md](../../verification.md).
 - **Gate (Jon, from the iPad or laptop over SSH, with nobody at the mini):** with Vinyl Fever
   open on the mini, run `scripts/install-vinyl-fever --yes`. No prompt appears on the mini (check
   afterwards over screen sharing). The app quits, the new build installs, MCP smoke passes, and
