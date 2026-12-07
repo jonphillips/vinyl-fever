@@ -24,6 +24,7 @@ final class PlaylistPlaybackModel {
   @ObservationIgnored @Dependency(\.networkPathClient) private var network
 
   private var activeRoute: PlaylistShelfSelection?
+  private var activeDJPreferenceKey: DJPreferenceKey = .catchup
   private var songs: [PlaylistShelfSong] = []
   private var catchupUnplayedIDs: Set<String>?
   private var didLookUpStagedPlaylist = false
@@ -46,6 +47,7 @@ final class PlaylistPlaybackModel {
     let wasAuthorized = isAuthorized
     isAuthorized = client.isAuthorized()
     let route = PlaylistShelfSelection.playlist(playlist.id)
+    activeDJPreferenceKey = DJPreferenceKey(playlist: playlist)
     guard activeRoute != route else {
       if !wasAuthorized && isAuthorized {
         beginStagedPlaylistLookup(for: playlist)
@@ -66,6 +68,7 @@ final class PlaylistPlaybackModel {
   func prepareCatchup(_ catchupSongs: [PlaylistCatchupSong], unplayedIDs: Set<String>? = nil) async {
     isAuthorized = client.isAuthorized()
     let route = PlaylistShelfSelection.catchup
+    activeDJPreferenceKey = .catchup
     catchupUnplayedIDs = unplayedIDs
     guard activeRoute != route || songs.map(\.id) != catchupSongs.map(\.id) else {
       // Also after reconnecting: rows that appeared offline resolved nothing. Resolved songs are skipped.
@@ -175,7 +178,7 @@ final class PlaylistPlaybackModel {
     }
   }
 
-  func play(_ songID: String) async {
+  func play(_ songID: String, defaultDJEnabled: Bool) async {
     guard songs.contains(where: { $0.id == songID }) else {
       errorMessage = "That song is no longer in this playlist. Refresh and try again."
       return
@@ -235,10 +238,11 @@ final class PlaylistPlaybackModel {
         Self.logger.error("Catchup playback timed out after \(Self.playbackTimeout, privacy: .public)")
       }
       let queueStart = ContinuousClock.now
-      if client.djIsEnabled() {
+      let playbackRoute = resolvedPlaybackRoute(defaultDJEnabled: defaultDJEnabled)
+      if playbackRoute == .vinylFever {
         let startingSong = playable[0]
         do {
-          try await client.playSongs(playable, startingSong)
+          try await client.playSongs(playable, startingSong, playbackRoute)
           guard playbackAttemptID == attemptID else { return }
           if let cacheDatabase {
             try ShelfCache.replaceCatchupRun(playable.map {
@@ -303,7 +307,8 @@ final class PlaylistPlaybackModel {
           )
         })
         if let entry {
-          try await client.playPlaylist(matchedPlaylist, entry)
+          try await client.playPlaylist(matchedPlaylist, entry,
+            resolvedPlaybackRoute(defaultDJEnabled: defaultDJEnabled))
           errorMessage = nil
           return
         }
@@ -315,14 +320,15 @@ final class PlaylistPlaybackModel {
         errorMessage = "That song couldn't be added to the queue."
         return
       }
-      try await client.playSongs(orderedSongs, startingSong)
+      try await client.playSongs(orderedSongs, startingSong,
+        resolvedPlaybackRoute(defaultDJEnabled: defaultDJEnabled))
       errorMessage = nil
     } catch {
       errorMessage = network.isOnline() ? error.localizedDescription : Self.offlinePlaybackMessage
     }
   }
 
-  func playAllCatchup() async {
+  func playAllCatchup(defaultDJEnabled: Bool) async {
     guard activeRoute == .catchup else {
       errorMessage = "Playlist Catchup isn't ready yet."
       return
@@ -352,7 +358,7 @@ final class PlaylistPlaybackModel {
       errorMessage = "None of these songs are playable in Apple Music."
       return
     }
-    await play(firstPlayableID)
+    await play(firstPlayableID, defaultDJEnabled: defaultDJEnabled)
   }
 
   func playLike(_ like: RecommendationLike, afterCurrent: Bool) async {
@@ -367,15 +373,22 @@ final class PlaylistPlaybackModel {
     }
     do {
       if afterCurrent, !client.hasCurrentEntry() {
-        try await client.playSongs([song], song)
+        try await client.playSongs([song], song, client.playbackRoute())
       } else {
-        try await client.insertSong(song, afterCurrent)
+        try await client.insertSong(song, afterCurrent, client.playbackRoute())
         if afterCurrent { try await client.play() }
       }
       errorMessage = nil
     } catch {
       errorMessage = network.isOnline() ? error.localizedDescription : Self.offlinePlaybackMessage
     }
+  }
+
+  private func resolvedPlaybackRoute(defaultDJEnabled: Bool) -> PlaybackRoute {
+    guard let cacheDatabase,
+      let preference = try? DJPreferenceStore.preference(for: activeDJPreferenceKey, in: cacheDatabase)
+    else { return defaultDJEnabled ? .vinylFever : .music }
+    return preference.route(defaultEnabled: defaultDJEnabled)
   }
 
   func observeCurrentEntry() async {

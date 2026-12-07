@@ -7,6 +7,16 @@ import VinylFeverNotes
 
 struct PlaylistPlaybackModelTests {
   @Test @MainActor
+  func DJOnPlaylistOverridesDefaultOff() async throws {
+    #expect(try await playbackRoute(preference: .on, defaultEnabled: false) == .vinylFever)
+  }
+
+  @Test @MainActor
+  func DJOffPlaylistOverridesDefaultOn() async throws {
+    #expect(try await playbackRoute(preference: .off, defaultEnabled: true) == .music)
+  }
+
+  @Test @MainActor
   func catchupDoesNotResolveOrPlayWhileOffline() async {
     let catchup = [PlaylistCatchupSong(id: "catalog-a", title: "A", artist: "Artist",
       album: nil, releaseDate: nil, dateAdded: nil, sources: ["One"])]
@@ -16,7 +26,7 @@ struct PlaylistPlaybackModelTests {
     }) { PlaylistPlaybackModel() }
 
     await model.prepareCatchup(catchup)
-    await model.playAllCatchup()
+    await model.playAllCatchup(defaultDJEnabled: false)
 
     #expect(model.resolvedSongs.isEmpty)
     #expect(model.notFoundSongIDs.isEmpty)
@@ -70,7 +80,7 @@ struct PlaylistPlaybackModelTests {
         requestedBatches.append(ids)
         return [try song("A", "Artist", id: "catalog-a"), try song("B", "Artist", id: "catalog-b")]
       }
-      dependencies.playlistMusicClient.startSong = { song in
+      dependencies.playlistMusicClient.startSong = { song, _ in
         startedID = song.id.rawValue
       }
       dependencies.playlistMusicClient.appendSongs = { _ in }
@@ -80,7 +90,7 @@ struct PlaylistPlaybackModelTests {
       return model
     }
 
-    await model.play(first.id)
+    await model.play(first.id, defaultDJEnabled: false)
 
     #expect(requestedBatches == [["catalog-a"]])
     #expect(model.resolvedSongs.keys.sorted() == ["catalog-a"])
@@ -103,7 +113,7 @@ struct PlaylistPlaybackModelTests {
       dependencies.playlistMusicClient.catalogSongsByIDs = { ids in
         try ids.map { try song($0, "Artist", id: $0) }
       }
-      dependencies.playlistMusicClient.startSong = { _ in }
+      dependencies.playlistMusicClient.startSong = { _, _ in }
       dependencies.playlistMusicClient.appendSongs = { _ in }
     }) {
       let model = PlaylistPlaybackModel()
@@ -112,11 +122,11 @@ struct PlaylistPlaybackModelTests {
     }
     func queuedRun() throws -> [String] { try ShelfCache.loadCatchupRun(from: database).map(\.id) }
 
-    await model.playAllCatchup()
+    await model.playAllCatchup(defaultDJEnabled: false)
     #expect(try queuedRun() == ["new-1", "new-2"])
-    await model.play("new-2")
+    await model.play("new-2", defaultDJEnabled: false)
     #expect(try queuedRun() == ["new-2"])
-    await model.play("played-1")
+    await model.play("played-1", defaultDJEnabled: false)
     #expect(try queuedRun() == ["played-1", "played-2"])
   }
 
@@ -137,7 +147,7 @@ struct PlaylistPlaybackModelTests {
         try ids.map { id in try song(id == "unplayable" ? "Unavailable" : "Available", "Artist", id: id,
           playable: id == "playable") }
       }
-      dependencies.playlistMusicClient.startSong = { song in queuedIDs = [song.id.rawValue] }
+      dependencies.playlistMusicClient.startSong = { song, _ in queuedIDs = [song.id.rawValue] }
       dependencies.playlistMusicClient.appendSongs = { songs in queuedIDs += songs.map { $0.id.rawValue } }
     }) {
       let model = PlaylistPlaybackModel()
@@ -145,7 +155,7 @@ struct PlaylistPlaybackModelTests {
       return model
     }
 
-    await model.playAllCatchup()
+    await model.playAllCatchup(defaultDJEnabled: false)
     #expect(queuedIDs == ["playable"])
     #expect(model.errorMessage == nil)
     #expect(model.notFoundSongIDs == ["unplayable"])
@@ -198,7 +208,7 @@ struct PlaylistPlaybackModelTests {
       return model
     }
 
-    await model.playAllCatchup()
+    await model.playAllCatchup(defaultDJEnabled: false)
     #expect(model.errorMessage == "None of these songs are playable in Apple Music.")
     #expect(try ShelfCache.loadCatchupRun(from: database) == previousRun)
   }
@@ -220,7 +230,7 @@ struct PlaylistPlaybackModelTests {
       dependencies.playlistMusicClient.catalogSongsByIDs = { ids in
         try ids.map { id in try song(id == "song-0" ? "Unavailable" : "Available", "Artist", id: id) }
       }
-      dependencies.playlistMusicClient.startSong = { song in
+      dependencies.playlistMusicClient.startSong = { song, _ in
         if song.id.rawValue == "song-0" { throw NSError(domain: "Music", code: 6) }
       }
       dependencies.playlistMusicClient.appendSongs = { _ in }
@@ -230,9 +240,9 @@ struct PlaylistPlaybackModelTests {
       return model
     }
 
-    await model.play("song-0")
+    await model.play("song-0", defaultDJEnabled: false)
     #expect(model.errorMessage == "Skipped Unavailable: Music couldn't play it.")
-    await model.play("song-1")
+    await model.play("song-1", defaultDJEnabled: false)
     #expect(model.errorMessage == nil)
     #expect(try ShelfCache.loadCatchupRun(from: database).map(\.id) == ["song-1"])
   }
@@ -253,7 +263,7 @@ struct PlaylistPlaybackModelTests {
       dependencies.playlistMusicClient.catalogSongsByIDs = { ids in
         try ids.map { id in try song(id, "Artist", id: id) }
       }
-      dependencies.playlistMusicClient.startSong = { song in startedIDs.append(song.id.rawValue) }
+      dependencies.playlistMusicClient.startSong = { song, _ in startedIDs.append(song.id.rawValue) }
       dependencies.playlistMusicClient.appendSongs = { songs in
         let ids = songs.map { $0.id.rawValue }
         appendBatches.append(ids)
@@ -265,9 +275,9 @@ struct PlaylistPlaybackModelTests {
       return model
     }
 
-    await model.play("song-0")
+    await model.play("song-0", defaultDJEnabled: false)
     await gate.waitUntilBlocked()
-    await model.play("song-15")
+    await model.play("song-15", defaultDJEnabled: false)
     gate.release()
     await gate.waitUntilFinished()
 
@@ -291,7 +301,7 @@ struct PlaylistPlaybackModelTests {
       dependencies.playlistMusicClient.catalogSongsByIDs = { ids in
         try ids.map { id in try song(id, "Artist", id: id) }
       }
-      dependencies.playlistMusicClient.startSong = { song in
+      dependencies.playlistMusicClient.startSong = { song, _ in
         if song.id.rawValue == "song-0" { await gate.wait() }
       }
       dependencies.playlistMusicClient.appendSongs = { songs in appendBatches.append(songs.map { $0.id.rawValue }) }
@@ -301,11 +311,11 @@ struct PlaylistPlaybackModelTests {
       return model
     }
 
-    let stale = Task { await model.play("song-0") }
+    let stale = Task { await model.play("song-0", defaultDJEnabled: false) }
     await gate.waitUntilPlayStarts()
     await clock.advance(by: .seconds(15))
     await Task.yield()
-    await model.play("song-20")
+    await model.play("song-20", defaultDJEnabled: false)
     await gate.release()
     await stale.value
     for _ in 0..<20 { await Task.yield() }
@@ -323,7 +333,7 @@ struct PlaylistPlaybackModelTests {
       dependencies.continuousClock = clock
       dependencies.playlistMusicClient.isAuthorized = { true }
       dependencies.playlistMusicClient.catalogSongsByIDs = { _ in [try song("Song", "Artist", id: "song")] }
-      dependencies.playlistMusicClient.startSong = { _ in await gate.wait() }
+      dependencies.playlistMusicClient.startSong = { _, _ in await gate.wait() }
       dependencies.playlistMusicClient.appendSongs = { _ in }
     }) {
       let model = PlaylistPlaybackModel()
@@ -331,7 +341,7 @@ struct PlaylistPlaybackModelTests {
       return model
     }
 
-    let playback = Task { await model.play("song") }
+    let playback = Task { await model.play("song", defaultDJEnabled: false) }
     await gate.waitUntilPlayStarts()
     await clock.advance(by: .seconds(15))
     await Task.yield()
@@ -558,7 +568,7 @@ struct PlaylistPlaybackModelTests {
       dependencies.playlistMusicClient.librarySongs = { title in
         [try song(title, "Artist", id: "i.\(title)")]
       }
-      dependencies.playlistMusicClient.playSongs = { songs, _ in
+      dependencies.playlistMusicClient.playSongs = { songs, _, _ in
         queuedIDs = songs.map { $0.id.rawValue }
       }
     }) {
@@ -569,7 +579,7 @@ struct PlaylistPlaybackModelTests {
       ])
       await model.prepare(first)
       await model.prepare(second)
-      await model.play(second.songs[0].id)
+      await model.play(second.songs[0].id, defaultDJEnabled: false)
       return model
     }
 
@@ -595,14 +605,14 @@ struct PlaylistPlaybackModelTests {
         catalogSearches += 1
         return []
       }
-      dependencies.playlistMusicClient.playPlaylist = { _, entry in playedEntry = entry.title }
+      dependencies.playlistMusicClient.playPlaylist = { _, entry, _ in playedEntry = entry.title }
     }) {
       let model = PlaylistPlaybackModel()
       let shelf = stagedPlaylist(name: "Staged", tracks: musicSongs.enumerated().map {
         (title: $0.element.title, artist: $0.element.artistName)
       })
       await model.prepare(shelf)
-      await model.play(shelf.songs[12].id)
+      await model.play(shelf.songs[12].id, defaultDJEnabled: false)
       return model
     }
 
@@ -620,7 +630,7 @@ struct PlaylistPlaybackModelTests {
       dependencies.playlistMusicClient.isAuthorized = { true }
       dependencies.playlistMusicClient.playlists = { [] }
       dependencies.playlistMusicClient.librarySongs = { title in [try song(title, "Artist", id: "i.\(title)")] }
-      dependencies.playlistMusicClient.playSongs = { songs, startingSong in
+      dependencies.playlistMusicClient.playSongs = { songs, startingSong, _ in
         queuedIDs = songs.map { $0.id.rawValue }
         startingID = startingSong.id.rawValue
       }
@@ -632,7 +642,7 @@ struct PlaylistPlaybackModelTests {
         (title: "Third", artist: "Artist"),
       ])
       await model.prepare(shelf)
-      await model.play(shelf.songs[1].id)
+      await model.play(shelf.songs[1].id, defaultDJEnabled: false)
       return model
     }
 
@@ -644,13 +654,18 @@ struct PlaylistPlaybackModelTests {
   func soundsLikePlaysAfterSkippingOrStartsAnEmptyQueue() async throws {
     var hasCurrentEntry = true
     var actions: [String] = []
+    var routes: [PlaybackRoute] = []
     let model = await withDependencies({ dependencies in
       dependencies.playlistMusicClient.isAuthorized = { true }
       dependencies.playlistMusicClient.hasCurrentEntry = { hasCurrentEntry }
+      dependencies.playlistMusicClient.playbackRoute = { .vinylFever }
       dependencies.playlistMusicClient.librarySongs = { title in [try song(title, "Artist", id: title)] }
-      dependencies.playlistMusicClient.insertSong = { _, skip in actions.append(skip ? "insert-skip" : "insert-next") }
+      dependencies.playlistMusicClient.insertSong = { _, skip, route in
+        actions.append(skip ? "insert-skip" : "insert-next")
+        routes.append(route)
+      }
       dependencies.playlistMusicClient.play = { actions.append("play") }
-      dependencies.playlistMusicClient.playSongs = { _, _ in actions.append("queue-and-play") }
+      dependencies.playlistMusicClient.playSongs = { _, _, _ in actions.append("queue-and-play") }
     }) {
       let model = PlaylistPlaybackModel()
       await model.prepare(stagedPlaylist(tracks: [(title: "Song", artist: "Artist")]))
@@ -662,6 +677,7 @@ struct PlaylistPlaybackModelTests {
     }
 
     #expect(actions == ["insert-skip", "play", "queue-and-play", "insert-next"])
+    #expect(routes == [.vinylFever, .vinylFever])
     #expect(model.errorMessage == nil)
   }
 
@@ -729,6 +745,27 @@ struct PlaylistPlaybackModelTests {
       "attributes": attributes,
     ])
     return try JSONDecoder().decode(Song.self, from: data)
+  }
+
+  @MainActor
+  private func playbackRoute(preference: DJPreference, defaultEnabled: Bool) async throws -> PlaybackRoute? {
+    let database = try MobileDatabase.openInMemory()
+    let playlist = stagedPlaylist(name: "Playlist", tracks: [(title: "Song", artist: "Artist")])
+    try DJPreferenceStore.set(preference, for: DJPreferenceKey(playlist: playlist), in: database)
+    var route: PlaybackRoute?
+    await withDependencies({ dependencies in
+      dependencies.mobileCacheDatabase = database
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.playlistMusicClient.playlists = { [] }
+      dependencies.playlistMusicClient.librarySongs = { _ in [try song("Song", "Artist", id: "song")] }
+      dependencies.playlistMusicClient.playSongs = { _, _, selectedRoute in route = selectedRoute }
+      dependencies.networkPathClient.isOnline = { true }
+    }) {
+      let model = PlaylistPlaybackModel()
+      await model.prepare(playlist)
+      await model.play(playlist.songs[0].id, defaultDJEnabled: defaultEnabled)
+    }
+    return route
   }
 
   private func musicPlaylist(_ name: String, id: String, songs: [Song] = []) throws -> Playlist {

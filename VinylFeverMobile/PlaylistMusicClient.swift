@@ -22,7 +22,6 @@ enum MusicRepeatMode: Equatable, Sendable { case off, all, one }
 @DependencyClient
 struct PlaylistMusicClient: Sendable {
   var playbackRoute: @MainActor @Sendable () -> PlaybackRoute = { .music }
-  var djIsEnabled: @MainActor @Sendable () -> Bool = { false }
   var isAuthorized: @MainActor @Sendable () -> Bool = { false }
   var hasCurrentEntry: @MainActor @Sendable () -> Bool = { false }
   var playbackTime: @MainActor @Sendable () -> TimeInterval = { 0 }
@@ -40,11 +39,11 @@ struct PlaylistMusicClient: Sendable {
   var librarySongs: @MainActor @Sendable (String) async throws -> [Song]
   var catalogSongs: @MainActor @Sendable (String, Int) async throws -> [Song]
   var catalogSongsByIDs: @MainActor @Sendable ([String]) async throws -> [Song]
-  var playPlaylist: @MainActor @Sendable (Playlist, Playlist.Entry) async throws -> Void
-  var startSong: @MainActor @Sendable (Song) async throws -> Void
+  var playPlaylist: @MainActor @Sendable (Playlist, Playlist.Entry, PlaybackRoute) async throws -> Void
+  var startSong: @MainActor @Sendable (Song, PlaybackRoute) async throws -> Void
   var appendSongs: @MainActor @Sendable ([Song]) async throws -> Void
-  var playSongs: @MainActor @Sendable ([Song], Song) async throws -> Void
-  var insertSong: @MainActor @Sendable (Song, Bool) async throws -> Void
+  var playSongs: @MainActor @Sendable ([Song], Song, PlaybackRoute) async throws -> Void
+  var insertSong: @MainActor @Sendable (Song, Bool, PlaybackRoute) async throws -> Void
   var play: @MainActor @Sendable () async throws -> Void
   var pause: @MainActor @Sendable () async throws -> Void
   var skipToPrevious: @MainActor @Sendable () async throws -> Void
@@ -65,7 +64,6 @@ private enum PlaylistMusicClientKey: DependencyKey {
   @MainActor private static let djPlayback = DJPlaybackController()
   static let liveValue = PlaylistMusicClient(
     playbackRoute: { djPlayback.currentRoute() },
-    djIsEnabled: { UserDefaults.standard.bool(forKey: "djEnabled") },
     isAuthorized: { MusicAuthorization.currentStatus == .authorized },
     hasCurrentEntry: {
       if djPlayback.currentRoute() == .vinylFever { return ApplicationMusicPlayer.shared.queue.currentEntry != nil }
@@ -201,8 +199,8 @@ private enum PlaylistMusicClientKey: DependencyKey {
       }
       return songs
     },
-    playPlaylist: { playlist, entry in
-      if UserDefaults.standard.bool(forKey: "djEnabled") {
+    playPlaylist: { playlist, entry, route in
+      if route == .vinylFever {
         let detailedPlaylist = try await playlist.with(.entries, .tracks, preferredSource: .library)
         let songs = detailedPlaylist.entries?.compactMap({ entry -> Song? in
           if case let .song(song)? = entry.item { return song }
@@ -220,8 +218,8 @@ private enum PlaylistMusicClientKey: DependencyKey {
       player.queue = MusicPlayer.Queue(playlist: playlist, startingAt: entry)
       try await player.play()
     },
-    startSong: { song in
-      if UserDefaults.standard.bool(forKey: "djEnabled") {
+    startSong: { song, route in
+      if route == .vinylFever {
         try await djPlayback.start([song], at: song)
         return
       }
@@ -233,8 +231,8 @@ private enum PlaylistMusicClientKey: DependencyKey {
     appendSongs: { songs in
       try await SystemMusicPlayer.shared.queue.insert(songs, position: .tail)
     },
-    playSongs: { songs, startingSong in
-      if UserDefaults.standard.bool(forKey: "djEnabled") {
+    playSongs: { songs, startingSong, route in
+      if route == .vinylFever {
         try await djPlayback.start(songs, at: startingSong)
         return
       }
@@ -243,8 +241,8 @@ private enum PlaylistMusicClientKey: DependencyKey {
       player.queue = MusicPlayer.Queue(for: songs, startingAt: startingSong)
       try await player.play()
     },
-    insertSong: { song, skip in
-      if UserDefaults.standard.bool(forKey: "djEnabled"), djPlayback.playNext(song) {
+    insertSong: { song, skip, route in
+      if route == .vinylFever, djPlayback.playNext(song) {
         return
       }
       djPlayback.stop()

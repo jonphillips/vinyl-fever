@@ -264,13 +264,12 @@ struct MobileShelfCacheTests {
   }
 
   @Test
-  func garbageAndSupersededDatabasesAreReplacedWithWorkingEmptyCaches() throws {
+  func garbageAndSupersededDatabasesArePreservedWhenOpenFails() throws {
     let garbagePath = temporaryDatabasePath()
-    try Data("garbage".utf8).write(to: URL(fileURLWithPath: garbagePath))
-    let garbageDatabase = MobileDatabase.open(path: garbagePath)
-    #expect(try garbageDatabase.read { try CachedBatch.all.fetchAll($0).isEmpty })
-    try garbageDatabase.close()
-    try? FileManager.default.removeItem(atPath: garbagePath)
+    let garbageData = Data("garbage".utf8)
+    try garbageData.write(to: URL(fileURLWithPath: garbagePath))
+    #expect(throws: (any Error).self) { try MobileDatabase.openThrowing(path: garbagePath) }
+    #expect(try Data(contentsOf: URL(fileURLWithPath: garbagePath)) == garbageData)
 
     let oldPath = temporaryDatabasePath()
     let oldDatabase = try DatabaseQueue(path: oldPath)
@@ -281,10 +280,40 @@ struct MobileShelfCacheTests {
       try db.execute(sql: "INSERT INTO grdb_migrations (identifier) VALUES ('future migration')")
     }
     try oldDatabase.close()
-    let recovered = MobileDatabase.open(path: oldPath)
-    #expect(try recovered.read { try CachedBatch.all.fetchAll($0).isEmpty })
+    #expect(throws: MobileDatabaseError.olderBuild) { try MobileDatabase.openThrowing(path: oldPath) }
+    #expect(FileManager.default.fileExists(atPath: oldPath))
+    let preserved = try DatabaseQueue(path: oldPath)
+    let futureMigration = try preserved.read {
+      try String.fetchOne($0, sql: "SELECT identifier FROM grdb_migrations WHERE identifier = 'future migration'")
+    }
+    #expect(futureMigration == "future migration")
+    try preserved.close()
+    try FileManager.default.removeItem(atPath: oldPath)
+  }
+
+  @Test
+  func corruptDatabaseIsMovedAsideAndReplacedWithAnEmptyMigratedDatabase() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: "mobile-recovery-\(UUID().uuidString)")
+    let path = root.appending(path: "VinylFeverMobile.sqlite").path(percentEncoded: false)
+    let backupDirectory = root.appending(path: "Backups").path(percentEncoded: false)
+    let corruptData = Data("not a sqlite database".utf8)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    try corruptData.write(to: URL(fileURLWithPath: path))
+
+    let recovered = MobileDatabase.open(path: path, backupDirectory: backupDirectory)
+
+    let backups = try FileManager.default.contentsOfDirectory(atPath: backupDirectory)
+    #expect(backups.count == 1)
+    #expect(backups[0].hasSuffix("-VinylFeverMobile.sqlite"))
+    #expect(try Data(contentsOf: URL(fileURLWithPath: backupDirectory).appending(path: backups[0])) == corruptData)
+    let preferenceCount = try recovered.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM djPreference") }
+    let latestMigration = try recovered.read {
+      try String.fetchOne($0, sql: "SELECT identifier FROM grdb_migrations WHERE identifier = 'v4 dj preferences'")
+    }
+    #expect(preferenceCount == 0)
+    #expect(latestMigration == "v4 dj preferences")
     try recovered.close()
-    try? FileManager.default.removeItem(atPath: oldPath)
+    try FileManager.default.removeItem(at: root)
   }
 
   @Test

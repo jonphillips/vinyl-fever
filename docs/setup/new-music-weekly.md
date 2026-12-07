@@ -23,6 +23,12 @@ outside that pool must pass `check_tracks`. Each extra needs a verified release 
 reason. The chat stages the week once, and the listening helper creates the Music playlist when all
 tracks match.
 
+## Play it with the DJ
+
+On the iPhone, open **New Music Weekly**, open its **DJ** menu, and choose **DJ on** once. That
+preference belongs to the Weekly, so each Friday's new Weekly playlist will play with the DJ even
+when the shelf's default is off.
+
 ## Play Catchup by voice
 
 Songs played on this iPhone sink to **Played on this iPhone** until listening history catches up.

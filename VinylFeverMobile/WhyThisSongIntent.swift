@@ -11,7 +11,7 @@ struct WhyThisSongIntent: AppIntent {
 
   func perform() async throws -> some IntentResult & ProvidesDialog {
     let instant = Date()
-    MobileDatabase.prepareDefaultDependencies()
+    _ = MobileDatabase.prepareDefaultDependencies()
     let snapshot = await IntentPlaybackReader().read()
     let useDJPlayer = snapshot.route == .vinylFever
     let entrySong = snapshot.item?.song

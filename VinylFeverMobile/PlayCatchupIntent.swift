@@ -1,5 +1,6 @@
 import AppIntents
 import Dependencies
+import Foundation
 import MusicKit
 import OSLog
 import SQLiteData
@@ -11,7 +12,9 @@ struct PlayCatchupIntent: AppIntent {
   static var supportedModes: IntentModes { .background }
 
   func perform() async throws -> some IntentResult & ProvidesDialog {
-    MobileDatabase.prepareDefaultDependencies()
+    if let databaseError = MobileDatabase.prepareDefaultDependencies() {
+      return .result(dialog: IntentDialog(stringLiteral: databaseError))
+    }
     return .result(dialog: IntentDialog(stringLiteral: await PlayCatchupRunner().run()))
   }
 }
@@ -46,9 +49,11 @@ struct PlayCatchupRunner: Sendable {
       guard !playable.isEmpty else {
         return "None of these songs are playable in Apple Music."
       }
-      if await musicClient.djIsEnabled() {
+      let preference = (try? DJPreferenceStore.preference(for: .catchup, in: database)) ?? .asDefault
+      let route = preference.route(defaultEnabled: UserDefaults.standard.bool(forKey: "djEnabled"))
+      if route == .vinylFever {
         let song = playable[0]
-        try await musicClient.playSongs(playable, song)
+        try await musicClient.playSongs(playable, song, route)
         do {
           try ShelfCache.replaceCatchupRun(playable.map {
             CatchupRunSong(id: $0.id.rawValue, title: $0.title, artist: $0.artistName)

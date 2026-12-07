@@ -3,9 +3,9 @@
 Status: Ready
 Summary: The DJ becomes a per-playlist choice on the phone. The shelf's DJ toggle stays as the default, and each playlist, Catchup, and New Music Weekly can override it to DJ on or DJ off. The Weekly's choice carries from week to week. The chat's instructions send every request for the week's New Music to `stage_new_music_weekly`, so Friday's Weekly is one Music playlist: Apple's 25 New Music songs, then the chat's extras. Jon plays it with the DJ.
 
-Related: [M27 The DJ](../milestones/M27-the-dj.md) (S1) ·
-[M25 Weekly triage](../milestones/archive/M25-weekly-triage.md) (S5, S6) ·
-[New Music Weekly setup](../setup/new-music-weekly.md) · [Efforts index](README.md)
+Related: [M27 The DJ](../../milestones/M27-the-dj.md) (S1) ·
+[M25 Weekly triage](../../milestones/archive/M25-weekly-triage.md) (S5, S6) ·
+[New Music Weekly setup](../../setup/new-music-weekly.md) · [Efforts index](../README.md)
 
 Branch `effort/weekly-with-the-dj`, from a fresh `main`. One PR. Phone and `vf-mcp` instructions
 only. No change to iCloud formats or the Mac app.
@@ -96,7 +96,7 @@ down the right path. The DJ part is new.
   toggle is off; a DJ-off playlist calls it with `.music` while the toggle is on; the Play
   Catchup intent follows `.catchup`'s preference; Play Next follows the active route.
 - The `vf-mcp` instruction test updated; `mcp-smoke` passes.
-- Green per [../verification.md](../verification.md).
+- Green per [../verification.md](../../verification.md).
 - **Gate (Jon, iPhone), recorded by closeout:**
   1. Default off. Set New Music Weekly to DJ on, play it, and hear the first song announced.
      Play another playlist: it plays through Music with no announcement.

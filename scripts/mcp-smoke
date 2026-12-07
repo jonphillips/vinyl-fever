@@ -145,13 +145,15 @@ def main():
             fail("initialize did not serve the M23 taste-recording instructions")
         if "Before choosing songs for a new playlist, read `recommendation_outcomes` and `taste_notes`" not in instructions:
             fail("initialize did not serve the recommendation-learning instructions")
-        if "When Jon asks which New Music songs he'll keep, read kept_and_passed, choose, then call record_new_music_picks right away" not in instructions:
+        if "If Jon asks which New Music songs he'll keep, read kept_and_passed, choose, call record_new_music_picks first, then call stage_new_music_weekly for the extras and notes so those picks are kept" not in instructions:
             fail("initialize did not serve the New Music pick-recording instructions")
+        if "For other New Music week requests, call stage_new_music_weekly for the whole week; it records the picks itself." not in instructions:
+            fail("initialize did not serve the default New Music pick-recording instructions")
         if "When Jon says he's finished a New Music week, read kept_and_passed for its lastModifiedDate and call finish_new_music_week without asking him to confirm." not in instructions:
             fail("initialize did not serve the New Music finish instructions")
         if "Once it's false, review the picks" not in instructions:
             fail("initialize did not serve the completed-snapshot review instructions")
-        if "For a New Music week, read `new_music_weekly_context`" not in instructions or "call `stage_new_music_weekly`" not in instructions:
+        if "Treat any request for this week's New Music as a New Music week" not in instructions or "Never stage that week's extras by themselves with `stage_playlist`." not in instructions:
             fail("initialize did not serve the New Music Weekly instructions")
         if "outcomeSource` is `mac` and `snapshotTakenAt` is older than `finishedAt`" not in instructions:
             fail("initialize did not serve the stale-snapshot review instructions")
