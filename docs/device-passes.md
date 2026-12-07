@@ -53,7 +53,7 @@ goes in `DONE-LOG.md`.
 - **M25 S2:** Held until the mini's Messages Apple ID exists: set the phone number in Settings → Listening History, send the test message and confirm it alerts the phone, then repeat the unfound-song staging and confirm the iMessage arrives. ([M25](milestones/archive/M25-weekly-triage.md))
 - **M25 S4:** On iPhone, Catchup lists songs from the five tracked lists with their sources; play one and confirm it disappears after the next poll; keep one and confirm it disappears after refresh. ([M25](milestones/archive/M25-weekly-triage.md))
 - **M25 S3:** Follow Antidote, ALT-CTRL, Breaking Alternative, Pop Deluxe, and AltPop in Music and label each `tracked`; the following day, the tracked log has one snapshot line for each. ([M25](milestones/archive/M25-weekly-triage.md))
-- **M25 S5:** Set up the Friday automation on the mini; on the next Friday, with nobody at the mini, confirm the unattended run puts New Music Weekly in Music and on the phone by noon. ([M25](milestones/archive/M25-weekly-triage.md))
+- **M25 S5:** Replace the prompt of the existing ChatGPT scheduled task (*Predict New Music Keepers*) with the one in [setup/new-music-weekly.md](setup/new-music-weekly.md), and install the current build on the mini; on the next Friday, with nobody at the mini, confirm the unattended run puts New Music Weekly in Music and on the phone by noon. ([M25](milestones/archive/M25-weekly-triage.md))
 - **M25 S6:** On the iPhone, confirm Friday's Weekly shows the 25 Apple tracks, the notes, and the extras labeled Chat's pick; play an extra, tap Done listening, then confirm the reveal matches recommendation_outcomes in a new chat. ([M25](milestones/archive/M25-weekly-triage.md))
 - **catchup-starts-from-one-song:** After installing on iPhone: relaunch and confirm Catchup appears at once; play the top song and verify playback starts within a few seconds and Up Next fills; play a middle song, then Play All; with Vinyl Fever force-quit, say Hey Siri, Vinyl Fever Catchup and verify playback and the spoken starting song; verify a Shortcut named Catchup works by voice and from the Action button; report any skipped songs by title. ([brief](efforts/archive/catchup-starts-from-one-song.md))
 - **testflight-for-the-phone:** Install the TestFlight build over Xcode; confirm the shelf and Catchup open without a folder prompt and Siri Catchup still plays. Away from home, tap the Shortcut and confirm a new build arrives in TestFlight with its iMessage report. ([brief](efforts/archive/testflight-for-the-phone.md))
@@ -77,8 +77,6 @@ goes in `DONE-LOG.md`.
   Roles ([M25](milestones/archive/M25-weekly-triage.md)).
 - **M25 S2, when you make it:** the mini's Messages Apple ID (jon-platform `docs/always-on-mac.md`
   Phase 2 step 8). The same sender serves the TestFlight renewal and Vinyl Fever's alerts.
-- **After M25 S5 ships:** the Friday Codex automation on the mini, from
-  `docs/setup/new-music-weekly.md` ([M25](milestones/archive/M25-weekly-triage.md) Decision 3).
 - **Before M20 S1's gate:** the one-action "VF Music Feedback" shortcut, picked in Control
   Center on both devices; and TestFlight for the iPhone companion (M20 *Prerequisites*).
 - **After M20 S1's gate:** point Siri's "Music Feedback" at the intent, and Control Center at
