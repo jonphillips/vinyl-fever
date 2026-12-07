@@ -8,7 +8,7 @@ struct CatchupPlayerTests {
   func startsOneSongThenFillsInBatchesOfTen() async throws {
     var calls: [String] = []
     var client = PlaylistMusicClient()
-    client.startSong = { song in calls.append("start:\(song.id.rawValue)") }
+    client.startSong = { song, _ in calls.append("start:\(song.id.rawValue)") }
     client.appendSongs = { songs in calls.append("append:\(songs.map { $0.id.rawValue }.joined(separator: ","))") }
     let songs = try (0..<25).map(song)
 
@@ -33,7 +33,7 @@ struct CatchupPlayerTests {
   func skipsAFailedStartAndMovesToTheNextSong() async throws {
     var attempts: [String] = []
     var client = PlaylistMusicClient()
-    client.startSong = { song in
+    client.startSong = { song, _ in
       attempts.append(song.id.rawValue)
       if song.id.rawValue == "song-0" { throw TestFailure.unavailable }
     }
@@ -54,7 +54,7 @@ struct CatchupPlayerTests {
   func failsAfterThreeUnplayableStarts() async throws {
     var attempts: [String] = []
     var client = PlaylistMusicClient()
-    client.startSong = { song in
+    client.startSong = { song, _ in
       attempts.append(song.id.rawValue)
       throw TestFailure.unavailable
     }
@@ -72,7 +72,7 @@ struct CatchupPlayerTests {
   func fallsBackToSingleSongAppendsWhenABatchFails() async throws {
     var appended: [String] = []
     var client = PlaylistMusicClient()
-    client.startSong = { _ in }
+    client.startSong = { _, _ in }
     client.appendSongs = { songs in
       if songs.count > 1, songs.contains(where: { $0.id.rawValue == "song-13" }) {
         throw TestFailure.unavailable

@@ -21,9 +21,11 @@ struct VinylFeverMobileApp: App {
   @State private var createModel: PlaylistCreateModel
   @State private var catchupModel: PlaylistCatchupModel
   @State private var connectivityModel: ConnectivityModel
+  @State private var djPreferenceModel: DJPreferenceModel
+  @State private var databaseStartupError: String?
 
   init() {
-    MobileDatabase.prepareDefaultDependencies()
+    let databaseStartupError = MobileDatabase.prepareDefaultDependencies()
     prepareDependencies {
       $0.appleMusicCatalogClient = .liveValue
       $0.catalogMatchResolver = .liveValue
@@ -39,6 +41,8 @@ struct VinylFeverMobileApp: App {
     _createModel = State(initialValue: PlaylistCreateModel())
     _catchupModel = State(initialValue: PlaylistCatchupModel())
     _connectivityModel = State(initialValue: ConnectivityModel())
+    _djPreferenceModel = State(initialValue: DJPreferenceModel())
+    _databaseStartupError = State(initialValue: databaseStartupError)
   }
 
   var body: some Scene {
@@ -46,7 +50,8 @@ struct VinylFeverMobileApp: App {
       PlaylistHomeView(model: shelfModel, playbackModel: playbackModel, nowPlayingModel: nowPlayingModel,
         keepModel: keepModel, notesModel: notesModel, progressModel: progressModel,
         reviewsModel: reviewsModel, createModel: createModel, catchupModel: catchupModel,
-        connectivityModel: connectivityModel)
+        connectivityModel: connectivityModel, djPreferenceModel: djPreferenceModel,
+        databaseStartupError: databaseStartupError)
     }
   }
 }
@@ -66,6 +71,8 @@ private struct PlaylistHomeView: View {
   @Bindable var createModel: PlaylistCreateModel
   @Bindable var catchupModel: PlaylistCatchupModel
   let connectivityModel: ConnectivityModel
+  @Bindable var djPreferenceModel: DJPreferenceModel
+  let databaseStartupError: String?
 
   private var selectedPlaylist: PlaylistShelfPlaylist? {
     guard case let .playlist(id) = model.selection else { return nil }
@@ -89,9 +96,12 @@ private struct PlaylistHomeView: View {
             NavigationLink(value: PlaylistShelfSelection.playlist(weekly.id)) {
               PlaylistRow(playlist: weekly, progress: progressModel.results[weekly.id],
                 isFinished: reviewsModel.finishedEntries[weekly.id] != nil,
-                creationStatusText: model.creationStatusText(for: weekly))
+                creationStatusText: model.creationStatusText(for: weekly),
+                djPreferenceModel: djPreferenceModel, defaultDJEnabled: djEnabled)
             }
             .tag(PlaylistShelfSelection.playlist(weekly.id))
+            .contextMenu { DJPreferenceMenu(model: djPreferenceModel,
+              key: DJPreferenceKey(playlist: weekly), defaultEnabled: djEnabled) }
           } header: {
             Text("New Music Weekly")
           }
@@ -106,6 +116,7 @@ private struct PlaylistHomeView: View {
             }
           }
           .tag(PlaylistShelfSelection.catchup)
+          .contextMenu { DJPreferenceMenu(model: djPreferenceModel, key: .catchup, defaultEnabled: djEnabled) }
         }
 
         Section {
@@ -127,9 +138,12 @@ private struct PlaylistHomeView: View {
             NavigationLink(value: PlaylistShelfSelection.playlist(playlist.id)) {
               PlaylistRow(playlist: playlist, progress: progressModel.results[playlist.id],
                 isFinished: reviewsModel.finishedEntries[playlist.id] != nil,
-                creationStatusText: model.creationStatusText(for: playlist))
+                creationStatusText: model.creationStatusText(for: playlist),
+                djPreferenceModel: djPreferenceModel, defaultDJEnabled: djEnabled)
             }
             .tag(PlaylistShelfSelection.playlist(playlist.id))
+            .contextMenu { DJPreferenceMenu(model: djPreferenceModel,
+              key: DJPreferenceKey(playlist: playlist), defaultEnabled: djEnabled) }
           }
         } header: {
           Text("Playlists")
@@ -147,6 +161,7 @@ private struct PlaylistHomeView: View {
         ToolbarItem(placement: .topBarLeading) {
           Toggle(isOn: $djEnabled) { Label("DJ", systemImage: "waveform") }
             .toggleStyle(.button)
+            .help("Default playback setting for playlists set to Use default.")
         }
         ToolbarItem(placement: .topBarTrailing) {
           Button("Setup", systemImage: "gearshape") { model.setupButtonTapped() }
@@ -157,7 +172,7 @@ private struct PlaylistHomeView: View {
         if model.selection == .catchup {
           PlaylistCatchupDetailView(model: catchupModel, playbackModel: playbackModel,
             connectivityModel: connectivityModel,
-            keepModel: keepModel, notesModel: notesModel)
+            keepModel: keepModel, notesModel: notesModel, defaultDJEnabled: djEnabled)
         } else if let playlist = selectedPlaylist {
           let weeklyPresentation = playlist.batch.kind == "new-music-weekly"
             ? WeeklyPlaylistPresentation(playlist: playlist,
@@ -172,7 +187,7 @@ private struct PlaylistHomeView: View {
             playbackModel: playbackModel, connectivityModel: connectivityModel,
             keepModel: keepModel, notesModel: notesModel,
             progressModel: progressModel, reviewsModel: reviewsModel, createModel: createModel,
-            creationStatusText: model.creationStatusText(for: playlist)) {
+            creationStatusText: model.creationStatusText(for: playlist), defaultDJEnabled: djEnabled) {
             await model.refresh()
             await notesModel.refresh()
             await progressModel.refresh(model.playlists, libraryPlaylists: model.libraryPlaylists)
@@ -197,8 +212,15 @@ private struct PlaylistHomeView: View {
         ToolbarItem(placement: .topBarLeading) {
           Toggle(isOn: $djEnabled) { Label("DJ", systemImage: "waveform") }
             .toggleStyle(.button)
+            .help("Default playback setting for playlists set to Use default.")
         }
-        ToolbarItem(placement: .topBarTrailing) {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+          if model.selection == .catchup {
+            DJPreferenceMenu(model: djPreferenceModel, key: .catchup, defaultEnabled: djEnabled)
+          } else if let selectedPlaylist {
+            DJPreferenceMenu(model: djPreferenceModel, key: DJPreferenceKey(playlist: selectedPlaylist),
+              defaultEnabled: djEnabled)
+          }
           Button("Setup", systemImage: "gearshape") { model.setupButtonTapped() }
         }
       }
@@ -237,6 +259,7 @@ private struct PlaylistHomeView: View {
       progressModel.loadCache()
       catchupModel.loadCache()
       await model.refresh()
+      djPreferenceModel.load([.catchup] + model.playlists.map(DJPreferenceKey.init))
       await catchupModel.refresh(currentWeeklyTrackKeys: model.weeklyTrackKeys)
       await notesModel.refresh()
       await progressModel.refresh(model.playlists, libraryPlaylists: model.libraryPlaylists)
@@ -245,6 +268,9 @@ private struct PlaylistHomeView: View {
       if horizontalSizeClass == .regular, model.selection == nil {
         model.selectFirstPlaylistIfNeeded()
       }
+    }
+    .onChange(of: model.playlists) { _, playlists in
+      djPreferenceModel.load([.catchup] + playlists.map(DJPreferenceKey.init))
     }
     .onChange(of: model.selectedSegment) { _, _ in
       if horizontalSizeClass == .regular { model.selectFirstPlaylistIfNeeded() }
@@ -294,6 +320,14 @@ private struct PlaylistHomeView: View {
         }
       }
     }
+    .overlay {
+      if let databaseStartupError {
+        ContentUnavailableView("Install the current Vinyl Fever build", systemImage: "exclamationmark.triangle",
+          description: Text(databaseStartupError))
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .background(.regularMaterial)
+      }
+    }
   }
 }
 
@@ -303,6 +337,7 @@ private struct PlaylistCatchupDetailView: View {
   let connectivityModel: ConnectivityModel
   let keepModel: PlaylistKeepModel
   let notesModel: PlaylistTasteNotesModel
+  let defaultDJEnabled: Bool
 
   var body: some View {
     ScrollView {
@@ -316,7 +351,7 @@ private struct PlaylistCatchupDetailView: View {
               Task {
                 await playbackModel.prepareCatchup(model.displayedSongs,
                   unplayedIDs: Set(model.unplayedSongs.map(\.id)))
-                await playbackModel.playAllCatchup()
+                await playbackModel.playAllCatchup(defaultDJEnabled: defaultDJEnabled)
               }
             } label: {
               if playbackModel.isPreparingPlayback { ProgressView().accessibilityLabel("Preparing playlist") }
@@ -428,6 +463,8 @@ private struct PlaylistRow: View {
   let progress: PlaylistProgressResult?
   let isFinished: Bool
   let creationStatusText: String?
+  @Bindable var djPreferenceModel: DJPreferenceModel
+  let defaultDJEnabled: Bool
 
   private var title: String {
     guard let name = playlist.batch.playlist?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
@@ -437,21 +474,63 @@ private struct PlaylistRow: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
-      Text(title).font(.headline).lineLimit(2)
-      if isFinished {
-        Label("Done", systemImage: "checkmark.circle.fill")
+    HStack(spacing: 10) {
+      VStack(alignment: .leading, spacing: 4) {
+        Text(title).font(.headline).lineLimit(2)
+        if isFinished {
+          Label("Done", systemImage: "checkmark.circle.fill")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        Text("\(playlist.stagedDate) · \(playlist.songCount) songs · \(playlist.newSongCount) new\(creationStatusText.map { " · " + $0 } ?? "")")
           .font(.caption)
           .foregroundStyle(.secondary)
+          .lineLimit(2)
+        if let progress { PlaylistProgressBar(counts: progress.counts) }
       }
-      Text("\(playlist.stagedDate) · \(playlist.songCount) songs · \(playlist.newSongCount) new\(creationStatusText.map { " · " + $0 } ?? "")")
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .lineLimit(2)
-      if let progress { PlaylistProgressBar(counts: progress.counts) }
+      Spacer(minLength: 0)
+      DJPreferenceStatus(preference: djPreferenceModel.preference(for: DJPreferenceKey(playlist: playlist)))
     }
     .padding(.vertical, 4)
     .accessibilityElement(children: .combine)
+  }
+}
+
+private struct DJPreferenceMenu: View {
+  @Bindable var model: DJPreferenceModel
+  let key: DJPreferenceKey
+  let defaultEnabled: Bool
+
+  private var preference: DJPreference { model.preference(for: key) }
+
+  var body: some View {
+    Menu {
+      Button("Use default (\(defaultEnabled ? "On" : "Off"))", systemImage: preference == .asDefault ? "checkmark" : "") {
+        model.set(.asDefault, for: key)
+      }
+      Button("DJ on", systemImage: preference == .on ? "checkmark" : "waveform") {
+        model.set(.on, for: key)
+      }
+      Button("DJ off", systemImage: preference == .off ? "checkmark" : "waveform.slash") {
+        model.set(.off, for: key)
+      }
+    } label: {
+      Label("DJ", systemImage: preference.route(defaultEnabled: defaultEnabled) == .vinylFever
+        ? "waveform" : "waveform.slash")
+    }
+    .accessibilityLabel("DJ preference")
+  }
+}
+
+private struct DJPreferenceStatus: View {
+  let preference: DJPreference
+
+  var body: some View {
+    switch preference {
+    case .asDefault: EmptyView()
+    case .on: Image(systemName: "waveform").accessibilityLabel("DJ on for this playlist")
+    case .off: Image(systemName: "waveform.slash").accessibilityLabel("DJ off for this playlist")
+    }
   }
 }
 
@@ -534,6 +613,7 @@ private struct PlaylistDetailView: View {
   let reviewsModel: PlaylistReviewsModel
   @Bindable var createModel: PlaylistCreateModel
   let creationStatusText: String?
+  let defaultDJEnabled: Bool
   let refresh: () async -> Void
 
   private var isNotInMusicYet: Bool { creationStatusText != nil }
@@ -559,7 +639,7 @@ private struct PlaylistDetailView: View {
   private var playAllAction: some View {
     Button {
       guard let first = playlist.songs.first else { return }
-      Task { await playbackModel.play(first.id) }
+      Task { await playbackModel.play(first.id, defaultDJEnabled: defaultDJEnabled) }
     } label: {
       if playbackModel.isPreparingPlayback {
         ProgressView().accessibilityLabel("Preparing playlist")
@@ -874,7 +954,6 @@ private struct FullScreenPlayerView: View {
   @Bindable var model: NowPlayingModel
   @Bindable var notesModel: PlaylistTasteNotesModel
   @Bindable var lyricsModel: LyricsModel
-  @AppStorage("djEnabled") private var djEnabled = false
   let artworkTransition: Namespace.ID
   @State private var scrubberValue: TimeInterval = 0
   @State private var isScrubbing = false
@@ -963,7 +1042,7 @@ private struct FullScreenPlayerView: View {
 
   @ViewBuilder
   private func playerPanel(_ item: NowPlayingItem) -> some View {
-    if model.playerPanel == .upNext && !djEnabled {
+    if model.playerPanel == .upNext && model.playbackRoute == .music {
       upNextContent(item)
     } else {
       lyricsContent(item)
@@ -1068,14 +1147,14 @@ private struct FullScreenPlayerView: View {
       Spacer()
       AirPlayPicker().frame(width: 54, height: 44)
       Spacer()
-      if djEnabled {
+      if model.playbackRoute == .vinylFever {
         Button { model.toggleShuffle() } label: {
           Image(systemName: "shuffle")
             .foregroundStyle(.white.opacity(model.shuffleMode == .on ? 1 : 0.6))
             .frame(width: 44, height: 44)
         }.accessibilityLabel(model.shuffleMode == .on ? "Turn Shuffle off" : "Turn Shuffle on")
       }
-      if !djEnabled {
+      if model.playbackRoute == .music {
         Button { toggleUpNext() } label: {
         Image(systemName: "list.bullet")
           .frame(width: 44, height: 44)
@@ -1252,6 +1331,7 @@ private extension MusicRepeatMode {
 }
 
 private struct PlaylistSongView: View {
+  @AppStorage("djEnabled") private var djEnabled = false
   let song: PlaylistShelfSong
   let playbackModel: PlaylistPlaybackModel
   let keepModel: PlaylistKeepModel
@@ -1270,7 +1350,7 @@ private struct PlaylistSongView: View {
       ProgressView().accessibilityLabel("Finding \(song.title)")
     } else if let resolved = playbackModel.resolvedSongs[song.id] {
       Button("Play", systemImage: "play.fill") {
-        Task { await playbackModel.play(song.id) }
+        Task { await playbackModel.play(song.id, defaultDJEnabled: djEnabled) }
       }
       .accessibilityLabel("Play \(song.title) by \(song.artist)")
 

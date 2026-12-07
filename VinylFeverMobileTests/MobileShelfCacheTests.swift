@@ -264,13 +264,12 @@ struct MobileShelfCacheTests {
   }
 
   @Test
-  func garbageAndSupersededDatabasesAreReplacedWithWorkingEmptyCaches() throws {
+  func garbageAndSupersededDatabasesArePreservedWhenOpenFails() throws {
     let garbagePath = temporaryDatabasePath()
-    try Data("garbage".utf8).write(to: URL(fileURLWithPath: garbagePath))
-    let garbageDatabase = MobileDatabase.open(path: garbagePath)
-    #expect(try garbageDatabase.read { try CachedBatch.all.fetchAll($0).isEmpty })
-    try garbageDatabase.close()
-    try? FileManager.default.removeItem(atPath: garbagePath)
+    let garbageData = Data("garbage".utf8)
+    try garbageData.write(to: URL(fileURLWithPath: garbagePath))
+    #expect(throws: (any Error).self) { try MobileDatabase.openThrowing(path: garbagePath) }
+    #expect(try Data(contentsOf: URL(fileURLWithPath: garbagePath)) == garbageData)
 
     let oldPath = temporaryDatabasePath()
     let oldDatabase = try DatabaseQueue(path: oldPath)
@@ -281,10 +280,15 @@ struct MobileShelfCacheTests {
       try db.execute(sql: "INSERT INTO grdb_migrations (identifier) VALUES ('future migration')")
     }
     try oldDatabase.close()
-    let recovered = MobileDatabase.open(path: oldPath)
-    #expect(try recovered.read { try CachedBatch.all.fetchAll($0).isEmpty })
-    try recovered.close()
-    try? FileManager.default.removeItem(atPath: oldPath)
+    #expect(throws: MobileDatabaseError.olderBuild) { try MobileDatabase.openThrowing(path: oldPath) }
+    #expect(FileManager.default.fileExists(atPath: oldPath))
+    let preserved = try DatabaseQueue(path: oldPath)
+    let futureMigration = try preserved.read {
+      try String.fetchOne($0, sql: "SELECT identifier FROM grdb_migrations WHERE identifier = 'future migration'")
+    }
+    #expect(futureMigration == "future migration")
+    try preserved.close()
+    try FileManager.default.removeItem(atPath: oldPath)
   }
 
   @Test

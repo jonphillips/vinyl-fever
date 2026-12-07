@@ -151,7 +151,7 @@ def main():
             fail("initialize did not serve the New Music finish instructions")
         if "Once it's false, review the picks" not in instructions:
             fail("initialize did not serve the completed-snapshot review instructions")
-        if "For a New Music week, read `new_music_weekly_context`" not in instructions or "call `stage_new_music_weekly`" not in instructions:
+        if "Treat any request for this week's New Music as a New Music week" not in instructions or "Never stage that week's extras by themselves with `stage_playlist`." not in instructions:
             fail("initialize did not serve the New Music Weekly instructions")
         if "outcomeSource` is `mac` and `snapshotTakenAt` is older than `finishedAt`" not in instructions:
             fail("initialize did not serve the stale-snapshot review instructions")

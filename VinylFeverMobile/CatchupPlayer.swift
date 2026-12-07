@@ -30,7 +30,7 @@ struct CatchupPlayer: Sendable {
     for index in 0..<startCount {
       let song = songs[index]
       do {
-        try await client.startSong(song)
+        try await client.startSong(song, .music)
         return .started(song: song, skipped: skipped, remaining: Array(songs.dropFirst(index + 1)))
       } catch {
         if error is CancellationError || Task.isCancelled { return .failed(error.localizedDescription) }

@@ -100,7 +100,7 @@ struct PlayCatchupIntentTests {
         requestedIDs = ids
         return try ids.map { try song($0, playable: $0 != "song-0") }
       }
-      dependencies.playlistMusicClient.startSong = { song in startedID = song.id.rawValue }
+      dependencies.playlistMusicClient.startSong = { song, _ in startedID = song.id.rawValue }
       dependencies.playlistMusicClient.appendSongs = { _ in }
     }) {
       await PlayCatchupRunner(loadCache: { cached }).run()
@@ -123,7 +123,7 @@ struct PlayCatchupIntentTests {
         requestedIDs = ids
         return try ids.map { try song($0, playable: true) }
       }
-      dependencies.playlistMusicClient.startSong = { _ in }
+      dependencies.playlistMusicClient.startSong = { _, _ in }
       dependencies.playlistMusicClient.appendSongs = { _ in }
     }) {
       await PlayCatchupRunner(loadCache: { (0..<4).map { catchupSong("song-\($0)") } }).run()
@@ -135,20 +135,25 @@ struct PlayCatchupIntentTests {
   @Test @MainActor
   func intentUsesTheDJPlayerWhenEnabled() async throws {
     let database = try MobileDatabase.openInMemory()
+    try DJPreferenceStore.set(.on, for: .catchup, in: database)
     var playedIDs: [String] = []
+    var route: PlaybackRoute?
     let message = await withDependencies({ dependencies in
       dependencies.defaultDatabase = database
       dependencies.playlistMusicClient.isAuthorized = { true }
-      dependencies.playlistMusicClient.djIsEnabled = { true }
       dependencies.playlistMusicClient.catalogSongsByIDs = { ids in try ids.map { try song($0, playable: true) } }
-      dependencies.playlistMusicClient.playSongs = { songs, _ in playedIDs = songs.map { $0.id.rawValue } }
-      dependencies.playlistMusicClient.startSong = { _ in Issue.record("DJ Catchup should replace its queue in one operation") }
+      dependencies.playlistMusicClient.playSongs = { songs, _, routeValue in
+        playedIDs = songs.map { $0.id.rawValue }
+        route = routeValue
+      }
+      dependencies.playlistMusicClient.startSong = { _, _ in Issue.record("DJ Catchup should replace its queue in one operation") }
       dependencies.playlistMusicClient.appendSongs = { _ in Issue.record("DJ Catchup must not append to Music's queue") }
     }) {
       await PlayCatchupRunner(loadCache: { (0..<12).map { catchupSong("song-\($0)") } }).run()
     }
 
     #expect(playedIDs == (0..<12).map { "song-\($0)" })
+    #expect(route == .vinylFever)
     #expect(message == "Playing Catchup with the DJ, starting with song-0.")
     #expect(try ShelfCache.loadCatchupRun(from: database).map(\.id) == (0..<12).map { "song-\($0)" })
   }
@@ -162,7 +167,7 @@ struct PlayCatchupIntentTests {
       dependencies.defaultDatabase = database
       dependencies.playlistMusicClient.isAuthorized = { true }
       dependencies.playlistMusicClient.catalogSongsByIDs = { ids in try ids.map { try song($0, playable: true) } }
-      dependencies.playlistMusicClient.startSong = { song in
+      dependencies.playlistMusicClient.startSong = { song, _ in
         attempts.append(song.id.rawValue)
         throw NSError(domain: "Music", code: attempts.count)
       }
