@@ -39,10 +39,10 @@ struct PlaylistMusicClient: Sendable {
   var librarySongs: @MainActor @Sendable (String) async throws -> [Song]
   var catalogSongs: @MainActor @Sendable (String, Int) async throws -> [Song]
   var catalogSongsByIDs: @MainActor @Sendable ([String]) async throws -> [Song]
-  var playPlaylist: @MainActor @Sendable (Playlist, Playlist.Entry, PlaybackRoute) async throws -> Void
+  var playPlaylist: @MainActor @Sendable (Playlist, Playlist.Entry, PlaybackRoute, DJScript?) async throws -> Void
   var startSong: @MainActor @Sendable (Song, PlaybackRoute) async throws -> Void
   var appendSongs: @MainActor @Sendable ([Song]) async throws -> Void
-  var playSongs: @MainActor @Sendable ([Song], Song, PlaybackRoute) async throws -> Void
+  var playSongs: @MainActor @Sendable ([Song], Song, PlaybackRoute, DJScript?) async throws -> Void
   var insertSong: @MainActor @Sendable (Song, Bool, PlaybackRoute) async throws -> Void
   var play: @MainActor @Sendable () async throws -> Void
   var pause: @MainActor @Sendable () async throws -> Void
@@ -199,7 +199,7 @@ private enum PlaylistMusicClientKey: DependencyKey {
       }
       return songs
     },
-    playPlaylist: { playlist, entry, route in
+    playPlaylist: { playlist, entry, route, script in
       if route == .vinylFever {
         let detailedPlaylist = try await playlist.with(.entries, .tracks, preferredSource: .library)
         let songs = detailedPlaylist.entries?.compactMap({ entry -> Song? in
@@ -210,7 +210,7 @@ private enum PlaylistMusicClientKey: DependencyKey {
         let startingSong = songs.first(where: { $0.title == entry.title && $0.artistName == entry.artistName })
           ?? songs.first
         guard let startingSong else { throw PlaylistPlaybackError.noPlayablePlaylistEntries }
-        try await djPlayback.start(songs, at: startingSong)
+        try await djPlayback.start(songs, at: startingSong, script: script)
         return
       }
       djPlayback.stop()
@@ -231,9 +231,9 @@ private enum PlaylistMusicClientKey: DependencyKey {
     appendSongs: { songs in
       try await SystemMusicPlayer.shared.queue.insert(songs, position: .tail)
     },
-    playSongs: { songs, startingSong, route in
+    playSongs: { songs, startingSong, route, script in
       if route == .vinylFever {
-        try await djPlayback.start(songs, at: startingSong)
+        try await djPlayback.start(songs, at: startingSong, script: script)
         return
       }
       djPlayback.stop()
@@ -251,7 +251,7 @@ private enum PlaylistMusicClientKey: DependencyKey {
       if skip { try await player.skipToNextEntry() }
     },
     play: {
-      if djPlayback.currentRoute() == .vinylFever { try await ApplicationMusicPlayer.shared.play() }
+      if djPlayback.currentRoute() == .vinylFever { try await djPlayback.play() }
       else { try await SystemMusicPlayer.shared.play() }
     },
     pause: {

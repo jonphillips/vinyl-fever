@@ -1,6 +1,5 @@
-# Next Up — The DJ, Short or Long, per playlist
+# Next Up — nothing dispatched
 
-**Slices:** effort `dj-long`
-**Briefs:** [docs/efforts/dj-long.md](efforts/dj-long.md)
-**Done when:** per the brief
+Nothing dispatched.
+
 **Owed:** see [device-passes.md](device-passes.md)

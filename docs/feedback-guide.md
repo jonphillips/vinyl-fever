@@ -86,6 +86,9 @@ Fever. Vinyl Fever records which songs were new to you at that moment (M18 S1's 
 6. **Telling the chat directly works too.** "Note that I passed on X because …" is recorded word
    for word, the same as a Music Feedback note.
 
+On the phone, each playlist can use the DJ's Short or Long setting. Long reads the song's story
+or why, and New Music Weekly's notes, so the words staged by the chat are what you hear.
+
 ## Music Feedback, the shortcut
 
 The shortcut was called VF Note until 2026-10-25. Siri heard "VF Note" as a request to take a

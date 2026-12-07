@@ -242,7 +242,8 @@ final class PlaylistPlaybackModel {
       if playbackRoute == .vinylFever {
         let startingSong = playable[0]
         do {
-          try await client.playSongs(playable, startingSong, playbackRoute)
+          try await client.playSongs(playable, startingSong, playbackRoute,
+            djScript(defaultDJEnabled: defaultDJEnabled))
           guard playbackAttemptID == attemptID else { return }
           if let cacheDatabase {
             try ShelfCache.replaceCatchupRun(playable.map {
@@ -307,8 +308,9 @@ final class PlaylistPlaybackModel {
           )
         })
         if let entry {
-          try await client.playPlaylist(matchedPlaylist, entry,
-            resolvedPlaybackRoute(defaultDJEnabled: defaultDJEnabled))
+          let route = resolvedPlaybackRoute(defaultDJEnabled: defaultDJEnabled)
+          try await client.playPlaylist(matchedPlaylist, entry, route,
+            djScript(defaultDJEnabled: defaultDJEnabled))
           errorMessage = nil
           return
         }
@@ -320,8 +322,9 @@ final class PlaylistPlaybackModel {
         errorMessage = "That song couldn't be added to the queue."
         return
       }
-      try await client.playSongs(orderedSongs, startingSong,
-        resolvedPlaybackRoute(defaultDJEnabled: defaultDJEnabled))
+      let route = resolvedPlaybackRoute(defaultDJEnabled: defaultDJEnabled)
+      try await client.playSongs(orderedSongs, startingSong, route,
+        djScript(defaultDJEnabled: defaultDJEnabled))
       errorMessage = nil
     } catch {
       errorMessage = network.isOnline() ? error.localizedDescription : Self.offlinePlaybackMessage
@@ -373,7 +376,7 @@ final class PlaylistPlaybackModel {
     }
     do {
       if afterCurrent, !client.hasCurrentEntry() {
-        try await client.playSongs([song], song, client.playbackRoute())
+        try await client.playSongs([song], song, client.playbackRoute(), nil)
       } else {
         try await client.insertSong(song, afterCurrent, client.playbackRoute())
         if afterCurrent { try await client.play() }
@@ -389,6 +392,17 @@ final class PlaylistPlaybackModel {
       let preference = try? DJPreferenceStore.preference(for: activeDJPreferenceKey, in: cacheDatabase)
     else { return defaultDJEnabled ? .vinylFever : .music }
     return preference.route(defaultEnabled: defaultDJEnabled)
+  }
+
+  private func djScript(defaultDJEnabled: Bool) -> DJScript? {
+    let preference = cacheDatabase.flatMap { try? DJPreferenceStore.preference(for: activeDJPreferenceKey, in: $0) }
+      ?? .asDefault
+    guard let length = preference.length(defaultEnabled: defaultDJEnabled) else { return nil }
+    let isWeekly = activeDJPreferenceKey == .newMusicWeekly
+    return DJScript(length: length, lines: songs.map { song in
+      DJScriptLine(title: song.title, artist: song.artist,
+        commentary: DJCommentary.text(for: song, isWeekly: isWeekly))
+    })
   }
 
   func observeCurrentEntry() async {

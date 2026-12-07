@@ -164,6 +164,80 @@ struct DJPlaybackControllerTests {
     #expect(controller.playNext(song) == false)
   }
 
+  @Test func longScriptSpeaksCommentaryForTheMatchingSong() async throws {
+    let songs = try (0..<2).map { try song($0) }
+    var changes: AsyncStream<(DJTrack?, DJProbeSnapshot)>.Continuation?
+    var spoken: [String] = []
+    let controller = withDependencies({ dependencies in
+      dependencies.djPlayerClient.startQueue = { _, _ in }
+      dependencies.djPlayerClient.pause = { _ in }
+      dependencies.djPlayerClient.restart = { _ in }
+      dependencies.djPlayerClient.play = { _ in }
+      dependencies.djPlayerClient.changes = { arm in
+        guard arm == .vinylFever else { return AsyncStream { $0.finish() } }
+        return AsyncStream { changes = $0 }
+      }
+      dependencies.djPlayerClient.snapshot = { _ in .init(playbackStatus: "playing", playbackTime: 0) }
+      dependencies.djSpeechClient.speak = { text, _, _, _, _ in
+        spoken.append(text)
+        return .init(voice: "test", startedAt: Date(), durationMilliseconds: 0, wasCutOff: false)
+      }
+      dependencies.djSpeechClient.stop = {}
+      dependencies.continuousClock = TestClock()
+    }) { DJPlaybackController() }
+
+    try await controller.start(songs, at: songs[0], script: DJScript(length: .long, lines: [
+      DJScriptLine(title: "Song 0", artist: "Artist", commentary: "A staged story."),
+    ]))
+    while changes == nil { await Task.yield() }
+    changes?.yield((track(0), .init(playbackStatus: "playing", playbackTime: 1, catalogID: "song-0")))
+    for _ in 0..<100 where spoken.isEmpty { await Task.yield() }
+    changes?.yield((track(1), .init(playbackStatus: "playing", playbackTime: 1, catalogID: "song-1")))
+    for _ in 0..<100 where spoken.count < 2 { await Task.yield() }
+
+    #expect(spoken == ["Song 0, by Artist. A staged story.", "Song 1, by Artist."])
+    controller.stop()
+  }
+
+  @Test func playStopsAnInProgressAnnouncementAndResumesOnce() async throws {
+    let song = try song(0)
+    var changes: AsyncStream<(DJTrack?, DJProbeSnapshot)>.Continuation?
+    var speechContinuation: CheckedContinuation<Void, Never>?
+    var playCount = 0
+    var stopCount = 0
+    let controller = withDependencies({ dependencies in
+      dependencies.djPlayerClient.startQueue = { _, _ in }
+      dependencies.djPlayerClient.pause = { _ in }
+      dependencies.djPlayerClient.restart = { _ in }
+      dependencies.djPlayerClient.play = { _ in playCount += 1 }
+      dependencies.djPlayerClient.changes = { arm in
+        guard arm == .vinylFever else { return AsyncStream { $0.finish() } }
+        return AsyncStream { changes = $0 }
+      }
+      dependencies.djPlayerClient.snapshot = { _ in .init(playbackStatus: "playing", playbackTime: 0) }
+      dependencies.djSpeechClient.speak = { _, _, _, _, _ in
+        await withCheckedContinuation { speechContinuation = $0 }
+        return .init(voice: "test", startedAt: Date(), durationMilliseconds: 0, wasCutOff: true)
+      }
+      dependencies.djSpeechClient.stop = {
+        stopCount += 1
+        speechContinuation?.resume()
+        speechContinuation = nil
+      }
+      dependencies.continuousClock = TestClock()
+    }) { DJPlaybackController() }
+
+    try await controller.start([song], at: song)
+    while changes == nil { await Task.yield() }
+    changes?.yield((track(0), .init(playbackStatus: "playing", playbackTime: 1, catalogID: "song-0")))
+    while speechContinuation == nil { await Task.yield() }
+    try await controller.play()
+
+    #expect(stopCount == 2)
+    #expect(playCount == 1)
+    controller.stop()
+  }
+
   @Test func newMusicSongSwitchesTheObservedPlaybackRoute() async throws {
     let song = try song(0)
     var musicChanges: AsyncStream<(DJTrack?, DJProbeSnapshot)>.Continuation?

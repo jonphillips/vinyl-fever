@@ -162,7 +162,7 @@ private struct PlaylistHomeView: View {
         ToolbarItem(placement: .topBarLeading) {
           Toggle(isOn: $djEnabled) { Label("DJ", systemImage: "waveform") }
             .toggleStyle(.button)
-            .help("Default playback setting for playlists set to Use default.")
+            .help("When on, playlists using the default play with Short announcements.")
         }
         ToolbarItem(placement: .topBarTrailing) {
           Button("Setup", systemImage: "gearshape") { model.setupButtonTapped() }
@@ -213,7 +213,7 @@ private struct PlaylistHomeView: View {
         ToolbarItem(placement: .topBarLeading) {
           Toggle(isOn: $djEnabled) { Label("DJ", systemImage: "waveform") }
             .toggleStyle(.button)
-            .help("Default playback setting for playlists set to Use default.")
+            .help("When on, playlists using the default play with Short announcements.")
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
           if model.selection == .catchup {
@@ -510,9 +510,10 @@ private struct DJPreferenceMenu: View {
         get: { preference },
         set: { model.set($0, for: key) }
       )) {
-        Text("Use default (\(defaultEnabled ? "On" : "Off"))").tag(DJPreference.asDefault)
-        Text("DJ on").tag(DJPreference.on)
+        Text("Use default (\(defaultEnabled ? "Short" : "Off"))").tag(DJPreference.asDefault)
         Text("DJ off").tag(DJPreference.off)
+        Text("Short").tag(DJPreference.short)
+        if key != .catchup { Text("Long").tag(DJPreference.long) }
       }
       .pickerStyle(.inline)
     } label: {
@@ -529,8 +530,9 @@ private struct DJPreferenceStatus: View {
   var body: some View {
     switch preference {
     case .asDefault: EmptyView()
-    case .on: Image(systemName: "waveform").accessibilityLabel("DJ on for this playlist")
     case .off: Image(systemName: "waveform.slash").accessibilityLabel("DJ off for this playlist")
+    case .short: Image(systemName: "waveform").accessibilityLabel("DJ short for this playlist")
+    case .long: Image(systemName: "waveform").accessibilityLabel("DJ long for this playlist")
     }
   }
 }

@@ -1,7 +1,7 @@
 import Foundation
 
 public enum DJAnnouncement {
-  public static func text(title: String, artist: String, album: String?, releaseYear: Int?) -> String {
+  public static func text(title: String, artist: String, album: String?, releaseYear: Int?, commentary: String? = nil) -> String {
     let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
       .replacingOccurrences(of: #"\s*(?:\[[^\]]*\]|\(feat\.[^\)]*\))$"#, with: "", options: [.regularExpression, .caseInsensitive])
     let artist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -17,6 +17,22 @@ public enum DJAnnouncement {
       if let releaseYear { sentence += ", from the \(releaseYear) album \(album)" }
       else { sentence += ", from the album \(album)" }
     }
-    return sentence + "."
+    sentence += "."
+    if let commentary = commentary?.trimmingCharacters(in: .whitespacesAndNewlines), !commentary.isEmpty {
+      sentence += " \(commentary)"
+    }
+    return sentence
+  }
+}
+
+public enum DJCommentary {
+  public static func text(for song: PlaylistShelfSong, isWeekly: Bool) -> String? {
+    let note = isWeekly ? song.note?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+    let paragraph = song.paragraph?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let parts = [note, paragraph].compactMap { value in
+      value.flatMap { $0.isEmpty ? nil : $0 }
+    }
+    guard !parts.isEmpty else { return nil }
+    return parts.joined(separator: " ")
   }
 }

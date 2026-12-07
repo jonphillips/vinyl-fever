@@ -53,7 +53,12 @@ struct PlayCatchupRunner: Sendable {
       let route = preference.route(defaultEnabled: UserDefaults.standard.bool(forKey: "djEnabled"))
       if route == .vinylFever {
         let song = playable[0]
-        try await musicClient.playSongs(playable, song, route)
+        let script = preference.length(defaultEnabled: UserDefaults.standard.bool(forKey: "djEnabled")).map { length in
+          DJScript(length: length, lines: playable.map {
+            DJScriptLine(title: $0.title, artist: $0.artistName, commentary: nil)
+          })
+        }
+        try await musicClient.playSongs(playable, song, route, script)
         do {
           try ShelfCache.replaceCatchupRun(playable.map {
             CatchupRunSong(id: $0.id.rawValue, title: $0.title, artist: $0.artistName)

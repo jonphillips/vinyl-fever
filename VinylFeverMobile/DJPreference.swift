@@ -7,16 +7,39 @@ import VinylFeverNotes
 
 enum DJPreference: String, CaseIterable, Equatable, Hashable, Sendable {
   case asDefault = "as-default"
-  case on
   case off
+  case short
+  case long
 
   func route(defaultEnabled: Bool) -> PlaybackRoute {
     switch self {
     case .asDefault: defaultEnabled ? .vinylFever : .music
-    case .on: .vinylFever
     case .off: .music
+    case .short, .long: .vinylFever
     }
   }
+
+  func length(defaultEnabled: Bool) -> DJLength? {
+    switch self {
+    case .asDefault: defaultEnabled ? .short : nil
+    case .off: nil
+    case .short: .short
+    case .long: .long
+    }
+  }
+}
+
+enum DJLength: Equatable, Sendable { case short, long }
+
+struct DJScript: Equatable, Sendable {
+  var length: DJLength
+  var lines: [DJScriptLine]
+}
+
+struct DJScriptLine: Equatable, Sendable {
+  var title: String
+  var artist: String
+  var commentary: String?
 }
 
 enum DJPreferenceKey: Hashable, Sendable {

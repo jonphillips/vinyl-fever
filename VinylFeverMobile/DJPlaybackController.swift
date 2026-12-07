@@ -1,5 +1,6 @@
 import Dependencies
 import Foundation
+import MediaPlayer
 import OSLog
 import MusicKit
 import VinylFeverNotes
@@ -12,9 +13,12 @@ final class DJPlaybackController {
   private(set) var route: PlaybackRoute = .music
   private(set) var isShuffled = false
   private var queue: DJQueue?
+  private var script: DJScript?
   private var observation: Task<Void, Never>?
   private var endMonitor: Task<Void, Never>?
   private var announcement: Task<Void, Never>?
+  private var remotePlayCommandTarget: Any?
+  private var remoteToggleCommandTarget: Any?
   private var lastObservedID: String?
   private var musicEntryIDAtStart: String?
   private var pendingPlayNextID: String?
@@ -36,7 +40,8 @@ final class DJPlaybackController {
     route
   }
 
-  func start(_ songs: [Song], at song: Song) async throws {
+  func start(_ songs: [Song], at song: Song, script: DJScript? = nil) async throws {
+    self.script = script
     queue = DJQueue(songs: songs, startingAt: song)
     pendingPlayNextID = nil
     isShuffled = false
@@ -91,12 +96,26 @@ final class DJPlaybackController {
     if route == .vinylFever { Task { await player.stop(.vinylFever) } }
     stopObservation()
     announcement?.cancel()
+    removeRemotePlaybackTargets()
     speech.stop()
     queue = nil
+    script = nil
     pendingPlayNextID = nil
     route = .music
     musicEntryIDAtStart = nil
     isShuffled = false
+  }
+
+  func play() async throws {
+    guard route == .vinylFever else { return }
+    let currentAnnouncement = announcement
+    currentAnnouncement?.cancel()
+    removeRemotePlaybackTargets()
+    speech.stop()
+    await currentAnnouncement?.value
+    announcement = nil
+    guard route == .vinylFever else { return }
+    try await player.play(.vinylFever)
   }
 
   private func observe() {
@@ -165,6 +184,7 @@ final class DJPlaybackController {
     let batch = queue.advanceToNextBatch()
     guard !batch.isEmpty else {
       route = .music
+      script = nil
       stopObservation()
       announcement?.cancel()
       speech.stop()
@@ -212,14 +232,48 @@ final class DJPlaybackController {
   private func announce(_ track: DJTrack) async {
     guard !Task.isCancelled else { return }
     try? await player.pause(.vinylFever)
+    guard !Task.isCancelled else { return }
     try? await player.restart(.vinylFever)
+    guard !Task.isCancelled else { return }
+    let line = script?.lines.first { line in
+      MusicFeedback.matches(FeedbackSong(title: line.title, artist: line.artist),
+        FeedbackSong(title: track.title, artist: track.artist))
+    }
+    let commentary = script?.length == .long ? line?.commentary : nil
     let text = DJAnnouncement.text(title: track.title, artist: track.artist, album: track.album,
-      releaseYear: track.releaseYear)
+      releaseYear: track.releaseYear, commentary: commentary)
     let voice = UserDefaults.standard.string(forKey: "djVoiceIdentifier")
     let rate = (UserDefaults.standard.object(forKey: "djVoiceRate") as? NSNumber)?.floatValue ?? 0.5
+    installRemotePlaybackTargets()
     _ = await speech.speak(text, .vinylFever, false, voice, rate)
+    removeRemotePlaybackTargets()
     guard !Task.isCancelled else { return }
     try? await player.play(.vinylFever)
+  }
+
+  private func installRemotePlaybackTargets() {
+    removeRemotePlaybackTargets()
+    let center = MPRemoteCommandCenter.shared()
+    remotePlayCommandTarget = center.playCommand.addTarget { [weak self] _ in
+      Task { @MainActor [weak self] in try? await self?.play() }
+      return .success
+    }
+    remoteToggleCommandTarget = center.togglePlayPauseCommand.addTarget { [weak self] _ in
+      Task { @MainActor [weak self] in try? await self?.play() }
+      return .success
+    }
+  }
+
+  private func removeRemotePlaybackTargets() {
+    let center = MPRemoteCommandCenter.shared()
+    if let remotePlayCommandTarget {
+      center.playCommand.removeTarget(remotePlayCommandTarget)
+      self.remotePlayCommandTarget = nil
+    }
+    if let remoteToggleCommandTarget {
+      center.togglePlayPauseCommand.removeTarget(remoteToggleCommandTarget)
+      self.remoteToggleCommandTarget = nil
+    }
   }
 
   private func stopObservation() {
