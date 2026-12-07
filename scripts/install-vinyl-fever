@@ -2,9 +2,11 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
+source "$repo_root/scripts/lib/install-vinyl-fever-processes.sh"
 platform_root="$repo_root/../jon-platform"
 configuration="Debug"
 dry_run=false
+yes=false
 while (($#)); do
   case "$1" in
     --configuration)
@@ -16,8 +18,12 @@ while (($#)); do
       dry_run=true
       shift
       ;;
+    --yes)
+      yes=true
+      shift
+      ;;
     -h|--help)
-      echo "Usage: scripts/install-vinyl-fever [--configuration Debug|Release] [-n]"
+      echo "Usage: scripts/install-vinyl-fever [--configuration Debug|Release] [--yes] [-n]"
       exit 0
       ;;
     *) echo "error: unknown argument: $1" >&2; exit 2 ;;
@@ -48,7 +54,9 @@ xcodegen generate
 Verify codesign, bundled vf-mcp, embedded Vinyl Fever Dev Profile, and this Mac's Provisioning UDID
 Read expected_build from the current Git commit and built_build from $build_app/Contents/Info.plist
 Fail before staging if built_build is unknown or does not match expected_build
-If Vinyl Fever is running, prompt and quit it
+Find GUI Vinyl Fever PIDs with ps, excluding --poll-listening
+If Vinyl Fever is running, confirm on the terminal or skip with --yes
+Send SIGTERM to the GUI app and wait up to 30 seconds for its normal quit
 Stage $build_app beside $installed_app, swap it in while retaining the previous app
 Touch $installed_app and re-register it with Launch Services so macOS re-reads its icon
 If $tunnel_label is loaded, kickstart it and wait for /readyz
@@ -66,14 +74,23 @@ xcodegen generate
 # -skipMacroValidation: SwiftPM keeps one macro approval per package, tied to the approved commit.
 # Building in jon-platform's Apps.xcworkspace approves different versions than this project pins,
 # so a plain build here fails "changed since a previous approval". jon-platform scripts/build does the same.
-"$platform_root/scripts/quiet-run" xcodebuild \
+if ! build_output="$("$platform_root/scripts/quiet-run" xcodebuild \
   -project VinylFever.xcodeproj \
   -scheme VinylFever \
   -configuration "$configuration" \
   -destination 'platform=macOS' \
   -derivedDataPath "$derived_data" \
   -skipMacroValidation \
-  build
+  build 2>&1)"; then
+  printf '%s\n' "$build_output" >&2
+  build_log="$(printf '%s\n' "$build_output" | sed -n 's/^--- .*full log: //p' | tail -n 1)"
+  if printf '%s\n' "$build_output" | grep -q 'errSecInternalComponent' \
+    || { [[ -n "$build_log" ]] && grep -q 'errSecInternalComponent' "$build_log"; }; then
+    echo 'Unlock the login keychain for this SSH session: security unlock-keychain ~/Library/Keychains/login.keychain-db' >&2
+  fi
+  exit 1
+fi
+printf '%s\n' "$build_output"
 xcodegen generate
 
 expected_build="$(git -C "$repo_root" rev-parse --short HEAD)"
@@ -117,25 +134,6 @@ if ! /usr/libexec/PlistBuddy -c 'Print :ProvisionedDevices' "$profile_plist" 2>/
 fi
 echo "provisioning: $profile_name includes this Mac"
 
-automation_message="Vinyl Fever can't check whether it's running. Allow your terminal to control System Events (System Settings → Privacy & Security → Automation), or quit Vinyl Fever, then run this again."
-running_count() {
-  local output
-  if [[ "${VF_INSTALL_RUNNING_COUNT:-}" == denied ]]; then
-    echo "$automation_message" >&2
-    return 1
-  elif [[ -n "${VF_INSTALL_RUNNING_COUNT:-}" ]]; then
-    output="$VF_INSTALL_RUNNING_COUNT"
-  elif ! output="$(/usr/bin/osascript -e 'tell application "System Events" to count (every process whose bundle identifier is "com.jonphillips.vinylfever" and background only is false)' 2>/dev/null)"; then
-    echo "$automation_message" >&2
-    return 1
-  fi
-  if [[ ! "$output" =~ ^[0-9]+$ ]]; then
-    echo "$automation_message" >&2
-    return 1
-  fi
-  printf '%s\n' "$output"
-}
-
 stage_app="/Applications/.VinylFever.app.install-new.$$"
 previous_app="/Applications/.VinylFever.app.install-previous.$$"
 swapped=false
@@ -169,17 +167,22 @@ cleanup() {
 }
 trap cleanup EXIT
 
-count="$(running_count)" || exit 1
+count="$(vinyl_fever_running_count)" || exit 1
 if ((count > 0)); then
-  /usr/bin/osascript -e 'display dialog "Vinyl Fever is running. Quit it to install the verified build?" buttons {"Cancel", "Quit Vinyl Fever"} default button "Quit Vinyl Fever" with title "Install Vinyl Fever"' >/dev/null
   quit_for_install=true
-  /usr/bin/osascript -e 'tell application id "com.jonphillips.vinylfever" to quit'
+  if ! vinyl_fever_confirm_quit "$yes" "$built_build"; then
+    quit_for_install=false
+    exit 1
+  fi
+  while IFS= read -r pid; do
+    [[ -n "$pid" ]] && kill -TERM "$pid"
+  done < <(vinyl_fever_gui_pids)
   for _ in {1..30}; do
-    count="$(running_count)" || exit 1
+    count="$(vinyl_fever_running_count)" || exit 1
     if ((count == 0)); then break; fi
     sleep 1
   done
-  count="$(running_count)" || exit 1
+  count="$(vinyl_fever_running_count)" || exit 1
   [[ "$count" -eq 0 ]] || {
     echo "error: Vinyl Fever is still running after 30 seconds; quit it before installing" >&2
     exit 1

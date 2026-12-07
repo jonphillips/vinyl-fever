@@ -1,0 +1,28 @@
+#!/bin/bash
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "$0")/.." && pwd)"
+source "$repo_root/scripts/lib/install-vinyl-fever-processes.sh"
+
+fail() {
+  echo "install-vinyl-fever process check failed at line $1" >&2
+  exit 1
+}
+
+poll_only=$'140 /Applications/VinylFever.app/Contents/MacOS/VinylFever --poll-listening'
+app_and_poll=$'140 /Applications/VinylFever.app/Contents/MacOS/VinylFever\n141 /Applications/VinylFever.app/Contents/MacOS/VinylFever --poll-listening'
+
+[[ "$(VF_INSTALL_PS_OUTPUT="$poll_only" vinyl_fever_running_count)" == 0 ]] || fail "$LINENO"
+[[ "$(VF_INSTALL_PS_OUTPUT="$app_and_poll" vinyl_fever_running_count)" == 1 ]] || fail "$LINENO"
+[[ "$(VF_INSTALL_RUNNING_COUNT=3 vinyl_fever_running_count)" == 3 ]] || fail "$LINENO"
+
+if message="$(VF_INSTALL_PS_OUTPUT="$app_and_poll" vinyl_fever_confirm_quit false abc1234 </dev/null 2>&1)"; then
+  echo "error: non-terminal confirmation unexpectedly succeeded" >&2
+  exit 1
+fi
+[[ "$message" == "Vinyl Fever is running; rerun with --yes to quit it" ]] || fail "$LINENO"
+
+message="$(VF_INSTALL_PS_OUTPUT="$app_and_poll" vinyl_fever_confirm_quit true abc1234 </dev/null 2>&1)"
+[[ -z "$message" ]] || fail "$LINENO"
+
+echo "install-vinyl-fever process and confirmation checks: passed"

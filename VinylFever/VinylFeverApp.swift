@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Dependencies
 import Foundation
 import MusicKit
@@ -44,6 +45,7 @@ enum VinylFeverMain {
       if pollFailed { exit(EXIT_FAILURE) }
       return
     }
+    TerminationSignalHandler.installIfNeeded(arguments: CommandLine.arguments)
     if context == .live, await openInstalledCopyIfRunningBuildIsStale() { return }
     let legacyPath = VinylFeverDatabase.legacyDatabaseURL.path(percentEncoded: false)
     let databasePath = VinylFeverDatabase.liveDatabaseURL.path(percentEncoded: false)
@@ -64,6 +66,28 @@ enum VinylFeverMain {
       Task.detached(priority: .utility) { runDailyBackup() }
     }
     VinylFeverWindow.main()
+  }
+}
+
+func shouldInstallTerminationSignalHandler(arguments: [String]) -> Bool {
+  !arguments.contains("--poll-listening")
+}
+
+@MainActor
+private enum TerminationSignalHandler {
+  private static var source: DispatchSourceSignal?
+
+  static func installIfNeeded(arguments: [String]) {
+    guard shouldInstallTerminationSignalHandler(arguments: arguments) else { return }
+    signal(SIGTERM, SIG_IGN)
+    let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+    source.setEventHandler {
+      MainActor.assumeIsolated {
+        NSApplication.shared.terminate(nil)
+      }
+    }
+    source.resume()
+    self.source = source
   }
 }
 

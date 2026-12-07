@@ -75,9 +75,23 @@ must be a Mac where Vinyl Fever runs and has built a snapshot.
    xcodegen generate
    ```
 
-7. Build the `VinylFever` scheme and copy `VinylFever.app` from the build products to
-   `/Applications`. The tunnel profile, Login Items, and the MCP client configs all use that
-   path.
+7. Install the app with `scripts/install-vinyl-fever` from the Build Mac. To install over SSH
+   while Jon is logged in at its console, run:
+
+   ```bash
+   cd ~/code/vinyl-fever
+   scripts/install-vinyl-fever --yes
+   ```
+
+   Without `--yes`, an interactive terminal asks before quitting the running app. If the build
+   reports `errSecInternalComponent`, unlock the login keychain for that SSH session and retry:
+
+   ```bash
+   security unlock-keychain ~/Library/Keychains/login.keychain-db
+   ```
+
+   The installer verifies and replaces `/Applications/VinylFever.app`, then reopens it after
+   success or rollback. The tunnel profile, Login Items, and MCP client configs use that path.
 8. For the legacy scripts only, run the Python setup in [scripts/README.md](../../scripts/README.md).
 
 **First launch.** Open Vinyl Fever and:

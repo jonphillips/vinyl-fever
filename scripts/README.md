@@ -1,5 +1,11 @@
 # Legacy scripts
 
+## Installing Vinyl Fever
+
+[`install-vinyl-fever`](install-vinyl-fever) builds, verifies, and installs the Mac app. Use
+`--yes` to confirm quitting a running app from a non-interactive terminal or SSH session; without
+it, the installer asks on an interactive terminal.
+
 These Python and shell tools are the current music-library workflow engines and
 serve as **evidence**, not as the product interface. The plan (see
 [../docs/technical-architecture.md](../docs/technical-architecture.md), Script
