@@ -451,6 +451,9 @@ results here from Jon's walks and the probe file, then plans S1 and S2 in a plan
   - Jon's own evidence: which tracked playlist a song came from, his notes and keeps for the
     artist, and the chat's reason when it picked the song.
 
+  Reading the chat's staged words as they are comes first, as the DJ's Long setting
+  ([effort](../efforts/dj-long.md)). S3 adds what the chat didn't write.
+
   The writing goes through `ModelClient`. A fact is spoken only if it traces to one of those
   sources (Decision 3). There will be a setting for how much it says. A cloud voice through Jon's
   own key is an option here if Zoe wears thin. Before planning S3, the architect reads
@@ -478,6 +481,9 @@ Added 2026-12-03 with M27. Merging this plan PR approves them.
 3. **Nothing spoken is made up (architect, 2026-12-03).** Jon can't check a fact while he's
    crossing the street, and a wrong fact is worse than none. S0 speaks catalog metadata only.
    S2's facts each trace to a source.
+   *Amended (Jon, 2026-12-07):* the chat's own staged words (a song's story, why, or Weekly note)
+   are read as they are, without attribution, when a playlist's DJ is set to Long
+   ([effort](../efforts/dj-long.md)). This decision still governs lines Vinyl Fever writes itself (S3).
 4. **The voice is on the device (architect, 2026-12-03).** S0 sends nothing off the phone. S2
    writes the lines ahead of time on Wi-Fi so the walk needs no network.
 5. **The probe logs, so Jon only gives impressions (architect, 2026-12-03).** Every event goes to
