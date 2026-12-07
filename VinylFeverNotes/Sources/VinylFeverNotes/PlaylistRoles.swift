@@ -20,6 +20,7 @@ public struct PlaylistRole: RawRepresentable, Codable, CaseIterable, Hashable, S
   public static let collection = Self(rawValue: "collection")
   public static let vinylFever = Self(rawValue: "vinyl-fever")
   public static let ignore = Self(rawValue: "ignore")
+  public static let keepRoles: Set<PlaylistRole> = [.keepers, .curated, .situational, .collection]
   public static let allCases = [keepers, replay, curated, situational, auditioned, discoveryInbox,
     followed, tracked, appleMix, collection, vinylFever, ignore]
 
@@ -31,6 +32,14 @@ public struct PlaylistRole: RawRepresentable, Codable, CaseIterable, Hashable, S
   public func encode(to encoder: Encoder) throws {
     var value = encoder.singleValueContainer()
     try value.encode(rawValue)
+  }
+}
+
+public enum KeptPlaylistRule {
+  public static func counts(
+    role: PlaylistRole?, isJonsOwn: Bool, name: String, vinylFeverNames: Set<String>
+  ) -> Bool {
+    isJonsOwn && (role.map(PlaylistRole.keepRoles.contains) ?? true) && !vinylFeverNames.contains(name)
   }
 }
 

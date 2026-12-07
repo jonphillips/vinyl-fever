@@ -5,6 +5,7 @@ struct TrackedPlaylistFolderRead: Sendable {
   var snapshots: [TrackedPlaylistSnapshot]
   var unreadableFileCount: Int
   var totalFileCount: Int
+  var vinylFeverNames: Set<String> = []
 }
 
 enum TrackedPlaylistFolderReader {
@@ -13,8 +14,14 @@ enum TrackedPlaylistFolderReader {
       includes: { $0.hasSuffix(".jsonl") }, missingDirectoryIsUnavailable: false,
       emptyDirectoryIsUnavailable: false)
     let records = TrackedPlaylistExposureCodec.readFiles(files.files)
+    let recommendations = TasteFolderReader.read(folder: folder, subdirectory: "recommendations",
+      includes: { $0.hasSuffix(".jsonl") }, missingDirectoryIsUnavailable: false,
+      emptyDirectoryIsUnavailable: false)
+    let ledger = RecommendationLedgerCodec.readFiles(recommendations.files)
     return TrackedPlaylistFolderRead(
       snapshots: records.compactMap { if case let .snapshot(value) = $0 { value } else { nil } },
-      unreadableFileCount: files.unreadableFileCount, totalFileCount: files.totalFileCount)
+      unreadableFileCount: files.unreadableFileCount + recommendations.unreadableFileCount,
+      totalFileCount: files.totalFileCount + recommendations.totalFileCount,
+      vinylFeverNames: Set(ledger.batches.compactMap(\.playlist).filter { !$0.isEmpty }))
   }
 }

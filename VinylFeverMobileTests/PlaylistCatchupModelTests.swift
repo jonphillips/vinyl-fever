@@ -35,6 +35,7 @@ struct PlaylistCatchupModelTests {
       dependencies.date.now = Date(timeIntervalSince1970: 1_800_000_000)
       dependencies.keepLibraryClient.isAuthorized = { true }
       dependencies.keepLibraryClient.libraryPlaylists = { [] }
+      dependencies.keepLibraryClient.keptTrackKeys = { _ in [:] }
       dependencies.keepLibraryClient.readRoles = { nil }
       dependencies.playlistListeningLogClient.read = { _, _ in [] }
       dependencies.playlistCatchupFolderClient.read = {
@@ -93,6 +94,7 @@ struct PlaylistCatchupModelTests {
       dependencies.date.now = Date(timeIntervalSince1970: 1_800_000_000)
       dependencies.keepLibraryClient.isAuthorized = { true }
       dependencies.keepLibraryClient.libraryPlaylists = { [] }
+      dependencies.keepLibraryClient.keptTrackKeys = { _ in [:] }
       dependencies.keepLibraryClient.readRoles = { nil }
       dependencies.playlistListeningLogClient.read = { _, _ in [] }
       dependencies.playlistCatchupFolderClient.read = { try await gate.read() }
@@ -109,6 +111,38 @@ struct PlaylistCatchupModelTests {
     await refresh.value
     #expect(model.songs.map(\.id) == ["fresh"])
     #expect(try ShelfCache.loadCatchup(from: database).map(\.id) == ["fresh"])
+  }
+
+  @Test @MainActor
+  func refreshDropsTrackKeptInCuratedPlaylist() async {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let candidate = snapshotSong("candidate", "Candidate")
+    let model = withDependencies({ dependencies in
+      dependencies.date.now = now
+      dependencies.keepLibraryClient.isAuthorized = { true }
+      dependencies.keepLibraryClient.libraryPlaylists = {
+        [KeepLibraryPlaylist(id: "curated", name: "Power Pop", isJonsOwn: true)]
+      }
+      dependencies.keepLibraryClient.readRoles = {
+        PlaylistRoles(updatedAt: now, playlists: [
+          PlaylistRoleEntry(persistentID: "curated", name: "Power Pop", role: .curated),
+        ])
+      }
+      dependencies.keepLibraryClient.keptTrackKeys = { playlists in
+        guard playlists.map(\.name) == ["Power Pop"] else { return [:] }
+        return [ListeningTrackKey.make(artist: candidate.artist, title: candidate.title): ["Power Pop"]]
+      }
+      dependencies.playlistListeningLogClient.read = { _, _ in [] }
+      dependencies.playlistCatchupFolderClient.read = {
+        TrackedPlaylistFolderRead(snapshots: [snapshot([candidate])], unreadableFileCount: 0, totalFileCount: 1)
+      }
+      dependencies.networkPathClient.isOnline = { true }
+    }) { PlaylistCatchupModel() }
+
+    await model.refresh()
+
+    #expect(model.isAvailable)
+    #expect(model.songs.isEmpty)
   }
 
   @Test @MainActor
@@ -224,6 +258,7 @@ struct PlaylistCatchupModelTests {
       dependencies.date.now = Date(timeIntervalSince1970: 1_800_000_000)
       dependencies.keepLibraryClient.isAuthorized = { true }
       dependencies.keepLibraryClient.libraryPlaylists = { [] }
+      dependencies.keepLibraryClient.keptTrackKeys = { _ in [:] }
       dependencies.keepLibraryClient.readRoles = { nil }
       dependencies.playlistListeningLogClient.read = { _, _ in [] }
       dependencies.playlistCatchupFolderClient.read = {

@@ -70,15 +70,22 @@ final class PlaylistProgressModel {
         library = try await keepClient.libraryPlaylists()
       }
       let roles = try await keepClient.readRoles()
-      let names = Set(roles?.playlists.filter { $0.role == .keepers }.map(\.name)
-        ?? library.map(\.name).filter { $0 == "Vinyl Fever Keepers" || $0.range(of: SelectionPlaylistName.pattern, options: .regularExpression) != nil })
-      var readKeepers: [PlaylistKeeperTracks] = []
-      for libraryPlaylist in library where names.contains(libraryPlaylist.name) {
-        let tracks: [KeepLibraryTrack]
-        do { tracks = try await keepClient.tracks(libraryPlaylist.id) }
-        catch { throw PlaylistProgressReadError.playlist(name: libraryPlaylist.name, underlying: error) }
-        readKeepers.append(PlaylistKeeperTracks(name: libraryPlaylist.name,
-          tracks: tracks.map { PlaylistTrackIdentity(title: $0.title, artist: $0.artist) }))
+      let vinylFeverNames = Set(playlists.compactMap { $0.batch.playlist }.filter { !$0.isEmpty })
+      let keptPlaylists = library.filter { playlist in
+        KeptPlaylistRule.counts(role: playlist.role(in: library, roles: roles),
+          isJonsOwn: playlist.isJonsOwn, name: playlist.name, vinylFeverNames: vinylFeverNames)
+      }
+      let keptTrackNamesByKey: [String: Set<String>]
+      do {
+        keptTrackNamesByKey = try await keepClient.keptTrackKeys(keptPlaylists)
+      } catch let error as KeepLibraryTracksReadError {
+        let name = keptPlaylists.first(where: { $0.id == error.playlistID })?.name ?? "your playlists"
+        throw PlaylistProgressReadError.playlist(name: name, underlying: error.underlying)
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch {
+        let name = keptPlaylists.first?.name ?? "your playlists"
+        throw PlaylistProgressReadError.playlist(name: name, underlying: error)
       }
       let noteRead: PlaylistTasteNotesFolderRead
       do {
@@ -96,8 +103,9 @@ final class PlaylistProgressModel {
 
       let notes = TasteNotesCodec.uniqueNewestFirst(noteRead.result.notes)
       let calculation = await Task.detached(priority: .userInitiated) {
-        var index = PlaylistProgressIndex(playlists: playlists, keepers: readKeepers,
+        var index = PlaylistProgressIndex(playlists: playlists, keepers: [],
           plays: readPlays, notes: notes)
+        index.addKeepers(trackNamesByKey: keptTrackNamesByKey)
         let results = Dictionary(uniqueKeysWithValues: playlists.map { ($0.id, index.result(for: $0)) })
         return (index, results)
       }.value
@@ -105,6 +113,8 @@ final class PlaylistProgressModel {
       results = calculation.1
       isAvailable = true
       saveCache()
+    } catch is CancellationError {
+      return
     } catch {
       // Keep the last successful cache visible while evidence sources are unavailable.
       if hasUnreadableListeningLog { return }

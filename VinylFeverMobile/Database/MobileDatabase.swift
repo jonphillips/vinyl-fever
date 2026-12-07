@@ -211,6 +211,10 @@ enum MobileDatabase {
         ) STRICT
         """).execute(db)
     }
+    migrator.registerMigration("v5 library playlist metadata") { db in
+      try #sql("ALTER TABLE \"cachedLibraryPlaylist\" ADD COLUMN \"isJonsOwn\" INTEGER NOT NULL DEFAULT 0").execute(db)
+      try #sql("ALTER TABLE \"cachedLibraryPlaylist\" ADD COLUMN \"lastModifiedDate\" REAL").execute(db)
+    }
     guard try !database.read({ try migrator.hasBeenSuperseded($0) }) else {
       throw MobileDatabaseError.olderBuild
     }

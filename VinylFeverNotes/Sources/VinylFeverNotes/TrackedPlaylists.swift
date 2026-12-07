@@ -138,7 +138,9 @@ public enum PlaylistCatchup {
     for snapshot in latestSnapshots {
       for track in snapshot.tracks {
         let key = ListeningTextNormalizer.trackKey(artist: track.artist, title: track.title)
-        guard !heardTrackKeys.contains(key), !keeperTrackKeys.contains(key),
+        // Keeper keys use the shared song key, as `PlaylistProgressIndex` and the phone's track cache do.
+        guard !heardTrackKeys.contains(key),
+          !keeperTrackKeys.contains(ListeningTrackKey.make(artist: track.artist, title: track.title)),
           !currentWeeklyCatalogIDs.contains(track.catalogID), !currentWeeklyTrackKeys.contains(key)
         else { continue }
         if var existing = byCatalogID[track.catalogID] {

@@ -3,8 +3,8 @@
 Status: Ready
 Summary: Today a song counts as kept only in a `keepers` playlist (Vinyl Fever Keepers or a Selections playlist). A song Jon files in Power Pop or Dinner Party 2024 shows as passed on the phone, and the chat counts it as passed too. Jon (2026-12-07): adding a song to any playlist counts as keeping it. One shared rule now decides which playlists count: any playlist Jon made himself, except Vinyl Fever's own, and except the ones he marked `ignore` or `discovery-inbox`. The phone's progress and Catchup use it, and so do the Mac's playlist reviews, New Music weeks, outcomes, and the Weekly's Catchup pool.
 
-Related: [Taste intelligence](../taste-intelligence.md) (roles) · [Feedback guide](../feedback-guide.md) ·
-[Reviews count the keeps Jon saw](archive/review-keeps-from-phone.md) · [Efforts index](README.md)
+Related: [Taste intelligence](../../taste-intelligence.md) (roles) · [Feedback guide](../../feedback-guide.md) ·
+[Reviews count the keeps Jon saw](review-keeps-from-phone.md) · [Efforts index](../README.md)
 
 Branch `effort/kept-in-any-playlist`, from a fresh `main`. One PR. No change to synced data or
 file formats.
@@ -124,4 +124,4 @@ but only `keepers` count as kept." Jon has reversed that.
 - **Persisting the track cache across launches.** Add it if a cold refresh is too slow on the
   device pass.
 - **The Mac snapshot's own staleness** (as in
-  [Reviews count the keeps Jon saw](archive/review-keeps-from-phone.md)).
+  [Reviews count the keeps Jon saw](review-keeps-from-phone.md)).

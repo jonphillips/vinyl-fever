@@ -4,6 +4,36 @@ import VinylFeverCore
 import VinylFeverListening
 
 struct TasteIntelligenceTests {
+  @Test func curatedAndUnlabeledUserPlaylistsCountButSmartAndLedgerPlaylistsDoNot() {
+    let date = Date(timeIntervalSince1970: 1_800_000_000)
+    let tracks = [
+      LibraryTrack(persistentID: "curated-song", name: "Curated Song", artist: "Artist"),
+      LibraryTrack(persistentID: "unlabeled-song", name: "Unlabeled Song", artist: "Artist"),
+      LibraryTrack(persistentID: "smart-song", name: "Smart Song", artist: "Artist"),
+      LibraryTrack(persistentID: "ledger-song", name: "Ledger Song", artist: "Artist"),
+    ]
+    let snapshot = LibrarySnapshot(generatedAt: date, tracks: tracks, playlists: [
+      LibraryPlaylist(persistentID: "curated", name: "Power Pop", kind: .user, members: ["curated-song"]),
+      LibraryPlaylist(persistentID: "unlabeled", name: "Dinner Party", kind: .user, members: ["unlabeled-song"]),
+      LibraryPlaylist(persistentID: "smart", name: "Smart Mix", kind: .smart, members: ["smart-song"]),
+      LibraryPlaylist(persistentID: "ledger", name: "Vinyl Fever Mix", kind: .user, members: ["ledger-song"]),
+    ])
+    let roles = PlaylistRoles(updatedAt: date, playlists: [
+      PlaylistRoleEntry(persistentID: "curated", name: "Power Pop", role: .curated),
+      PlaylistRoleEntry(persistentID: "smart", name: "Smart Mix", role: .keepers),
+    ])
+    let week = NewMusicWeek(lastModifiedDate: date, fetchedAt: date, host: "Mac", tracks: [
+      NewMusicTrack(catalogID: "curated-song", title: "Curated Song", artist: "Artist"),
+      NewMusicTrack(catalogID: "unlabeled-song", title: "Unlabeled Song", artist: "Artist"),
+      NewMusicTrack(catalogID: "smart-song", title: "Smart Song", artist: "Artist"),
+      NewMusicTrack(catalogID: "ledger-song", title: "Ledger Song", artist: "Artist"),
+    ])
+    let result = TasteIntelligence.keptAndPassed(weeks: [week], snapshot: snapshot, roles: roles,
+      log: ListeningLog(streams: [], now: date), now: date, vinylFeverNames: ["Vinyl Fever Mix"])[0]
+
+    #expect(result.counts == ["kept": 2, "pending": 2])
+  }
+
   @Test("finished New Music weeks pass unkept songs once the snapshot reaches the finish time")
   func finishedWeekOverridesListeningWindow() {
     let date = Date(timeIntervalSince1970: 1_800_000_000)

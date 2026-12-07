@@ -1,5 +1,6 @@
 import Foundation
 import VinylFeverListening
+import VinylFeverNotes
 
 public struct CurationSong: Codable, Equatable, Sendable {
   public var artist: String
@@ -183,19 +184,20 @@ public enum TasteIntelligence {
 
   public static func keptAndPassed(weeks: [NewMusicWeek], snapshot: LibrarySnapshot,
     roles: PlaylistRoles, log: ListeningLog, now: Date, limit: Int = 8,
-    finishedAtByWeek: [Date: Date] = [:]) -> [NewMusicWeekResult] {
+    finishedAtByWeek: [Date: Date] = [:], vinylFeverNames: Set<String> = []) -> [NewMusicWeekResult] {
     let selectedWeeks = Array(weeks.sorted { $0.lastModifiedDate > $1.lastModifiedDate }.prefix(max(1, limit)))
     let classifier = classificationIndex(snapshot: snapshot, roles: roles, log: log,
-      dates: selectedWeeks.map(\.lastModifiedDate))
+      dates: selectedWeeks.map(\.lastModifiedDate), vinylFeverNames: vinylFeverNames)
     return selectedWeeks.map { classifyWeek($0, snapshot: snapshot, classifier: classifier, now: now,
       finishedAt: finishedAtByWeek[$0.lastModifiedDate]) }
   }
 
   private static func classificationIndex(snapshot: LibrarySnapshot, roles: PlaylistRoles,
-    log: ListeningLog, dates: [Date]) -> ClassificationIndex {
+    log: ListeningLog, dates: [Date], vinylFeverNames: Set<String>) -> ClassificationIndex {
     let artists = Set(snapshot.tracks.map(\.artist) + snapshot.outsideTracks.values.map(\.artist))
     let identity = ArtistIdentity(knownArtists: artists)
-    let keepKeys = keepKeys(snapshot: snapshot, roles: roles, identity: identity)
+    let keepKeys = keepKeys(snapshot: snapshot, roles: roles, identity: identity,
+      vinylFeverNames: vinylFeverNames)
     let keyedPlays = log.plays.map { (windowEnd: $0.windowEnd,
       key: songKey(artist: $0.item.artist, title: $0.item.title, identity: identity)) }
     return ClassificationIndex(identity: identity, keepKeys: keepKeys,
@@ -266,11 +268,12 @@ public enum TasteIntelligence {
 
   public static func recommendationOutcomes(ledger: RecommendationLedgerReadResult, weeks: [NewMusicWeek],
     snapshot: LibrarySnapshot, roles: PlaylistRoles, log: ListeningLog, now: Date, limit: Int = 10,
-    finishedAtByWeek: [Date: Date] = [:]) -> RecommendationOutcomes {
+    finishedAtByWeek: [Date: Date] = [:], vinylFeverNames: Set<String> = []) -> RecommendationOutcomes {
     let sorted = Array(ledger.batches.sorted { $0.recordedAt > $1.recordedAt }.prefix(max(1, limit)))
     let needsWeekClassifications = sorted.contains { $0.kind == "new-music-picks" || $0.kind == "new-music-weekly" }
     let dates = (needsWeekClassifications ? weeks.map(\.lastModifiedDate) : []) + sorted.map { $0.batchDate ?? $0.recordedAt }
-    let classifier = classificationIndex(snapshot: snapshot, roles: roles, log: log, dates: dates)
+    let classifier = classificationIndex(snapshot: snapshot, roles: roles, log: log, dates: dates,
+      vinylFeverNames: vinylFeverNames)
     var resultByDate: [Date: NewMusicWeekResult] = [:]
     if needsWeekClassifications {
       for week in weeks { resultByDate[week.lastModifiedDate] = classifyWeek(week, snapshot: snapshot, classifier: classifier, now: now,
@@ -331,10 +334,14 @@ public enum TasteIntelligence {
       listeningCoverage: log.coverage, snapshotAge: max(0, now.timeIntervalSince(snapshot.generatedAt)))
   }
 
-  private static func keepKeys(snapshot: LibrarySnapshot, roles: PlaylistRoles, identity: ArtistIdentity) -> Set<String> {
+  private static func keepKeys(snapshot: LibrarySnapshot, roles: PlaylistRoles, identity: ArtistIdentity,
+    vinylFeverNames: Set<String>) -> Set<String> {
     let resolved = PlaylistRoleMatcher.resolve(snapshot: snapshot, roles: roles)
     let tracks = Dictionary(snapshot.tracks.map { ($0.persistentID, $0) }, uniquingKeysWith: { first, _ in first })
-    return Set(resolved.filter { $0.role == .keepers }.flatMap { row in row.playlist.members.compactMap { id in
+    return Set(resolved.filter { row in
+      KeptPlaylistRule.counts(role: row.role, isJonsOwn: row.playlist.kind == .user,
+        name: row.playlist.name, vinylFeverNames: vinylFeverNames)
+    }.flatMap { row in row.playlist.members.compactMap { id in
       let track = tracks[id]; let outside = snapshot.outsideTracks[id]
       guard let artist = track?.artist ?? outside?.artist, let title = track?.name ?? outside?.name else { return nil }
       return songKey(artist: artist, title: title, identity: identity)

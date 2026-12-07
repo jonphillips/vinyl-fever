@@ -100,6 +100,12 @@ public struct PlaylistProgressIndex: Sendable {
     keeperNamesByTrackKey[trackKey(artist: artist, title: title), default: []].insert(name)
   }
 
+  public mutating func addKeepers(trackNamesByKey: [String: Set<String>]) {
+    for (key, names) in trackNamesByKey {
+      keeperNamesByTrackKey[key, default: []].formUnion(names)
+    }
+  }
+
   /// Uses the established note matcher once per newly read note; later progress projections are O(songs).
   public mutating func addNotes(_ notes: [TasteNote], playlists: [PlaylistShelfPlaylist]) {
     let songs = playlists.flatMap(\.songs)

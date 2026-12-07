@@ -155,13 +155,11 @@ final class PlaylistCatchupModel {
       let folderRead = try await folderClient.read()
       let library = try await keepClient.libraryPlaylists()
       let roles = try await keepClient.readRoles()
-      let keeperNames = Set(roles?.playlists.filter { $0.role == .keepers }.map(\.name)
-        ?? library.map(\.name).filter { $0 == "Vinyl Fever Keepers" || $0.range(of: SelectionPlaylistName.pattern, options: .regularExpression) != nil })
-      var keeperTrackKeys = Set<String>()
-      for playlist in library where keeperNames.contains(playlist.name) {
-        let tracks = try await keepClient.tracks(playlist.id)
-        keeperTrackKeys.formUnion(tracks.map { ListeningTextNormalizer.trackKey(artist: $0.artist, title: $0.title) })
+      let keptPlaylists = library.filter { playlist in
+        KeptPlaylistRule.counts(role: playlist.role(in: library, roles: roles),
+          isJonsOwn: playlist.isJonsOwn, name: playlist.name, vinylFeverNames: folderRead.vinylFeverNames)
       }
+      let keeperTrackKeys = Set(try await keepClient.keptTrackKeys(keptPlaylists).keys)
       let plays = try await listeningClient.read(Self.earliestListeningDate, now)
       let heardKeys = Set(plays.map { ListeningTextNormalizer.trackKey(artist: $0.item.artist, title: $0.item.title) })
       songs = PlaylistCatchup.make(snapshots: folderRead.snapshots, heardTrackKeys: heardKeys,
@@ -178,6 +176,8 @@ final class PlaylistCatchupModel {
       isAvailable = true
       errorMessage = nil
       needsRefreshWhenOnline = false
+    } catch is CancellationError {
+      return
     } catch ProbeBookmarkError.folderNotSelected, ProbeBookmarkError.accessRefused {
       isAvailable = false
       songs = []

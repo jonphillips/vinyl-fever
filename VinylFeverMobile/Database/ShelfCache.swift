@@ -34,6 +34,8 @@ struct CachedLibraryPlaylist: Equatable, Identifiable, Sendable {
   @Column(primaryKey: true)
   var id: String
   var name: String
+  var isJonsOwn: Bool
+  var lastModifiedDate: Date?
 }
 
 @Table("cachedSongProgress")
@@ -197,7 +199,8 @@ enum ShelfCache {
       let batches = try CachedBatch.all.fetchAll(db).compactMap(\.batch)
       let events = try CachedCreationEvent.all.fetchAll(db).compactMap(\.event)
       let library = try CachedLibraryPlaylist.all.fetchAll(db).map {
-        KeepLibraryPlaylist(id: $0.id, name: $0.name)
+        KeepLibraryPlaylist(id: $0.id, name: $0.name, isJonsOwn: $0.isJonsOwn,
+          lastModifiedDate: $0.lastModifiedDate)
       }
       let songs = try CachedSongProgress.all.fetchAll(db)
       var progressByPlaylist: [String: [String: PlaylistSongProgress]] = [:]
@@ -264,7 +267,8 @@ enum ShelfCache {
     try database.write { db in
       try CachedLibraryPlaylist.delete().execute(db)
       try CachedLibraryPlaylist.insert {
-        playlists.map { CachedLibraryPlaylist.Draft(id: $0.id, name: $0.name) }
+        playlists.map { CachedLibraryPlaylist.Draft(id: $0.id, name: $0.name,
+          isJonsOwn: $0.isJonsOwn, lastModifiedDate: $0.lastModifiedDate) }
       }.execute(db)
     }
   }

@@ -50,7 +50,7 @@ Read-only AppleScript against Music.app on the laptop:
   appeared within minutes), about 100 songs each, ranked by cross-device plays.
 - **New Music** (25 songs) is Jon's personal New Music Mix. Apple puts it in his library
   automatically and replaces it every week. **Jon listens to all of it** and adds what he likes
-  to Selections, so a song he heard and didn't add is a real verdict.
+  to a playlist that counts as a keep, so a song he heard and didn't add is a real verdict.
 - **No dates on playlists or playlist entries.** Music's scripting gives none: not when a
   playlist was made, and not when a track joined it. Membership history exists only from the
   moment Vinyl Fever starts taking snapshots of it.
@@ -154,11 +154,15 @@ Music.app ──snapshot v2 (laptop)──▶ tracks + every playlist's members 
   **kept vs passed from the same week**. That contrast, shown to the chat, is what teaches it
   what separates a keeper from a pass.
 - **Feedback: two verdicts need no tap, and one shortcut covers the third.**
-  - **Keep is native.** Adding the song to Selections, in the Music app or by asking Siri ("add
-    this to my 2026 Selections"), works on a first hearing, and the curation log already sees
-    the add. No shortcut.
+  - **Keep is native.** Adding the song to any playlist Jon made, in the Music app or by asking
+    Siri ("add this to my 2026 Selections"), works on a first hearing, and the curation log
+    already sees the add. Vinyl Fever's own playlists and playlists labeled `ignore` or
+    `discovery-inbox` are excluded. No shortcut.
   - **Pass is inferred.** Jon hears New Music in full, so a song he heard (listening log) and
-    didn't add (curation log) within two weeks is a pass. No shortcut. If Jon explicitly says he finished a New Music week, unkept songs count as passed as soon as a library snapshot newer than that statement exists; the 14-day rule remains for unfinished weeks.
+    didn't add to any playlist counted as a keep (curation log) within two weeks is a pass. No
+    shortcut. If Jon explicitly says he finished a New Music week, unkept songs count as passed as
+    soon as a library snapshot newer than that statement exists; the 14-day rule remains for
+    unfinished weeks.
   - **VF Note** (renamed **Music Feedback** on 2026-10-25, because Siri heard "VF Note" as a
     request to the Notes app; see [the feedback guide](feedback-guide.md)) captures the reason,
     the best feedback Jon gives and the one that disappears
@@ -401,3 +405,7 @@ Jon built **VF Note** in Shortcuts. It writes one JSON object per line to
    `playlist-roles.json` lives there too, so the mini and `vf-mcp` can read it.
 5. **The mini saves New Music weekly** through the API rather than relying on laptop snapshots.
 6. **The 2018 cutoff** as stated in *Data rules*.
+7. **Any playlist Jon made counts as a keep** (2026-12-07), unless it is Vinyl Fever's own or
+   labeled `ignore` or `discovery-inbox`. Unlabeled user playlists count by default; smart,
+   subscribed, and other playlists Jon did not make never count. The role still describes a
+   playlist's purpose, and `keepers` remains the strongest evidence set for the example tools.
