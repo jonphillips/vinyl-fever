@@ -71,6 +71,7 @@ goes in `DONE-LOG.md`.
 - **M27 S1:** With DJ on, play Catchup locked for 30 minutes past song 10; verify announcements and batch handoff, bar and full screen playback with lyrics and transport, Play Next, Music Feedback and Why This Song, then DJ off and confirm playlists play through Music. ([M27](milestones/M27-the-dj.md))
 - **effort:** On iPhone: with the default off, set New Music Weekly to DJ on, play it, and verify the first announcement and another playlist playing through Music. With the default on, set Catchup to DJ off and invoke Play Catchup by voice; verify Music plays it. Next Friday, verify the shelf shows the combined 25 New Music songs and extras playlist and that Play starts it with the DJ. ([brief](efforts/archive/weekly-with-the-dj.md))
 - **Install Vinyl Fever over SSH:** With Vinyl Fever open on the mini, run scripts/install-vinyl-fever --yes over SSH with nobody at the mini; confirm no on-screen prompt, normal quit, install, MCP smoke, and reopen. ([brief](efforts/archive/install-over-ssh.md))
+- **kept-in-any-playlist:** On the phone, file a song from a staged playlist into a playlist Jon made that is not Keepers or Selections (for example Power Pop); pull to refresh and confirm it shows as kept with that playlist name, then pull again and confirm the refresh is quick. ([brief](efforts/archive/kept-in-any-playlist.md))
 ## Setup steps held for Jon
 
 - **M25, any time:** follow Antidote, ALT-CTRL, Breaking Alternative, Pop Deluxe, and AltPop in

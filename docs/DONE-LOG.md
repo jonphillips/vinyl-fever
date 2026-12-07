@@ -1,5 +1,11 @@
 # Done log
 
+## 2026-12-07 — Any playlist Jon made counts as a keep (`effort/kept-in-any-playlist`)
+
+- **Result:** A shared rule now counts every playlist Jon made except Vinyl Fever’s own and playlists labeled ignore or discovery-inbox. Phone progress and Catchup, Mac reviews, New Music outcomes, and the Weekly Catchup pool use it; the phone caches playlist tracks by modification date.
+- **Verification:** Ran against 4af4bc1 (pushed to origin/effort/kept-in-any-playlist). Passed: swift test --package-path VinylFeverNotes; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation test; xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation test; swift test --package-path VinylFeverCore. Failed: none. 97 Notes, 355 Core, 205 iOS simulator, and 106 macOS tests passed; git diff --check passed.
+- **Owed:** kept-in-any-playlist's device gate, in [device-passes.md](device-passes.md).
+
 ## 2026-12-07 — Install Vinyl Fever over SSH (`effort/install-vinyl-fever-over-ssh`)
 
 - **Result:** The installer detects the GUI app with ps, confirms on the terminal or with --yes, then sends SIGTERM for a normal app quit. The GUI launch routes SIGTERM through NSApplication.terminate; SSH setup docs include the login-keychain recovery command.

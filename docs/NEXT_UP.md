@@ -1,6 +1,6 @@
-# Next Up — A song is kept when Jon files it in any playlist he made
+# Next Up — The DJ, Short or Long, per playlist
 
-**Slices:** effort `kept-in-any-playlist`
-**Briefs:** [docs/efforts/kept-in-any-playlist.md](efforts/kept-in-any-playlist.md)
+**Slices:** effort `dj-long`
+**Briefs:** [docs/efforts/dj-long.md](efforts/dj-long.md)
 **Done when:** per the brief
 **Owed:** see [device-passes.md](device-passes.md)
