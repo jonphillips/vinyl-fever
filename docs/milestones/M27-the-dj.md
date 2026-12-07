@@ -8,7 +8,7 @@ its results. Rules in [../technical-architecture.md](../technical-architecture.m
 conflict, stop and flag it.*
 
 Status: Dispatched
-Summary: S2 removes the probe, moving the voice picker to a DJ voice model, and gives Up Next a real list in DJ mode: the songs `DJQueue` will play, with Shuffle, and a tap plays a song now. Plays reach the listening log (S1's results, 2026-12-07), so the phone's own plays log (Decision 7) isn't built. S1 makes the DJ real: a DJ setting plays Catchup and the playlists through Vinyl Fever's own player in batches of 10, announces each song with Pause, then play in Zoe, and routes the bar, the full-screen player, Catchup marks, and the intents to whichever player is active. S2 adds the phone's own plays log and removes the probe; S3 adds facts. S0e makes arm A hand over to the next 10 songs when the last one ends or is skipped, instead of wrapping to the first (S0d's walk: arm A works, no crashes). S0d stops arm A from inserting into ApplicationMusicPlayer's queue, which crashed Apple's player service and hung the app (crash logs, 2026-12-03); it plays 10 songs at a time and replaces the queue instead. S0c stops the speech code from reconfiguring and deactivating the audio session that arm A's own player uses (which stopped the music and froze the app), and moves session calls off the main actor. S0b fixes the probe after its first walk: arm A starts from one song (the long-queue error 6), and keep-awake restarts after an interruption; it also adds a voice picker with rate and preview. S0 probes on Jon's iPhone whether Vinyl Fever can stay awake with the phone locked and speak each song before it plays: once with Music as the player and the app kept awake by a silent audio session, and once with the app playing the songs itself through ApplicationMusicPlayer. Each run logs every song change, announcement, and heartbeat to the Probes folder. S1 (the DJ for real) and S2 (facts from real sources) are planned from those results.
+Summary: S2 removes the probe, moving the voice picker to a DJ voice model, adds a Voice output setting so the DJ's voice can follow the music into CarPlay, and gives Up Next a real list in DJ mode: the songs `DJQueue` will play, with Shuffle, and a tap plays a song now. Plays reach the listening log (S1's results, 2026-12-07), so the phone's own plays log (Decision 7) isn't built. S1 makes the DJ real: a DJ setting plays Catchup and the playlists through Vinyl Fever's own player in batches of 10, announces each song with Pause, then play in Zoe, and routes the bar, the full-screen player, Catchup marks, and the intents to whichever player is active. S2 adds the phone's own plays log and removes the probe; S3 adds facts. S0e makes arm A hand over to the next 10 songs when the last one ends or is skipped, instead of wrapping to the first (S0d's walk: arm A works, no crashes). S0d stops arm A from inserting into ApplicationMusicPlayer's queue, which crashed Apple's player service and hung the app (crash logs, 2026-12-03); it plays 10 songs at a time and replaces the queue instead. S0c stops the speech code from reconfiguring and deactivating the audio session that arm A's own player uses (which stopped the music and froze the app), and moves session calls off the main actor. S0b fixes the probe after its first walk: arm A starts from one song (the long-queue error 6), and keep-awake restarts after an interruption; it also adds a voice picker with rate and preview. S0 probes on Jon's iPhone whether Vinyl Fever can stay awake with the phone locked and speak each song before it plays: once with Music as the player and the app kept awake by a silent audio session, and once with the app playing the songs itself through ApplicationMusicPlayer. Each run logs every song change, announcement, and heartbeat to the Probes folder. S1 (the DJ for real) and S2 (facts from real sources) are planned from those results.
 
 Jon asked for this on 2026-12-03, walking around New York City listening to Playlist Catchup: "I'm
 having to look at my watch every three minutes to figure out the song and the artist. Could we do
@@ -481,6 +481,9 @@ results here from Jon's walks and the probe file, then plans S1 and S2 in a plan
       `usePersonalVoice()`, and `previewVoice(identifier:rate:)`, moved from `DJProbeModel`. Add
       `requestPersonalVoice` to `DJSpeechClient`. The stored `djVoiceIdentifier` and `djVoiceRate`
       don't change.
+    - **Keep one session helper.** S2's CarPlay item below reuses the probe's session setup
+      (`.playback`, `.spokenAudio`, `.mixWithOthers`), so lift that into `DJClients.swift` rather
+      than deleting it.
     - **What stays:** `UIBackgroundModes: [audio]` (arm A needs it), and the Probes folder access
       in Setup with `ProbeBookmarkStore`, `ProbeIntent`, and `ProbeRecord`, which Music Feedback
       and Why This Song still use.
@@ -501,6 +504,20 @@ results here from Jon's walks and the probe file, then plans S1 and S2 in a plan
       and after Shuffle. Nothing is streamed.
     - **The Music route is unchanged:** Shuffle, Repeat, the message, and Open in Music.
     - **Out of scope:** reordering or removing songs from the list.
+  - **The voice in the car** (Jon, 2026-12-07: with CarPlay, "songs played through the car
+    speaker, but DJ voice only came through my phone"). The synthesizer speaks on its own session
+    (`usesApplicationAudioSession = false`, S1), which CarPlay doesn't route to the car, while
+    `ApplicationMusicPlayer`'s songs do go there. What routes it can only be settled in the car, so
+    S2 ships both ways behind a setting and Jon picks (Decision 13):
+    - **Setup → DJ voice → Voice output:** *Its own* (today's, the default) or *With the music*.
+      Stored as `djVoiceOutput` (`own`, `withMusic`); an unknown value reads as `own`.
+    - **With the music** speaks on the app's session (`usesApplicationAudioSession = true`), the
+      way arm M did: `.playback`, mode `.spokenAudio`, `.mixWithOthers`. The session is set and
+      activated once, when the DJ starts, and deactivated only when the DJ stops. Never per
+      announcement: changing or deactivating the session mid-run stopped the music and froze the
+      app (S0c). Session calls stay off the main actor (S0c).
+    - **Each announcement logs** (`Logger`, category `DJPlayback`): the voice output setting, and
+      the current route's output port types and names, before it speaks.
   - **DoD:**
     - `DJQueue` tests: `upcoming` starts after the current song and runs across the batch boundary;
       a Play Next song comes first; it follows a shuffle and a restored order; it's empty at the
@@ -514,6 +531,9 @@ results here from Jon's walks and the probe file, then plans S1 and S2 in a plan
       and the existing Up Next tests pass unchanged.
     - `DJVoiceModel` tests: voice options come from the speech client, and preview speaks with the
       chosen voice and rate (stubbed).
+    - `djVoiceOutput` tests: the default and an unknown value read as `own`; with `withMusic`, the
+      DJ's start sets the session once and two announcements don't set it again, and stop
+      deactivates it (stubbed session calls).
     - No `DJProbe` symbol is left in the app or its tests (`git grep DJProbe -- VinylFeverMobile
       VinylFeverMobileTests` is empty).
     - green per [../verification.md](../verification.md).
@@ -525,6 +545,11 @@ results here from Jon's walks and the probe file, then plans S1 and S2 in a plan
       4. From the playlist, Play Next a song, then reopen Up Next: that song is first.
       5. Setup has no DJ probe. The voice picker, Personal Voice, Rate, and Preview still work.
       6. DJ off. Up Next shows Music's message, as before.
+      7. **In the car, with CarPlay.** DJ on, Voice output *Its own*: note where the voice plays.
+         Then *With the music*: the voice and the songs both play through the car, and the song
+         resumes after each announcement.
+      8. **On AirPods, with the music**, phone locked, for three songs: every song is announced and
+         resumes, with no stall or freeze (S0c's failure).
 
 - [ ] **S3 — A few facts, from real sources.** *Planned after S2.* Before Jon leaves, while he's on
   Wi-Fi, Vinyl Fever writes the DJ's lines for the songs ahead and keeps them, so they work
@@ -600,6 +625,11 @@ Added 2026-12-03 with M27. Merging this plan PR approves them.
     Music's queue because a mirror goes wrong when Music shuffles or Jon edits the queue in Music.
     In DJ mode the list isn't a mirror: `DJQueue` is what feeds the player, Shuffle reorders it
     there, and starting anything in Music ends the DJ route. So the list is right by construction.
+13. **The car decides the voice's session (architect, 2026-12-07).** S1 gave speech its own
+    session so it couldn't disturb the player's (S0c), and that session stays on the phone under
+    CarPlay. Sharing the app's session, set once, is how arm M spoke, and it should follow the
+    car. Only a drive can show which works without S0c's freeze, so S2 ships both and Jon's gate
+    picks. S3's plan makes the winner the only way and drops the setting.
 
 ## Constants
 
