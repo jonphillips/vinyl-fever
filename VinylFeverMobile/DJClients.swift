@@ -70,6 +70,27 @@ struct DJSpeechResult: Sendable {
   var wasCutOff: Bool
 }
 
+struct DJSpeechUtteranceTracker<Value> {
+  struct Pending {
+    var identifier: ObjectIdentifier
+    var value: Value
+  }
+
+  private(set) var pending: Pending?
+
+  mutating func begin(_ identifier: ObjectIdentifier, value: Value) -> Pending? {
+    let previous = pending
+    pending = Pending(identifier: identifier, value: value)
+    return previous
+  }
+
+  mutating func finish(_ identifier: ObjectIdentifier) -> Pending? {
+    guard pending?.identifier == identifier else { return nil }
+    defer { pending = nil }
+    return pending
+  }
+}
+
 @DependencyClient
 struct DJPlayerClient: Sendable {
   var configureQueueModes: @MainActor @Sendable () -> Void = {}
@@ -180,6 +201,24 @@ extension DependencyValues {
   }
 }
 
+@DependencyClient
+struct DJQueueShuffleClient: Sendable {
+  var shuffle: @Sendable ([String]) -> [String] = { $0.shuffled() }
+}
+
+extension DJQueueShuffleClient: TestDependencyKey { static var testValue: Self { Self() } }
+private enum DJQueueShuffleClientKey: DependencyKey {
+  typealias Value = DJQueueShuffleClient
+  static let liveValue = DJQueueShuffleClient()
+}
+
+extension DependencyValues {
+  var djQueueShuffleClient: DJQueueShuffleClient {
+    get { self[DJQueueShuffleClientKey.self] }
+    set { self[DJQueueShuffleClientKey.self] = newValue }
+  }
+}
+
 private enum DJAudioSession {
   static func activate() async throws {
     try await withCheckedThrowingContinuation { continuation in
@@ -258,9 +297,12 @@ extension DependencyValues {
 private final class DJAudioRuntime: NSObject, AVSpeechSynthesizerDelegate {
   static let shared = DJAudioRuntime()
   private let synthesizer = AVSpeechSynthesizer()
-  private var continuation: CheckedContinuation<DJSpeechResult, Never>?
-  private var speechStart: Date?
-  private var selectedVoice = "system default"
+  private struct PendingSpeech {
+    var continuation: CheckedContinuation<DJSpeechResult, Never>
+    var startedAt: Date
+    var voice: String
+  }
+  private var speechTracker = DJSpeechUtteranceTracker<PendingSpeech>()
 
   var voices: [DJVoice] {
     AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("en") }.map { voice in
@@ -291,17 +333,21 @@ private final class DJAudioRuntime: NSObject, AVSpeechSynthesizerDelegate {
   }
 
   func speak(_ text: String, usesSharedSession: Bool, voiceID: String?, rate: Float) async -> DJSpeechResult {
-    synthesizer.usesApplicationAudioSession = usesSharedSession
     return await withCheckedContinuation { continuation in
-      self.continuation = continuation
       let selected = DJVoiceSelection.resolve(preferredID: voiceID, voices: voices)
       let voice = selected.flatMap { id in AVSpeechSynthesisVoice.speechVoices().first { $0.identifier == id.id } }
         ?? AVSpeechSynthesisVoice(language: "en-US")
-      selectedVoice = voice?.name ?? "system default"
       let utterance = AVSpeechUtterance(string: text)
       utterance.voice = voice
       utterance.rate = rate
-      speechStart = Date()
+      let identifier = ObjectIdentifier(utterance)
+      let priorSpeech = speechTracker.begin(identifier, value: PendingSpeech(continuation: continuation,
+        startedAt: Date(), voice: voice?.name ?? "system default"))
+      if let priorSpeech {
+        synthesizer.stopSpeaking(at: .immediate)
+        resume(priorSpeech.value, cutOff: true)
+      }
+      synthesizer.usesApplicationAudioSession = usesSharedSession
       synthesizer.speak(utterance)
     }
   }
@@ -309,18 +355,23 @@ private final class DJAudioRuntime: NSObject, AVSpeechSynthesizerDelegate {
   func stopSpeaking() { synthesizer.stopSpeaking(at: .immediate) }
 
   nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-    Task { @MainActor [weak self] in self?.finish(cutOff: false) }
+    let identifier = ObjectIdentifier(utterance)
+    Task { @MainActor [weak self] in self?.finish(identifier, cutOff: false) }
   }
 
   nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-    Task { @MainActor [weak self] in self?.finish(cutOff: true) }
+    let identifier = ObjectIdentifier(utterance)
+    Task { @MainActor [weak self] in self?.finish(identifier, cutOff: true) }
   }
 
-  private func finish(cutOff: Bool) {
-    guard let continuation else { return }
-    self.continuation = nil
-    let start = speechStart ?? Date()
-    continuation.resume(returning: DJSpeechResult(voice: selectedVoice, startedAt: start,
-      durationMilliseconds: Int(Date().timeIntervalSince(start) * 1_000), wasCutOff: cutOff))
+  private func finish(_ identifier: ObjectIdentifier, cutOff: Bool) {
+    guard let pendingSpeech = speechTracker.finish(identifier) else { return }
+    resume(pendingSpeech.value, cutOff: cutOff)
+  }
+
+  private func resume(_ pendingSpeech: PendingSpeech, cutOff: Bool) {
+    pendingSpeech.continuation.resume(returning: DJSpeechResult(voice: pendingSpeech.voice,
+      startedAt: pendingSpeech.startedAt,
+      durationMilliseconds: Int(Date().timeIntervalSince(pendingSpeech.startedAt) * 1_000), wasCutOff: cutOff))
   }
 }

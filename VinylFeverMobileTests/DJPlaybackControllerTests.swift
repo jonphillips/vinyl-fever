@@ -51,6 +51,139 @@ struct DJPlaybackControllerTests {
     controller.stop()
   }
 
+  @Test func speechTrackerCutsOffTheOlderUtteranceAndIgnoresItsLateFinish() {
+    var tracker = DJSpeechUtteranceTracker<String>()
+    let firstObject = NSObject()
+    let secondObject = NSObject()
+    let firstID = ObjectIdentifier(firstObject)
+    let secondID = ObjectIdentifier(secondObject)
+
+    #expect(tracker.begin(firstID, value: "first") == nil)
+    let interrupted = tracker.begin(secondID, value: "second")
+    #expect(interrupted?.identifier == firstID)
+    #expect(interrupted?.value == "first")
+    #expect(tracker.finish(firstID) == nil)
+    #expect(tracker.finish(secondID)?.value == "second")
+  }
+
+  @Test func shuffleReplacesTheLoadedBatchAndAnnouncesItsFirstUpcomingSong() async throws {
+    let songs = try (0..<30).map { try song($0) }
+    var changes: AsyncStream<(DJTrack?, DJPlayerSnapshot)>.Continuation?
+    var replacements: [[String]] = []
+    var spoken: [String] = []
+    let controller = withDependencies({ dependencies in
+      dependencies.djQueueShuffleClient.shuffle = { Array($0.reversed()) }
+      dependencies.djPlayerClient.startQueue = { _, _ in }
+      dependencies.djPlayerClient.replaceQueue = { batch, _ in replacements.append(batch.map { $0.id.rawValue }) }
+      dependencies.djPlayerClient.pause = { _ in }
+      dependencies.djPlayerClient.restart = { _ in }
+      dependencies.djPlayerClient.play = { _ in }
+      dependencies.djPlayerClient.changes = { route in
+        guard route == .vinylFever else { return AsyncStream { $0.finish() } }
+        return AsyncStream { changes = $0 }
+      }
+      dependencies.djSpeechClient.speak = { text, _, _, _ in
+        spoken.append(text)
+        return .init(voice: "test", startedAt: Date(), durationMilliseconds: 0, wasCutOff: false)
+      }
+      dependencies.djSpeechClient.stop = {}
+      dependencies.continuousClock = TestClock()
+    }) { DJPlaybackController() }
+
+    try await controller.start(songs, at: songs[0])
+    while changes == nil { await Task.yield() }
+    changes?.yield((track(0), .init(playbackStatus: "playing", playbackTime: 1, catalogID: "song-0")))
+    for _ in 0..<100 where spoken.isEmpty { await Task.yield() }
+
+    controller.setShuffle(true)
+    let nextID = try #require(controller.upcoming().first?.id)
+    changes?.yield((track(1), .init(playbackStatus: "playing", playbackTime: 1, catalogID: "song-1")))
+    for _ in 0..<100 where replacements.isEmpty { await Task.yield() }
+
+    #expect(replacements.first?.first == nextID)
+    changes?.yield((track(29), .init(playbackStatus: "playing", playbackTime: 1, catalogID: "song-29")))
+    for _ in 0..<100 where spoken.count < 2 { await Task.yield() }
+    #expect(spoken.last?.contains("Song 29") == true)
+    controller.stop()
+  }
+
+  @Test func shuffleAtLoadedBatchEndStartsTheQueueUpcomingSong() async throws {
+    let songs = try (0..<15).map { try song($0) }
+    var changes: AsyncStream<(DJTrack?, DJPlayerSnapshot)>.Continuation?
+    var replacements: [[String]] = []
+    let controller = withDependencies({ dependencies in
+      dependencies.djQueueShuffleClient.shuffle = { Array($0.reversed()) }
+      dependencies.djPlayerClient.startQueue = { _, _ in }
+      dependencies.djPlayerClient.replaceQueue = { batch, _ in replacements.append(batch.map { $0.id.rawValue }) }
+      dependencies.djPlayerClient.pause = { _ in }
+      dependencies.djPlayerClient.restart = { _ in }
+      dependencies.djPlayerClient.play = { _ in }
+      dependencies.djPlayerClient.changes = { route in
+        guard route == .vinylFever else { return AsyncStream { $0.finish() } }
+        return AsyncStream { changes = $0 }
+      }
+      dependencies.djSpeechClient.speak = { _, _, _, _ in
+        .init(voice: "test", startedAt: Date(), durationMilliseconds: 0, wasCutOff: false)
+      }
+      dependencies.djSpeechClient.stop = {}
+      dependencies.continuousClock = TestClock()
+    }) { DJPlaybackController() }
+
+    try await controller.start(songs, at: songs[0])
+    while changes == nil { await Task.yield() }
+    changes?.yield((track(0), .init(playbackStatus: "playing", playbackTime: 1, catalogID: "song-0")))
+    for _ in 0..<30 { await Task.yield() }
+    changes?.yield((track(9), .init(playbackStatus: "playing", playbackTime: 1, catalogID: "song-9")))
+    for _ in 0..<30 { await Task.yield() }
+
+    controller.setShuffle(true)
+    let expectedNextID = try #require(controller.upcoming().first?.id)
+    changes?.yield((track(9), .init(playbackStatus: "stopped", playbackTime: 180, catalogID: "song-9")))
+    for _ in 0..<100 where replacements.isEmpty { await Task.yield() }
+
+    #expect(replacements.first?.first == expectedNextID)
+    controller.stop()
+  }
+
+  @Test func turningShuffleOffRestoresThePendingPlayerTrack() async throws {
+    let songs = try (0..<12).map { try song($0) }
+    var changes: AsyncStream<(DJTrack?, DJPlayerSnapshot)>.Continuation?
+    var replacements: [[String]] = []
+    var spoken: [String] = []
+    let controller = withDependencies({ dependencies in
+      dependencies.djQueueShuffleClient.shuffle = { Array($0.reversed()) }
+      dependencies.djPlayerClient.startQueue = { _, _ in }
+      dependencies.djPlayerClient.replaceQueue = { batch, _ in replacements.append(batch.map { $0.id.rawValue }) }
+      dependencies.djPlayerClient.pause = { _ in }
+      dependencies.djPlayerClient.restart = { _ in }
+      dependencies.djPlayerClient.play = { _ in }
+      dependencies.djPlayerClient.changes = { route in
+        guard route == .vinylFever else { return AsyncStream { $0.finish() } }
+        return AsyncStream { changes = $0 }
+      }
+      dependencies.djSpeechClient.speak = { text, _, _, _ in
+        spoken.append(text)
+        return .init(voice: "test", startedAt: Date(), durationMilliseconds: 0, wasCutOff: false)
+      }
+      dependencies.djSpeechClient.stop = {}
+      dependencies.continuousClock = TestClock()
+    }) { DJPlaybackController() }
+
+    try await controller.start(songs, at: songs[0])
+    while changes == nil { await Task.yield() }
+    changes?.yield((track(0), .init(playbackStatus: "playing", playbackTime: 1, catalogID: "song-0")))
+    for _ in 0..<100 where spoken.isEmpty { await Task.yield() }
+
+    controller.setShuffle(true)
+    controller.setShuffle(false)
+    changes?.yield((track(1), .init(playbackStatus: "playing", playbackTime: 1, catalogID: "song-1")))
+    for _ in 0..<100 where spoken.count < 2 { await Task.yield() }
+
+    #expect(replacements.isEmpty)
+    #expect(spoken.last?.contains("Song 1") == true)
+    controller.stop()
+  }
+
   @Test func voiceOutputSessionStartsOnceForTheRunAndStopsWithTheDJ() async throws {
     let previous = UserDefaults.standard.string(forKey: "djVoiceOutput")
     UserDefaults.standard.set(DJVoiceOutput.withMusic.rawValue, forKey: "djVoiceOutput")
