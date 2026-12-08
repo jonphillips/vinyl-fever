@@ -92,12 +92,11 @@ final class DJPlaybackController {
   func playNow(songID: String) async throws {
     guard route == .vinylFever, var queue else { return }
     let batch = queue.startBatch(at: songID)
-    guard let song = batch.first else { return }
+    guard !batch.isEmpty else { return }
     self.queue = queue
     pendingPlayNextID = nil
     lastObservedID = nil
-    player.configureQueueModes()
-    try await player.replaceQueue(batch, song)
+    await replaceQueue(with: batch)
   }
 
   func shuffle() {
@@ -334,8 +333,8 @@ final class DJPlaybackController {
         route = .music
         announcement?.cancel()
         speech.stop()
-        deactivateSharedSession()
         await player.stop(.vinylFever)
+        deactivateSharedSession()
         stopObservation()
         return
       }

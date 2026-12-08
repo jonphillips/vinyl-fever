@@ -29,6 +29,28 @@ struct DJPlaybackControllerTests {
     controller.stop()
   }
 
+  @Test func playNowMovesPastAnUnplayableTappedSong() async throws {
+    struct Unplayable: Error {}
+    let songs = try (0..<12).map { try song($0) }
+    var replacements: [[String]] = []
+    let controller = withDependencies({ dependencies in
+      dependencies.djSpeechClient.stop = {}
+      dependencies.djPlayerClient.startQueue = { _, _ in }
+      dependencies.djPlayerClient.replaceQueue = { batch, start in
+        replacements.append(batch.map { $0.id.rawValue })
+        if start.id.rawValue == "song-3" { throw Unplayable() }
+      }
+      dependencies.djPlayerClient.changes = { _ in AsyncStream { $0.finish() } }
+    }) { DJPlaybackController() }
+
+    try await controller.start(songs, at: songs[0])
+    try await controller.playNow(songID: "song-3")
+
+    #expect(replacements == [(3..<12).map { "song-\($0)" }, (4..<12).map { "song-\($0)" }])
+    #expect(controller.upcoming().map(\.id) == (5..<12).map { "song-\($0)" })
+    controller.stop()
+  }
+
   @Test func voiceOutputSessionStartsOnceForTheRunAndStopsWithTheDJ() async throws {
     let previous = UserDefaults.standard.string(forKey: "djVoiceOutput")
     UserDefaults.standard.set(DJVoiceOutput.withMusic.rawValue, forKey: "djVoiceOutput")

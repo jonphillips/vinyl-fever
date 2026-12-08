@@ -6,9 +6,12 @@ import Testing
 struct DJQueueTests {
   @Test func upcomingContinuesAcrossBatchAndRespectsPlayNextAndShuffleOrder() throws {
     let songs = try songs(15)
-    var queue = DJQueue(songs: songs, startingAt: songs[8])
-    queue.noteCurrentSong(songs[9].id.rawValue)
+    var queue = DJQueue(songs: songs, startingAt: songs[0])
+    queue.noteCurrentSong(songs[8].id.rawValue)
 
+    #expect(queue.currentBatch.last?.id.rawValue == "song-9")
+    #expect(queue.upcoming.map(\.id) == (9..<15).map { "song-\($0)" })
+    queue.noteCurrentSong(songs[9].id.rawValue)
     #expect(queue.upcoming.map(\.id) == (10..<15).map { "song-\($0)" })
 
     queue.playNext(songs[14])
@@ -21,6 +24,14 @@ struct DJQueueTests {
     })
     queue.restoreOrder()
     #expect(queue.upcoming == originalUpNext)
+  }
+
+  @Test func upcomingIsEmptyAtTheLastSong() throws {
+    let songs = try songs(3)
+    var queue = DJQueue(songs: songs, startingAt: songs[0])
+    queue.noteCurrentSong(songs[2].id.rawValue)
+
+    #expect(queue.upcoming.isEmpty)
   }
 
   @Test func handsOffSongsInBatchesOfTen() throws {
