@@ -1,4 +1,5 @@
 import Dependencies
+import AVFoundation
 import Foundation
 import MediaPlayer
 import OSLog
@@ -8,10 +9,14 @@ import VinylFeverNotes
 @MainActor
 final class DJPlaybackController {
   @Dependency(\.djPlayerClient) private var player
+  @Dependency(\.djQueueShuffleClient) private var queueShuffle
   @Dependency(\.djSpeechClient) private var speech
+  @Dependency(\.djAudioSessionClient) private var audioSession
   @Dependency(\.continuousClock) private var clock
   private(set) var route: PlaybackRoute = .music
   private(set) var isShuffled = false
+  private var activeVoiceOutput: DJVoiceOutput = .own
+  private var sharedSessionActive = false
   private var queue: DJQueue?
   private var script: DJScript?
   private var observation: Task<Void, Never>?
@@ -22,6 +27,7 @@ final class DJPlaybackController {
   private var lastObservedID: String?
   private var musicEntryIDAtStart: String?
   private var pendingPlayNextID: String?
+  private var loadedBatchIDs: [String] = []
   private var musicObservation: Task<Void, Never>?
   private let logger = Logger(subsystem: "VinylFever", category: "DJPlayback")
   private var errorContinuations: [UUID: AsyncStream<String>.Continuation] = [:]
@@ -41,25 +47,35 @@ final class DJPlaybackController {
   }
 
   func start(_ songs: [Song], at song: Song, script: DJScript? = nil) async throws {
+    activeVoiceOutput = DJVoiceOutput.stored(UserDefaults.standard.string(forKey: "djVoiceOutput"))
     self.script = script
     queue = DJQueue(songs: songs, startingAt: song)
     pendingPlayNextID = nil
     isShuffled = false
     let batch = queue?.currentBatch ?? []
     guard !batch.isEmpty else { return }
+    if activeVoiceOutput == .withMusic, !sharedSessionActive {
+      try await audioSession.activate()
+      sharedSessionActive = true
+    }
     musicEntryIDAtStart = player.snapshot(.music).catalogID
     var startError: Error?
     var didStart = false
     for candidate in batch.prefix(3) {
       do {
         guard let index = batch.firstIndex(where: { $0.id == candidate.id }) else { continue }
+        player.configureQueueModes()
         try await player.startQueue(Array(batch[index...]), candidate)
         if var queue { _ = queue.startBatch(at: candidate.id.rawValue); self.queue = queue }
+        loadedBatchIDs = Array(batch[index...]).map(\.id.rawValue)
         didStart = true
         break
       } catch { startError = error }
     }
-    if !didStart, let startError { throw startError }
+    if !didStart, let startError {
+      deactivateSharedSession()
+      throw startError
+    }
     route = .vinylFever
     lastObservedID = nil
     observe()
@@ -74,10 +90,22 @@ final class DJPlaybackController {
     return true
   }
 
+  func upcoming() -> [UpNextSong] { queue?.upcoming ?? [] }
+
+  func playNow(songID: String) async throws {
+    guard route == .vinylFever, var queue else { return }
+    let batch = queue.startBatch(at: songID)
+    guard !batch.isEmpty else { return }
+    self.queue = queue
+    pendingPlayNextID = nil
+    lastObservedID = nil
+    await replaceQueue(with: batch)
+  }
+
   func shuffle() {
     guard var queue else { return }
     let current = queue.currentID
-    let ordered = queue.songs.map(\.id.rawValue).filter { $0 != current }.shuffled()
+    let ordered = queueShuffle.shuffle(queue.songs.map(\.id.rawValue).filter { $0 != current })
     queue.reorder(ordered)
     self.queue = queue
     isShuffled = true
@@ -90,6 +118,7 @@ final class DJPlaybackController {
       queue?.restoreOrder()
       isShuffled = false
     }
+    pendingPlayNextID = queue?.nextSong?.id.rawValue
   }
 
   func stop() {
@@ -98,9 +127,11 @@ final class DJPlaybackController {
     announcement?.cancel()
     removeRemotePlaybackTargets()
     speech.stop()
+    deactivateSharedSession()
     queue = nil
     script = nil
     pendingPlayNextID = nil
+    loadedBatchIDs = []
     route = .music
     musicEntryIDAtStart = nil
     isShuffled = false
@@ -130,9 +161,9 @@ final class DJPlaybackController {
     }
   }
 
-  private func songChanged(_ track: DJTrack, snapshot: DJProbeSnapshot) async {
+  private func songChanged(_ track: DJTrack, snapshot: DJPlayerSnapshot) async {
     guard var queue else { return }
-    if queue.currentBatch.last?.id.rawValue == track.catalogID,
+    if loadedBatchIDs.last == track.catalogID,
       (snapshot.playbackStatus.localizedCaseInsensitiveContains("stopped")
         || (snapshot.playbackStatus.localizedCaseInsensitiveContains("paused")
           && snapshot.duration.map { snapshot.playbackTime >= $0 - 2 } == true)) {
@@ -157,15 +188,11 @@ final class DJPlaybackController {
     if let priorID = lastObservedID, priorID != track.catalogID,
       // A skip past the batch's last song wraps to its first (S0d's walk). Previous from the last
       // song goes to the one before it, which isn't a handover.
-      queue.isAtEndOfBatch, queue.currentBatch.count > 1,
-      queue.currentBatch.first?.id.rawValue == track.catalogID {
-      let nextBatch = queue.advanceToNextBatch()
-      if !nextBatch.isEmpty {
-        self.queue = queue
-        lastObservedID = nil
-        await replaceQueue(with: nextBatch)
-        return
-      }
+      loadedBatchIDs.count > 1, loadedBatchIDs.last == priorID,
+      loadedBatchIDs.first == track.catalogID {
+      self.queue = queue
+      await advanceAfterEnd()
+      return
     }
     queue.noteCurrentSong(track.catalogID)
     self.queue = queue
@@ -179,20 +206,30 @@ final class DJPlaybackController {
   }
 
   private func advanceAfterEnd() async {
-    guard var queue, let last = queue.currentBatch.last,
-      last.id.rawValue == lastObservedID else { return }
-    let batch = queue.advanceToNextBatch()
+    guard loadedBatchIDs.last == lastObservedID, var queue else { return }
+    guard let nextID = pendingPlayNextID ?? queue.nextSong?.id.rawValue else {
+      finishQueue()
+      return
+    }
+    let batch = queue.startBatch(at: nextID)
     guard !batch.isEmpty else {
-      route = .music
-      script = nil
-      stopObservation()
-      announcement?.cancel()
-      speech.stop()
+      finishQueue()
       return
     }
     self.queue = queue
+    pendingPlayNextID = nil
     lastObservedID = nil
     await replaceQueue(with: batch)
+  }
+
+  private func finishQueue() {
+    route = .music
+    script = nil
+    loadedBatchIDs = []
+    stopObservation()
+    announcement?.cancel()
+    speech.stop()
+    deactivateSharedSession()
   }
 
   private func monitorBatchEnd() {
@@ -202,7 +239,7 @@ final class DJPlaybackController {
       while !Task.isCancelled, route == .vinylFever {
         do { try await clock.sleep(for: .seconds(2)) } catch { return }
         let snapshot = player.snapshot(.vinylFever)
-        let atLastSong = queue?.currentBatch.last?.id.rawValue == lastObservedID
+        let atLastSong = loadedBatchIDs.last == lastObservedID
         let stoppedAtLast = atLastSong && snapshot.playbackStatus.localizedCaseInsensitiveContains("stopped")
         let pausedAtEnd = atLastSong && snapshot.playbackStatus.localizedCaseInsensitiveContains("paused")
           && snapshot.duration.map { snapshot.playbackTime >= $0 - 2 } == true
@@ -219,8 +256,10 @@ final class DJPlaybackController {
     for index in 0..<min(3, songs.count) {
       do {
         let candidate = songs[index]
+        player.configureQueueModes()
         try await player.replaceQueue(Array(songs[index...]), candidate)
         if index > 0, var queue { _ = queue.startBatch(at: candidate.id.rawValue); self.queue = queue }
+        loadedBatchIDs = Array(songs[index...]).map(\.id.rawValue)
         return
       } catch { lastError = error }
     }
@@ -244,11 +283,20 @@ final class DJPlaybackController {
       releaseYear: track.releaseYear, commentary: commentary)
     let voice = UserDefaults.standard.string(forKey: "djVoiceIdentifier")
     let rate = (UserDefaults.standard.object(forKey: "djVoiceRate") as? NSNumber)?.floatValue ?? 0.5
+    let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+      .map { "\($0.portType.rawValue):\($0.portName)" }.joined(separator: ", ")
+    logger.info("Voice output \(self.activeVoiceOutput.rawValue, privacy: .public); route outputs: \(outputs, privacy: .public)")
     installRemotePlaybackTargets()
-    _ = await speech.speak(text, .vinylFever, false, voice, rate)
+    _ = await speech.speak(text, activeVoiceOutput == .withMusic, voice, rate)
     removeRemotePlaybackTargets()
     guard !Task.isCancelled else { return }
     try? await player.play(.vinylFever)
+  }
+
+  private func deactivateSharedSession() {
+    guard sharedSessionActive else { return }
+    sharedSessionActive = false
+    Task { await audioSession.deactivate() }
   }
 
   private func installRemotePlaybackTargets() {
@@ -296,7 +344,10 @@ final class DJPlaybackController {
         route = .music
         announcement?.cancel()
         speech.stop()
+        pendingPlayNextID = nil
+        loadedBatchIDs = []
         await player.stop(.vinylFever)
+        deactivateSharedSession()
         stopObservation()
         return
       }

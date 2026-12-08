@@ -460,7 +460,7 @@ results here from Jon's walks and the probe file, then plans S1 and S2 in a plan
 
 **Dispatch 7: S2.** Its completing PR empties `NEXT_UP.md`. S3 is planned after S2's gate.
 
-- [ ] **S2 — The probe goes, and Up Next shows the DJ's list.**
+- [x] **S2 — The probe goes, and Up Next shows the DJ's list.**
   - **Remove the probe.** Its job ended at S1's gate.
     - Delete `DJProbeModel`, `DJProbeLogWriter`, `DJProbeRecord`, the probe screen and Setup's
       "DJ probe" section, the `DJProbeClient` dependency (`djProbeClient`), arm M's silent

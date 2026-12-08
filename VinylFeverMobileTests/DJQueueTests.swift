@@ -4,6 +4,36 @@ import Testing
 @testable import VinylFeverMobile
 
 struct DJQueueTests {
+  @Test func upcomingContinuesAcrossBatchAndRespectsPlayNextAndShuffleOrder() throws {
+    let songs = try songs(15)
+    var queue = DJQueue(songs: songs, startingAt: songs[0])
+    queue.noteCurrentSong(songs[8].id.rawValue)
+
+    #expect(queue.currentBatch.last?.id.rawValue == "song-9")
+    #expect(queue.upcoming.map(\.id) == (9..<15).map { "song-\($0)" })
+    queue.noteCurrentSong(songs[9].id.rawValue)
+    #expect(queue.upcoming.map(\.id) == (10..<15).map { "song-\($0)" })
+
+    queue.playNext(songs[14])
+    #expect(queue.upcoming.first?.id == "song-14")
+    let originalUpNext = queue.upcoming
+    let order = queue.songs.map(\.id.rawValue).reversed()
+    queue.reorder(Array(order))
+    #expect(queue.upcoming == queue.songs.dropFirst((queue.currentIndex ?? 0) + 1).map {
+      UpNextSong(id: $0.id.rawValue, title: $0.title, artist: $0.artistName, artwork: $0.artwork)
+    })
+    queue.restoreOrder()
+    #expect(queue.upcoming == originalUpNext)
+  }
+
+  @Test func upcomingIsEmptyAtTheLastSong() throws {
+    let songs = try songs(3)
+    var queue = DJQueue(songs: songs, startingAt: songs[0])
+    queue.noteCurrentSong(songs[2].id.rawValue)
+
+    #expect(queue.upcoming.isEmpty)
+  }
+
   @Test func handsOffSongsInBatchesOfTen() throws {
     var queue = DJQueue(songs: try songs(15), startingAt: try song(0))
 

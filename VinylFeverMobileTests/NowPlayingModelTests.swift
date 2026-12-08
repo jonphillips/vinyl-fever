@@ -167,6 +167,43 @@ struct NowPlayingModelTests {
   }
 
   @Test @MainActor
+  func djUpNextRefreshesOnOpenAndShuffleAndTapPlaysTheSelectedSong() async {
+    var reads = 0
+    var playedID: String?
+    let upcoming = [UpNextSong(id: "song-1", title: "Song 1", artist: "Artist", artwork: nil)]
+    let model = withDependencies({ dependencies in
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.playlistMusicClient.nowPlaying = { stream(item(isPlaying: true)) }
+      dependencies.playlistMusicClient.playbackRoute = { .vinylFever }
+      dependencies.playlistMusicClient.upNext = { reads += 1; return upcoming }
+      dependencies.playlistMusicClient.setShuffleMode = { _ in }
+      dependencies.playlistMusicClient.playUpNext = { playedID = $0 }
+    }) { NowPlayingModel() }
+    await model.observe()
+    model.togglePlayerPanel(.upNext)
+    #expect(model.upNextSongs == upcoming)
+    model.toggleShuffle()
+    #expect(reads == 2)
+    await model.playUpNext(upcoming[0])
+    #expect(playedID == "song-1")
+  }
+
+  @Test @MainActor
+  func musicRouteKeepsUpNextEmpty() async {
+    var reads = 0
+    let model = withDependencies({ dependencies in
+      dependencies.playlistMusicClient.isAuthorized = { true }
+      dependencies.playlistMusicClient.nowPlaying = { stream(item(isPlaying: true)) }
+      dependencies.playlistMusicClient.playbackRoute = { .music }
+      dependencies.playlistMusicClient.upNext = { reads += 1; return [] }
+    }) { NowPlayingModel() }
+    await model.observe()
+    model.togglePlayerPanel(.upNext)
+    #expect(model.upNextSongs.isEmpty)
+    #expect(reads == 1)
+  }
+
+  @Test @MainActor
   func reopeningPlayerRefreshesModesWhenUpNextWasLeftSelected() async {
     var shuffle: MusicShuffleMode = .off
     var repeatMode: MusicRepeatMode = .off

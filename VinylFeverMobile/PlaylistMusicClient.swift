@@ -53,6 +53,8 @@ struct PlaylistMusicClient: Sendable {
   var setShuffleMode: @MainActor @Sendable (MusicShuffleMode) -> Void
   var repeatMode: @MainActor @Sendable () -> MusicRepeatMode = { .off }
   var setRepeatMode: @MainActor @Sendable (MusicRepeatMode) -> Void
+  var upNext: @MainActor @Sendable () -> [UpNextSong] = { [] }
+  var playUpNext: @MainActor @Sendable (String) async throws -> Void
 }
 
 extension PlaylistMusicClient: TestDependencyKey {
@@ -297,7 +299,9 @@ private enum PlaylistMusicClientKey: DependencyKey {
       case .all: SystemMusicPlayer.shared.state.repeatMode = .all
       case .one: SystemMusicPlayer.shared.state.repeatMode = .one
       }
-    }
+    },
+    upNext: { djPlayback.currentRoute() == .vinylFever ? djPlayback.upcoming() : [] },
+    playUpNext: { songID in try await djPlayback.playNow(songID: songID) }
   )
 }
 
