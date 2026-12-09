@@ -1,5 +1,24 @@
 # Done log
 
+## 2026-12-09 — Device passes as a run sheet (`plan/device-pass-run-sheet`)
+
+- **Result:** `device-passes.md` gains a run sheet: the gates as nine sittings (the installs, the shelf, playing
+  and Catchup, Siri and the DJ, a walk, a drive, ChatGPT, the iPad, and dated steps), each step naming the gates
+  it serves. Nine lines left the gates, from 51 to 42. M27 S0 to S0e: superseded by S0's results (2026-12-04)
+  and S1's pass. S2 removed the probe they tested. M23 S1: the same check as review-keeps-from-phone's
+  unprompted-saves gate, which now says it replaces it. M25 S3: the tracked log has a line for each of the five
+  lists on 2026-11-29, which also clears the held "follow and label them `tracked`" step. M25 S1: the mini created
+  *Between Stations* and *Brooklyn Before They Break* 6 and 10 seconds after staging, and *Brooklyn After Dark* went
+  Needs you on 2026-12-07 and was finished on the iPhone that afternoon. M18 S7: all 25 `vinyl-fever` roles carry
+  a Music ID and none is pending, including the five the mini made on 2026-12-06 and 07. Trimmed to their
+  unpassed parts: M17 S2 and S3, M24 S3/S4 (the alias mirror exists, and the mini writes created lines), M24 S5
+  (created on the iPhone three times), bad-tracks-and-slow-music (the mini's snapshot refreshes itself),
+  shared-icloud-folder Dispatch 1 (all but the phone's folder prompt), and the two-Mac check (step 4's poller app
+  is retired). evicted-icloud-writes now evicts the mini's file in the jon-platform container.
+- **Verification:** read-only, on the mini: the iCloud `Vinyl Fever` folder's tracked, playlist-creations,
+  recommendations, playlist-roles, notes, backups, and fetches files; the mini's library snapshot (15:10 that day);
+  and the TestFlight log (`main` at 634ec62 is build 273). `jon-todo`'s count reads 42.
+
 ## 2026-12-07 — The DJ: the probe goes, Up Next shows the list, and the voice reaches the car (`effort/the-dj-the-probe-goes-up-next-sh`)
 
 - **Result:** Removed the DJ probe and moved the reusable player and speech runtime to DJClients.swift, with Setup using DJVoiceModel. Added a voice output choice with a shared session configured once per DJ run, and a DJ queue-backed Up Next list with Shuffle and play now.
