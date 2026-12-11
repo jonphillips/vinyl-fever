@@ -55,12 +55,8 @@ final class LiveShowModel {
 
   var phase: LiveShowPhase {
     guard scannedShowFolder != nil else { return .noShow }
-    if setlistDraft == nil, setlistNormalizationState.isRunning { return .reading }
-    if case .failed = applyState { return .stopped }
-    if case .failed = conversionState { return .stopped }
-    if case .failed = verificationState { return .stopped }
-    if case .failed = libraryImportState { return .stopped }
-    if case .failed = libraryReadState { return .stopped }
+    if setlistNormalizationState.isRunning { return .reading }
+    if let step = stoppedStep { return .stopped(at: step) }
     if case let .completed(result) = libraryReadState {
       return result.didResolveAll ? .inMusic : .inMusicPartial
     }
@@ -71,6 +67,36 @@ final class LiveShowModel {
     if applyState.isRunning { return .applying }
     if case .completed = libraryImportState { return .imported }
     return .review
+  }
+
+  /// The earliest step that failed, finished unsuccessfully, or was refused Music
+  /// permission. Rerunning a step resets the ones after it, so the earliest is the one
+  /// Try Again resumes from.
+  private var stoppedStep: LiveShowStep? {
+    switch applyState {
+    case .failed: return .build
+    case let .completed(result) where !result.didSucceed: return .build
+    default: break
+    }
+    switch conversionState {
+    case .failed: return .convert
+    case let .completed(result) where !result.didSucceed: return .convert
+    default: break
+    }
+    switch verificationState {
+    case .failed: return .verify
+    case let .completed(result) where !result.didVerify: return .verify
+    default: break
+    }
+    switch libraryImportState {
+    case .failed, .permission: return .addToMusic
+    case let .completed(result) where !result.didSucceed: return .addToMusic
+    default: break
+    }
+    switch libraryReadState {
+    case .failed, .permission: return .confirmInMusic
+    default: return nil
+    }
   }
 
   var primaryAction: LiveShowPrimaryAction {
@@ -177,7 +203,7 @@ final class LiveShowModel {
   /// Whether any live-show pipeline step is mid-run. Drives the sidebar spinner so the
   /// slower steps (Import into Music, Read Music) show activity even when the user has
   /// navigated away from the Output tab.
-  var isLiveShowRunActive: Bool {
+  var isRunActive: Bool {
     applyState.isRunning
       || conversionState.isRunning
       || verificationState.isRunning
@@ -254,6 +280,7 @@ final class LiveShowModel {
       .appendingPathComponent(ApplyPlan.workingDirectoryName, isDirectory: true)
       .appendingPathComponent("setlist.txt")
     let workingExists = (try? await fileOperationClient.fileExists(workingURL)) == true
+    guard scannedShowFolder?.root == folder.root else { return }
     let workingCandidate: SetlistSourceCandidate? = if workingExists,
       let text = try? loadTextFile(at: workingURL)
     {
@@ -955,10 +982,19 @@ enum LiveShowPhase: Equatable {
   case verifying
   case importing
   case readingMusic
-  case stopped
+  case stopped(at: LiveShowStep)
   case imported
   case inMusicPartial
   case inMusic
+}
+
+/// The five steps of an import, in order. `phase` names the one a run stopped at.
+enum LiveShowStep: Equatable {
+  case build
+  case convert
+  case verify
+  case addToMusic
+  case confirmInMusic
 }
 
 struct LiveShowPrimaryAction: Equatable {

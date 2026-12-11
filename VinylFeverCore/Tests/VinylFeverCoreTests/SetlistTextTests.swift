@@ -72,17 +72,32 @@ struct SetlistTextTests {
   }
 
   @Test
-  func recognizesOnlyTheRenderedHeaderAndOrdering() {
-    let rendered = SetlistText.render(
-      SetlistDraft(tags: ShowTags(artist: .value("Artist"), album: .value("Album")), tracks: [
-        SetlistTrack(id: UUID(1), title: "Track")
-      ])
+  func recognizesRenderedDrafts() {
+    let withSource = SetlistDraft(
+      tags: ShowTags(artist: .value("Artist"), venue: .value("Venue"), source: .value("FM")),
+      tracks: [SetlistTrack(id: UUID(1), title: "First"), SetlistTrack(id: UUID(2), title: "Second")]
     )
-    #expect(SetlistText.isFormatted(rendered))
+    let withoutSource = SetlistDraft(
+      tags: ShowTags(artist: .value("Artist"), album: .value("Album")),
+      tracks: [SetlistTrack(id: UUID(3), title: "First"), SetlistTrack(id: UUID(4), title: "Second")]
+    )
+    let oneTrack = SetlistDraft(
+      tags: ShowTags(artist: .value("Artist")),
+      tracks: [SetlistTrack(id: UUID(5), title: "Only")]
+    )
+    #expect(SetlistText.isFormatted(SetlistText.render(withSource)))
+    #expect(SetlistText.isFormatted(SetlistText.render(withoutSource)))
+    #expect(SetlistText.isFormatted(SetlistText.render(oneTrack)))
+  }
+
+  @Test
+  func recognizesOnlyTheRenderedHeaderAndOrdering() {
+    #expect(SetlistText.isFormatted("ARTIST: Artist\nALBUM: Album\n\nMedley: One / Two"))
+    #expect(SetlistText.isFormatted("ARTIST: Artist\nALBUM: Album"))
     #expect(!SetlistText.isFormatted("Trading note\n01 First Song\nALBUM: Late"))
     #expect(!SetlistText.isFormatted("ARTIST: Artist\nFirst Song\nALBUM: Late"))
+    #expect(!SetlistText.isFormatted("ARTIST: Artist\nMedley: One / Two\nALBUM: Late"))
     #expect(!SetlistText.isFormatted("ARTIST: Artist\nFirst Song"))
-    #expect(!SetlistText.isFormatted("ARTIST: Artist\nALBUM: Late"))
   }
 
   @Test

@@ -6,8 +6,9 @@ import Foundation
 /// is byte-for-byte what lands on disk.
 public enum SetlistText {
   /// Identifies the canonical rendered-setlist shape before invoking the permissive
-  /// parser. Raw trading notes may contain numbered lines that look parseable, so the
-  /// parser must only receive text with this explicit header and ordering.
+  /// parser: the first non-blank line is an `ARTIST:` tag and an `ALBUM:` tag comes
+  /// before the first track line. Tag lines are recognized by the parser's own keys, so
+  /// a track title that contains a colon (`Medley: …`) still counts as a track line.
   public static func isFormatted(_ text: String) -> Bool {
     let lines = text
       .replacingOccurrences(of: "\r\n", with: "\n")
@@ -15,22 +16,29 @@ public enum SetlistText {
       .split(separator: "\n")
       .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
       .filter { !$0.isEmpty }
-    guard let first = lines.first, first.uppercased().hasPrefix("ARTIST:") else {
+    guard let first = lines.first, tagKey(first) == "ARTIST" else {
       return false
     }
-
-    var foundAlbum = false
     for line in lines.dropFirst() {
-      if line.uppercased().hasPrefix("ALBUM:") {
-        foundAlbum = true
-        continue
+      switch tagKey(line) {
+      case "ALBUM": return true
+      case .some: continue
+      case .none: return false
       }
-      if line.contains(":") {
-        continue
-      }
-      return foundAlbum
     }
     return false
+  }
+
+  /// The tag keys `SetlistParser` reads, matched the way it matches them: the text
+  /// before the first colon, uppercased, with whitespace removed.
+  private static let tagKeys: Set<String> = [
+    "ARTIST", "ALBUM", "ALBUMARTIST", "DATE", "VENUE", "LOCATION",
+  ]
+
+  private static func tagKey(_ line: String) -> String? {
+    guard let colon = line.firstIndex(of: ":") else { return nil }
+    let key = line[..<colon].uppercased().filter { !$0.isWhitespace }
+    return tagKeys.contains(key) ? key : nil
   }
 
   /// The composed `ALBUM:` value: `YYYY-MM-DD: Location - Venue (Source)`, with the

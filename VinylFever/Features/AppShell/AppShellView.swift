@@ -14,7 +14,7 @@ struct AppShellView: View {
         ForEach(AppSection.allCases) { section in
           HStack {
             Label(section.title, systemImage: section.systemImage)
-            if section == .liveShows, model.liveShow.isLiveShowRunActive {
+            if section == .liveShows, model.liveShow.isRunActive {
               Spacer(minLength: 8)
               ProgressView()
                 .controlSize(.small)

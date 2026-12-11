@@ -101,6 +101,63 @@ struct LiveShowModelTests {
     #expect(await writes.count == 1)
   }
 
+  @Test
+  func phaseStopsAtTheEarliestFailedStepAndOffersTryAgain() throws {
+    let fixture = try Fixture(text: "")
+    defer { fixture.remove() }
+    let model = Self.makeModel(fixture: fixture, calls: CallCounter(), hasKey: false)
+    model.scannedShowFolder = fixture.folder
+
+    model.libraryImportState = .permission(.denied)
+    #expect(model.phase == .stopped(at: .addToMusic))
+    model.verificationState = .failed("bad")
+    #expect(model.phase == .stopped(at: .verify))
+    model.conversionState = .failed("bad")
+    #expect(model.phase == .stopped(at: .convert))
+    model.applyState = .failed("bad")
+    #expect(model.phase == .stopped(at: .build))
+    #expect(model.primaryAction == LiveShowPrimaryAction(title: "Try Again", enabled: true))
+
+    model.resetPlanRun()
+    model.libraryReadState = .failed("Music didn't answer")
+    #expect(model.phase == .stopped(at: .confirmInMusic))
+  }
+
+  @Test
+  func phaseInMusicOffersCleanUpAndReadingWinsWhileTheAIRuns() throws {
+    let fixture = try Fixture(text: "")
+    defer { fixture.remove() }
+    let model = Self.makeModel(fixture: fixture, calls: CallCounter(), hasKey: false)
+    #expect(model.phase == .noShow)
+    #expect(model.primaryAction == LiveShowPrimaryAction(title: "Open…", enabled: true))
+
+    model.scannedShowFolder = fixture.folder
+    model.libraryReadState = .completed(Self.resolvedResolution())
+    #expect(model.phase == .inMusic)
+    #expect(model.primaryAction == LiveShowPrimaryAction(title: "Clean Up & Close…", enabled: true))
+
+    model.setlistDraft = SetlistDraft(tracks: [SetlistTrack(id: UUID(), title: "Song")])
+    model.setlistNormalizationState = .running
+    #expect(model.phase == .reading)
+  }
+
+  private static func resolvedResolution() -> LibraryResolutionResult {
+    LibraryResolutionResult(
+      albumTitle: "Album",
+      libraryTracks: [ImportedTrackRef(id: "track-1")],
+      trackResolutions: [
+        LibraryTrackResolution(
+          id: UUID(),
+          producedFile: URL(filePath: "/tmp/show/Output/01 Song.m4a"),
+          expectedAlbum: "Album",
+          expectedTitle: "Song",
+          expectedTrackNumber: 1,
+          libraryRef: ImportedTrackRef(id: "track-1")
+        )
+      ]
+    )
+  }
+
   private static func makeModel(
     fixture: Fixture,
     calls: CallCounter,
