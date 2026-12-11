@@ -5,6 +5,7 @@ import Foundation
 import MusicKit
 import os
 import SQLiteData
+import Sharing
 import SwiftUI
 import VinylFeverCore
 import VinylFeverAppleMusicLive
@@ -177,7 +178,7 @@ private func openInstalledCopyIfRunningBuildIsStale() async -> Bool {
 
 private struct VinylFeverWindow: App {
   @State private var model: AppModel
-  @AppStorage("liveShows.inspectorPresented") private var isLiveShowInspectorPresented = true
+  @Shared(.appStorage("liveShowsInspectorPresented")) private var isLiveShowInspectorPresented = true
 
   init() {
     _model = State(initialValue: AppModel())
@@ -190,7 +191,7 @@ private struct VinylFeverWindow: App {
     .commands {
       CommandGroup(replacing: .newItem) {}
       CommandGroup(after: .sidebar) {
-        Toggle("Show Inspector", isOn: $isLiveShowInspectorPresented)
+        Toggle("Show Inspector", isOn: Binding($isLiveShowInspectorPresented))
           .keyboardShortcut("i", modifiers: [.command, .option])
       }
     }

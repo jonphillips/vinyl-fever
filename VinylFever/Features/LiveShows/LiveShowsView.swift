@@ -1,15 +1,15 @@
 import AppKit
 import Dependencies
 import SQLiteData
+import Sharing
 import SwiftUI
 import UniformTypeIdentifiers
 import VinylFeverCore
 
 struct LiveShowsView: View {
   @Bindable var model: LiveShowModel
-  @AppStorage("liveShows.inspectorPresented") private var isInspectorPresented = true
-  @AppStorage("liveShows.table.columns") private var columnCustomizationData = Data()
-  @State private var columnCustomization = TableColumnCustomization<ShowTableRow>()
+  @Shared(.appStorage("liveShowsInspectorPresented")) private var isInspectorPresented = true
+  @Shared(.appStorage("liveShowsTableColumns")) private var columnCustomization = TableColumnCustomization<ShowTableRow>()
   @State private var selectedRows = Set<ShowTableRow.ID>()
   @State private var confirmation: Confirmation?
   @State private var isShowingPaste = false
@@ -17,6 +17,7 @@ struct LiveShowsView: View {
   @State private var dateText = ""
   @State private var isShowingSource = false
   @State private var isShowingRunStatus = false
+  @State private var coverImage: NSImage?
   @FocusState private var focusedInspectorField: InspectorField?
 
   @FetchAll(SourceLabel.order(by: \.token))
@@ -59,7 +60,7 @@ struct LiveShowsView: View {
         ToolbarItem {
           Menu {
             Button("Build Files Only…") { confirmation = .buildFiles }
-              .disabled(!model.primaryAction.enabled || model.phase == .reading)
+              .disabled(!model.buildFilesAction.enabled)
           } label: {
             Label(model.primaryAction.title, systemImage: primaryActionSymbol)
           } primaryAction: { performPrimaryAction() }
@@ -69,7 +70,7 @@ struct LiveShowsView: View {
           .help(model.primaryAction.reason ?? model.primaryAction.title)
         }
         ToolbarItem {
-          Toggle(isOn: $isInspectorPresented) {
+          Toggle(isOn: Binding($isInspectorPresented)) {
             Label("Show Inspector", systemImage: "sidebar.right")
           }
           .toggleStyle(.button)
@@ -97,10 +98,7 @@ struct LiveShowsView: View {
         Button("Cancel", role: .cancel) {}
       case .cleanUp:
         Button("Clean Up & Close", role: .destructive) {
-          Task {
-            await model.cleanUpProducedFolders()
-            if model.didCleanUpProducedFolders { model.clearScannedShow() }
-          }
+          Task { await model.cleanUpAndClose() }
         }
         Button("Cancel", role: .cancel) {}
       }
@@ -117,7 +115,7 @@ struct LiveShowsView: View {
 
   private func showWindow(_ folder: ScannedShowFolder) -> some View {
     let rows = ShowTableRow.rows(folder: folder, draft: model.setlistDraft, metadata: model.currentMetadataByFileID)
-    return Table(rows, selection: $selectedRows, columnCustomization: $columnCustomization) {
+    return Table(rows, selection: $selectedRows, columnCustomization: Binding($columnCustomization)) {
       TableColumn("#") { row in Text(row.number).monospacedDigit() }.width(min: 42, ideal: 48, max: 58)
       TableColumn("File") { row in
         if let file = row.file { Text(file.url.lastPathComponent).lineLimit(1).help(file.url.path) }
@@ -143,17 +141,11 @@ struct LiveShowsView: View {
       TableColumn("Format") { row in Text(row.file?.format.rawValue.uppercased() ?? "—").foregroundStyle(.secondary) }.width(min: 65, ideal: 70, max: 90)
     }
     .contextMenu { tableContextMenu }
+    .onCopyCommand { model.copyText(for: selectedTrackIDs).map { [NSItemProvider(object: $0 as NSString)] } ?? [] }
+    .onDeleteCommand { model.deleteTitles(ids: selectedTrackIDs, undoManager: undoManager) }
     .disabled(model.isRunActive)
-    .inspector(isPresented: $isInspectorPresented) { inspector(folder) }
+    .inspector(isPresented: Binding($isInspectorPresented)) { inspector(folder) }
     .navigationDocument(folder.root)
-    .onAppear {
-      if let saved = try? JSONDecoder().decode(TableColumnCustomization<ShowTableRow>.self, from: columnCustomizationData) {
-        columnCustomization = saved
-      }
-    }
-    .onChange(of: columnCustomization) { _, value in
-      columnCustomizationData = (try? JSONEncoder().encode(value)) ?? Data()
-    }
     .task(id: MetadataRefreshID(root: folder.root, fileIDs: folder.audioFiles.map(\.id), toolStatuses: model.toolStatuses, hasResolvedToolStatuses: model.hasResolvedToolStatuses)) {
       await model.refreshCurrentMetadata()
     }
@@ -163,7 +155,6 @@ struct LiveShowsView: View {
     Button("Insert Title Above", systemImage: "plus") { model.insertTitle(at: firstSelectedTrackIndex, undoManager: undoManager) }
       .disabled(selectedTrackIDs.isEmpty)
     Button("Delete Title", systemImage: "trash", role: .destructive) { model.deleteTitles(ids: selectedTrackIDs, undoManager: undoManager) }
-      .keyboardShortcut(.delete, modifiers: [])
       .disabled(selectedTrackIDs.isEmpty)
     Divider()
     Button("Move Title Up", systemImage: "arrow.up") { model.moveTitles(ids: selectedTrackIDs, by: -1, undoManager: undoManager) }
@@ -172,7 +163,6 @@ struct LiveShowsView: View {
       .disabled(selectedTrackIDs.isEmpty)
     Divider()
     Button("Copy", systemImage: "doc.on.doc", action: copySelectedRows)
-      .keyboardShortcut("c", modifiers: .command)
       .disabled(selectedTrackIDs.isEmpty)
   }
 
@@ -197,7 +187,7 @@ struct LiveShowsView: View {
       Section("Cover") {
         if let cover = model.selectedCoverURL {
           HStack {
-            Image(nsImage: NSImage(contentsOf: cover) ?? NSImage(size: NSSize(width: 44, height: 44)))
+            Image(nsImage: coverImage ?? NSImage(size: NSSize(width: 44, height: 44)))
               .resizable().scaledToFit().frame(width: 44, height: 44)
             Text(cover.lastPathComponent).lineLimit(1)
           }
@@ -234,6 +224,9 @@ struct LiveShowsView: View {
     .onChange(of: focusedInspectorField) { oldValue, newValue in
       if oldValue == .album, newValue != .album { fillAlbumFields() }
     }
+    .task(id: model.selectedCoverURL) {
+      coverImage = model.selectedCoverURL.flatMap(NSImage.init(contentsOf:))
+    }
   }
 
   private var sourcePicker: some View {
@@ -265,18 +258,18 @@ struct LiveShowsView: View {
   private var runStatusPopover: some View {
     VStack(alignment: .leading, spacing: 12) {
       Text("Import to Music").font(.headline)
-      stepDisclosure("Build files", image: "1.circle") {
+      stepDisclosure("Build files", step: .build) {
         ApplyRunStatus(state: model.applyState, revealWorkingDirectory: { Task { await model.revealWorkingDirectory() } })
       }
       if let showPlan = model.currentShowPlan {
         let applyPlan = ApplyPlan(showPlan: showPlan, showRoot: model.scannedShowFolder?.root ?? URL(fileURLWithPath: "/"), coverURL: model.selectedCoverURL)
         let conversionPlan = ConversionPlan(applyPlan: applyPlan)
-        stepDisclosure("Convert or copy to Output", image: "2.circle") {
+        stepDisclosure("Convert to ALAC or Copy to Output", step: .convert) {
           ConversionRunStatus(state: model.conversionState, plan: conversionPlan, revealOutputDirectory: { Task { await model.revealOutputDirectory() } })
         }
-        stepDisclosure("Verify", image: "3.circle") { VerificationRunStatus(state: model.verificationState, root: model.scannedShowFolder?.root ?? URL(fileURLWithPath: "/")) }
-        stepDisclosure("Add to Music", image: "4.circle") { LibraryImportStatus(state: model.libraryImportState, root: model.scannedShowFolder?.root ?? URL(fileURLWithPath: "/")) }
-        stepDisclosure("Confirm in Music", image: "5.circle") { LibraryReadStatus(state: model.libraryReadState, root: model.scannedShowFolder?.root ?? URL(fileURLWithPath: "/")) }
+        stepDisclosure("Verify", step: .verify) { VerificationRunStatus(state: model.verificationState, root: model.scannedShowFolder?.root ?? URL(fileURLWithPath: "/")) }
+        stepDisclosure("Add to Music", step: .addToMusic) { LibraryImportStatus(state: model.libraryImportState, root: model.scannedShowFolder?.root ?? URL(fileURLWithPath: "/")) }
+        stepDisclosure("Confirm in Music", step: .confirmInMusic) { LibraryReadStatus(state: model.libraryReadState, root: model.scannedShowFolder?.root ?? URL(fileURLWithPath: "/")) }
       }
       HStack {
         Button("Reveal Working") { Task { await model.revealWorkingDirectory() } }
@@ -287,8 +280,19 @@ struct LiveShowsView: View {
     .frame(width: 420)
   }
 
-  private func stepDisclosure<Content: View>(_ title: String, image: String, @ViewBuilder content: @escaping () -> Content) -> some View {
-    DisclosureGroup { content().padding(.leading, 24) } label: { Label(title, systemImage: image) }
+  private func stepDisclosure<Content: View>(_ title: String, step: LiveShowStep, @ViewBuilder content: @escaping () -> Content) -> some View {
+    DisclosureGroup { content().padding(.leading, 24) } label: {
+      Label(title, systemImage: stepImage(model.stepState(step)))
+    }
+  }
+
+  private func stepImage(_ state: LiveShowModel.StepState) -> String {
+    switch state {
+    case .notStarted: "circle"
+    case .running: "hourglass"
+    case .succeeded: "checkmark.circle.fill"
+    case .failed: "xmark.circle.fill"
+    }
   }
 
   private var pasteSheet: some View {
@@ -394,18 +398,19 @@ struct LiveShowsView: View {
   }
 
   private func copySelectedRows() {
-    guard let draft = model.setlistDraft else { return }
-    let selected = draft.tracks.enumerated().filter { selectedTrackIDs.contains($0.element.id) }
-    let width = max(2, String(draft.tracks.count).count)
-    let text = selected.map { index, track in "\(String(format: "%0*d", width, index + 1)). \(track.title)" }.joined(separator: "\n")
+    guard let text = model.copyText(for: selectedTrackIDs) else { return }
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(text, forType: .string)
   }
 
   private func performPrimaryAction() {
     switch model.phase {
-    case .review, .filesReady: confirmation = .import
-    case .stopped: Task { await model.importToMusic() }
+    case .review, .filesReady:
+      Task {
+        await model.prepareImportConfirmation()
+        confirmation = .import
+      }
+    case .stopped: Task { await model.tryAgain() }
     case .imported, .inMusicPartial: Task { await model.checkMusicAgain() }
     case .inMusic: confirmation = .cleanUp
     case .noShow: openFolder()
@@ -415,20 +420,10 @@ struct LiveShowsView: View {
 
   private func confirmationMessage(for choice: Confirmation) -> String {
     switch choice {
-    case .import:
-      let count = model.currentShowPlan?.tracks.count ?? 0
-      let warnings = normalizationWarnings
-      let outputExists = model.scannedShowFolder.map { FileManager.default.fileExists(atPath: $0.root.appendingPathComponent(ConversionPlan.outputDirectoryName).path) } ?? false
-      let replace = outputExists ? " Existing Output/ files will be replaced." : ""
-      return "Builds \(count) files in Working, converts or copies them to Output, verifies them, and adds them to Music. Any Working/ files other than setlist.txt will be replaced.\(replace)\(warnings.isEmpty ? "" : " Warnings: \(warnings)")"
+    case .import: return model.importConfirmationMessage
     case .buildFiles: return "Builds the show in Working, converts or copies it to Output, and verifies the files. Existing run files will be replaced; Working/setlist.txt is kept."
     case .cleanUp: return "Deletes Working/ and Output/. The original show folder files remain."
     }
-  }
-
-  private var normalizationWarnings: String {
-    guard case let .readWithAI(result) = model.setlistOrigin, !result.issues.isEmpty else { return "" }
-    return result.issues.map(\.displayMessage).joined(separator: "; ")
   }
 
   private func openFolder() {

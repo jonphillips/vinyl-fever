@@ -1,0 +1,329 @@
+import Dependencies
+import Clocks
+import Foundation
+import Testing
+import VinylFeverCore
+
+@testable import VinylFever
+
+@MainActor
+@Suite
+struct LiveShowPipelineTests {
+  @Test
+  func importRunsAllStagesInOrder() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let recorder = PipelineRecorder()
+    let model = makeModel(fixture: fixture)
+    await withDependencies({ dependencies in
+      dependencies.liveShowExecutorClient = executors(recorder: recorder)
+      dependencies.musicAppClient.requestAutomationPermission = { .authorized }
+    }) {
+      await model.importToMusic()
+    }
+    #expect(await recorder.events == ["apply", "convert", "verify", "import", "read"])
+  }
+
+  @Test
+  func conversionFailureRetryResumesAtConversion() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let recorder = PipelineRecorder(failFirstConversion: true)
+    let model = makeModel(fixture: fixture)
+    await withDependencies({ dependencies in
+      dependencies.liveShowExecutorClient = executors(recorder: recorder)
+      dependencies.musicAppClient.requestAutomationPermission = { .authorized }
+    }) {
+      await model.importToMusic()
+      #expect(model.phase == .stopped(at: .convert))
+      #expect(await recorder.events == ["apply", "convert"])
+      await model.tryAgain()
+    }
+    #expect(await recorder.events == ["apply", "convert", "convert", "verify", "import", "read"])
+  }
+
+  @Test
+  func filesOnlyRetryDoesNotImportOrReadMusic() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let recorder = PipelineRecorder(failFirstConversion: true)
+    let model = makeModel(fixture: fixture)
+    await withDependencies({ dependencies in
+      dependencies.liveShowExecutorClient = executors(recorder: recorder)
+    }) {
+      await model.buildFilesOnly()
+      #expect(model.phase == .stopped(at: .convert))
+      await model.tryAgain()
+    }
+    #expect(model.phase == .filesReady)
+    #expect(model.primaryAction.title == "Import to Music…")
+    #expect(await recorder.events == ["apply", "convert", "convert", "verify"])
+    #expect(model.libraryImportState == .idle)
+    #expect(model.libraryReadState == .idle)
+  }
+
+  @Test
+  func buildFilesOnlyClearsOldOutputsAndPreservesSavedReview() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let working = fixture.root.appendingPathComponent("Working", isDirectory: true)
+    let output = fixture.root.appendingPathComponent("Output", isDirectory: true)
+    try FileManager.default.createDirectory(at: working, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    let savedReview = working.appendingPathComponent("setlist.txt")
+    let oldWorkingFile = working.appendingPathComponent("old.flac")
+    let oldOutputFile = output.appendingPathComponent("old.m4a")
+    try Data("saved".utf8).write(to: savedReview)
+    try Data("old".utf8).write(to: oldWorkingFile)
+    try Data("old".utf8).write(to: oldOutputFile)
+    let model = makeModel(fixture: fixture)
+    let recorder = PipelineRecorder()
+    await withDependencies({ dependencies in
+      dependencies.fileOperationClient.fileExists = { FileManager.default.fileExists(atPath: $0.path) }
+      dependencies.fileOperationClient.directoryFiles = { try FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) }
+      dependencies.fileOperationClient.removeItem = { try? FileManager.default.removeItem(at: $0) }
+      dependencies.liveShowExecutorClient = executors(recorder: recorder)
+    }) {
+      await model.buildFilesOnly()
+    }
+    #expect(FileManager.default.fileExists(atPath: savedReview.path))
+    #expect(!FileManager.default.fileExists(atPath: oldWorkingFile.path))
+    #expect(!FileManager.default.fileExists(atPath: oldOutputFile.path))
+    #expect(await recorder.events == ["apply", "convert", "verify"])
+  }
+
+  @Test
+  func copyTextUsesDraftOrderAndPadsTrackNumbers() throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let model = makeModel(fixture: fixture)
+    let tracks = (1...12).map { SetlistTrack(id: UUID(), title: "Song \($0)") }
+    model.setlistDraft = SetlistDraft(tracks: tracks)
+    #expect(model.copyText(for: [tracks[9].id, tracks[1].id]) == "02. Song 2\n10. Song 10")
+  }
+
+  @Test
+  func reviewPrimaryActionNamesMissingConversionToolAndBuildFilesOnlyIsDisabled() throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let model = makeModel(fixture: fixture)
+    model.toolStatuses = AudioTool.allCases.map { tool in
+      ToolStatus(tool: tool, resolvedPath: tool == .ffmpeg ? nil : "/usr/bin/\(tool.rawValue)", version: "1", source: .userOverride)
+    }
+    #expect(model.primaryAction.reason?.contains("ffmpeg") == true)
+    #expect(model.statusTitle.contains("1 problems"))
+    #expect(model.buildFilesAction.enabled == false)
+  }
+
+  @Test
+  func buildFilesActionIsAvailableOnlyForReviewAndFilesReady() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let model = makeModel(fixture: fixture)
+    #expect(model.buildFilesAction.enabled)
+    model.libraryReadState = .failed("read failed")
+    #expect(!model.buildFilesAction.enabled)
+    model.libraryReadState = .idle
+    let recorder = PipelineRecorder()
+    await withDependencies({ $0.liveShowExecutorClient = executors(recorder: recorder) }) {
+      await model.buildFilesOnly()
+    }
+    #expect(model.phase == .filesReady)
+    #expect(model.buildFilesAction.enabled)
+  }
+
+  @Test
+  func partialMusicResolutionOffersAnotherCheck() throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let model = makeModel(fixture: fixture)
+    model.libraryReadState = .completed(LibraryResolutionResult(albumTitle: "Album", libraryTracks: [], trackResolutions: []))
+    #expect(model.phase == .inMusicPartial)
+    #expect(model.primaryAction == LiveShowPrimaryAction(title: "Check Music Again", enabled: true))
+  }
+
+  @Test
+  func failedConversionChecklistShowsFailureAndLaterStepsNotStarted() throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let model = makeModel(fixture: fixture)
+    model.applyState = .completed(ApplyResult(run: runRecord(root: fixture.root, kind: .apply), appliedTracks: [], exitSummary: "Built"))
+    model.conversionState = .failed("convert failed")
+    #expect(model.stepState(.build) == .succeeded)
+    #expect(model.stepState(.convert) == .failed)
+    #expect(model.stepState(.verify) == .notStarted)
+    #expect(model.stepState(.addToMusic) == .notStarted)
+  }
+
+  @Test
+  func checkMusicAgainRunsOnlyLibraryRead() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let recorder = PipelineRecorder()
+    let model = makeModel(fixture: fixture)
+    await withDependencies({ dependencies in
+      dependencies.liveShowExecutorClient = executors(recorder: recorder)
+      dependencies.musicAppClient.requestAutomationPermission = { .authorized }
+    }) {
+      await model.buildFilesOnly()
+      await model.checkMusicAgain()
+    }
+    #expect(await recorder.events == ["apply", "convert", "verify", "read"])
+  }
+
+  @Test
+  func confirmationMessagesMatchReviewAndFilesReadyStates() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let model = makeModel(fixture: fixture)
+    let working = fixture.root.appendingPathComponent("Working", isDirectory: true)
+    let output = fixture.root.appendingPathComponent("Output", isDirectory: true)
+    try FileManager.default.createDirectory(at: working, withIntermediateDirectories: true)
+    try Data("saved".utf8).write(to: working.appendingPathComponent("setlist.txt"))
+    await model.prepareImportConfirmation()
+    #expect(!model.importConfirmationMessage.contains("Existing run files"))
+
+    try Data("old".utf8).write(to: working.appendingPathComponent("old.flac"))
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    await model.prepareImportConfirmation()
+    #expect(model.importConfirmationMessage.contains("Existing run files will be replaced"))
+    #expect(model.importConfirmationMessage.contains("Working/setlist.txt is kept"))
+
+    let recorder = PipelineRecorder()
+    await withDependencies({ dependencies in
+      dependencies.fileOperationClient.fileExists = { FileManager.default.fileExists(atPath: $0.path) }
+      dependencies.fileOperationClient.directoryFiles = { try FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) }
+      dependencies.fileOperationClient.removeItem = { try? FileManager.default.removeItem(at: $0) }
+      dependencies.liveShowExecutorClient = executors(recorder: recorder)
+    }) {
+      await model.buildFilesOnly()
+      await model.prepareImportConfirmation()
+    }
+    #expect(model.phase == .filesReady)
+    #expect(model.importConfirmationMessage == "Adds the 1 verified files in Output to Music.")
+  }
+
+  @Test
+  func cleanupAndCloseDeletesProducedFoldersAndClearsShow() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let working = fixture.root.appendingPathComponent("Working", isDirectory: true)
+    let output = fixture.root.appendingPathComponent("Output", isDirectory: true)
+    try FileManager.default.createDirectory(at: working, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    try Data().write(to: working.appendingPathComponent("made.flac"))
+    try Data().write(to: output.appendingPathComponent("made.m4a"))
+    let model = makeModel(fixture: fixture)
+    model.libraryReadState = .completed(LibraryResolutionResult(
+      albumTitle: "Album",
+      libraryTracks: [ImportedTrackRef(id: "music-track")],
+      trackResolutions: [LibraryTrackResolution(
+        id: UUID(), producedFile: output.appendingPathComponent("made.m4a"), expectedAlbum: "Album",
+        expectedTitle: "Song", expectedTrackNumber: 1, libraryRef: ImportedTrackRef(id: "music-track")
+      )]
+    ))
+    await withDependencies({ dependencies in
+      dependencies.fileOperationClient.removeItem = { try? FileManager.default.removeItem(at: $0) }
+    }) {
+      await model.cleanUpAndClose()
+    }
+    #expect(!FileManager.default.fileExists(atPath: working.path))
+    #expect(!FileManager.default.fileExists(atPath: output.path))
+    #expect(model.scannedShowFolder == nil)
+    #expect(model.phase == .noShow)
+  }
+
+  private func executors(recorder: PipelineRecorder) -> LiveShowExecutorClient {
+    var client = LiveShowExecutorClient.testValue
+    client.apply = { plan, _ in
+      await recorder.record("apply")
+      return ApplyResult(
+        run: runRecord(root: plan.showRoot, kind: .apply),
+        appliedTracks: plan.tracks.map { AppliedTrack(id: $0.id, sourceURL: $0.sourceFile.url, workingURL: $0.workingFile, status: .created, note: "") },
+        exitSummary: "Built"
+      )
+    }
+    client.convert = { plan, _ in
+      let shouldFail = await recorder.recordConversion()
+      if shouldFail { throw PipelineFailure.convert }
+      return ConversionResult(
+        run: runRecord(root: plan.showRoot, kind: .convert),
+        convertedTracks: plan.tracks.map { ConvertedTrack(id: $0.id, sourceURL: $0.workingFile, outputURL: $0.outputFile, status: .created, note: "") },
+        exitSummary: "Converted"
+      )
+    }
+    client.verify = { plan, _ in
+      await recorder.record("verify")
+      let files = plan.tracks.map { VerificationFileResult(id: $0.id, url: $0.verificationFile, status: .read, note: "", actualTags: nil, mismatches: []) }
+      return VerificationResult(run: runRecord(root: plan.showRoot, kind: .verify), expectedFileCount: files.count, actualFileCount: files.count, files: files, exitSummary: "Verified")
+    }
+    client.musicWatchFolder = { URL(filePath: "/tmp") }
+    client.importToLibrary = { plan, _ in
+      await recorder.record("import")
+      return ImportResult(run: runRecord(root: plan.showRoot, kind: .importLibrary), tracks: plan.tracks.map { ImportedTrack(id: $0.id, sourceURL: $0.outputFile, libraryRef: nil, status: .imported) }, exitSummary: "Imported")
+    }
+    client.readMusicLibrary = { _ in
+      await recorder.record("read")
+      return []
+    }
+    return client
+  }
+
+  nonisolated private func runRecord(root: URL, kind: RunRecord.Kind) -> RunRecord {
+    RunRecord(id: UUID(), showRootPath: root.path, kind: kind, startedAt: Date(), finishedAt: Date(), command: "test")
+  }
+}
+
+private enum PipelineFailure: Error { case convert }
+
+private actor PipelineRecorder {
+  private(set) var events: [String] = []
+  private var failFirstConversion: Bool
+
+  init(failFirstConversion: Bool = false) { self.failFirstConversion = failFirstConversion }
+
+  func record(_ event: String) { events.append(event) }
+
+  func recordConversion() -> Bool {
+    events.append("convert")
+    if failFirstConversion {
+      failFirstConversion = false
+      return true
+    }
+    return false
+  }
+}
+
+private struct Fixture {
+  let root: URL
+  let folder: ScannedShowFolder
+
+  init() throws {
+    root = FileManager.default.temporaryDirectory.appendingPathComponent("live-show-pipeline-\(UUID())", isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let audio = ScannedAudioFile(id: UUID(), url: root.appendingPathComponent("01 Song.flac"), format: .flac, sortKey: "01")
+    folder = ScannedShowFolder(root: root, audioFiles: [audio], setlistCandidates: [], coverCandidates: [])
+  }
+
+  func remove() { try? FileManager.default.removeItem(at: root) }
+}
+
+extension LiveShowPipelineTests {
+  private func makeModel(fixture: Fixture) -> LiveShowModel {
+    let model = withDependencies {
+      $0.fileSystemClient.scanShowFolder = { _ in fixture.folder }
+      $0.fileOperationClient.fileExists = { FileManager.default.fileExists(atPath: $0.path) }
+      $0.fileOperationClient.directoryFiles = { try FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) }
+      $0.fileOperationClient.removeItem = { try? FileManager.default.removeItem(at: $0) }
+      $0.fileOperationClient.createDirectory = { try FileManager.default.createDirectory(at: $0, withIntermediateDirectories: true) }
+      $0.continuousClock = TestClock()
+    } operation: {
+      LiveShowModel()
+    }
+    model.scannedShowFolder = fixture.folder
+    model.setlistDraft = SetlistDraft(tags: ShowTags(artist: .value("Artist"), album: .value("Album")), tracks: [SetlistTrack(id: UUID(), title: "Song")])
+    model.toolStatuses = AudioTool.allCases.map { ToolStatus(tool: $0, resolvedPath: "/usr/bin/\($0.rawValue)", version: "1", source: .userOverride) }
+    model.hasResolvedToolStatuses = true
+    return model
+  }
+}
