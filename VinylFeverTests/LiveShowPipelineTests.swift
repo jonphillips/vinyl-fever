@@ -63,6 +63,27 @@ struct LiveShowPipelineTests {
   }
 
   @Test
+  func titleEditAfterFilesReadyStartsTheNextImportAtBuild() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let recorder = PipelineRecorder()
+    let model = makeModel(fixture: fixture)
+    await withDependencies({ dependencies in
+      dependencies.liveShowExecutorClient = executors(recorder: recorder)
+      dependencies.musicAppClient.requestAutomationPermission = { .authorized }
+    }) {
+      await model.buildFilesOnly()
+      #expect(model.phase == .filesReady)
+      guard let track = model.setlistDraft?.tracks.first else { Issue.record("Expected a track"); return }
+      model.setTrackTitle("Edited title", id: track.id)
+      #expect(model.phase == .review)
+      #expect(model.applyState == .idle)
+      await model.importToMusic()
+    }
+    #expect(await recorder.events == ["apply", "convert", "verify", "apply", "convert", "verify", "import", "read"])
+  }
+
+  @Test
   func buildFilesOnlyClearsOldOutputsAndPreservesSavedReview() async throws {
     let fixture = try Fixture()
     defer { fixture.remove() }

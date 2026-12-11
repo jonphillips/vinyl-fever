@@ -67,6 +67,7 @@ goes in `DONE-LOG.md`.
 - **M27 S2:** Run the M27 S2 eight-step iPhone gate with AirPods and CarPlay, following the checklist in the linked milestone section. ([M27](milestones/M27-the-dj.md))
 - **M28 S1:** On the Mac, launch the Vinyl Fever build from PR #264. Open the Kenny Loggins 1982-12-12 folder → 25 files and setlist titles appear without a click; edit a title, close and reopen the show → the edited title returns from `Working/setlist.txt`. ([M28](milestones/M28-live-show-window.md))
 - **M28 S2:** On the Mac, in Kenny Loggins 1982-12-12: Open the folder → within a minute, see all 25 file/title rows and inspector Source FM, Read with AI; rename row 25 → see its warning clear; move a title down and up from the context menu, then press ⌘Z → see the original order return; close and reopen the folder → see the saved titles return without another AI read; Import to Music and confirm → watch the five steps and inspect one step detail; Clean Up & Close and confirm → Working/ and Output/ disappear while originals remain. ([M28](milestones/M28-live-show-window.md))
+- **M28 S3–S4:** On the Mac, confirm a title edit after Files ready restarts Import at Build; use ⌘O and Open Recent after relaunch; drag a show folder onto the window and Dock icon, then drop a `.txt` and image onto the window; confirm Show menu enablement follows the toolbar action; open Run History and inspect a run's file outcomes. ([M28](milestones/M28-live-show-window.md))
 
 ## Setup steps held for Jon
 

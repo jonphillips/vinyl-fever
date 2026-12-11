@@ -4,11 +4,13 @@ import Foundation
 import LLMClientKit
 import Observation
 import SQLiteData
+import Sharing
 import VinylFeverCore
 
 @MainActor
 @Observable
 final class LiveShowModel {
+  @ObservationIgnored @Shared(.appStorage("recentShowFolders")) var recentShowFolderPaths: [String] = []
   @ObservationIgnored @Dependency(\.fileSystemClient) private var fileSystemClient
   @ObservationIgnored @Dependency(\.fileOperationClient) private var fileOperationClient
   @ObservationIgnored @Dependency(\.toolPathClient) private var toolPathClient
@@ -44,12 +46,32 @@ final class LiveShowModel {
     didSet { applySelectedSourceLabel() }
   }
   var currentMetadataByFileID: [ScannedAudioFile.ID: AudioMetadataLoadState] = [:]
-  var applyState: ApplyRunState = .idle
-  var conversionState: ConversionRunState = .idle
-  var verificationState: VerificationRunState = .idle
-  var libraryImportState: LibraryImportState = .idle
-  var libraryReadState: LibraryReadState = .idle
-  var lastSuccessfulApplyPlan: ApplyPlan?
+  var importRun: ImportRun = .idle(.init())
+  var commandRequest: LiveShowCommandRequest?
+  var applyState: ApplyRunState {
+    get { importRun.progress?.applyState ?? .idle }
+    set { updateImportRun { $0.applyState = newValue; $0.capturePlan(from: newValue) } }
+  }
+  var conversionState: ConversionRunState {
+    get { importRun.progress?.conversionState ?? .idle }
+    set { updateImportRun { $0.conversionState = newValue } }
+  }
+  var verificationState: VerificationRunState {
+    get { importRun.progress?.verificationState ?? .idle }
+    set { updateImportRun { $0.verificationState = newValue } }
+  }
+  var libraryImportState: LibraryImportState {
+    get { importRun.progress?.libraryImportState ?? .idle }
+    set { updateImportRun { $0.libraryImportState = newValue } }
+  }
+  var libraryReadState: LibraryReadState {
+    get { importRun.progress?.libraryReadState ?? .idle }
+    set { updateImportRun { $0.libraryReadState = newValue } }
+  }
+  var lastSuccessfulApplyPlan: ApplyPlan? {
+    get { importRun.progress?.successfulApplyPlan }
+    set { updateImportRun { $0.successfulApplyPlan = newValue } }
+  }
   var didCleanUpProducedFolders = false
   var toolStatuses = AudioTool.allCases.map { ToolStatus.missing(tool: $0) }
   var hasResolvedToolStatuses = false
@@ -69,18 +91,30 @@ final class LiveShowModel {
   var phase: LiveShowPhase {
     guard scannedShowFolder != nil else { return .noShow }
     if setlistNormalizationState.isRunning { return .reading }
-    if let step = stoppedStep { return .stopped(at: step) }
-    if case let .completed(result) = libraryReadState {
-      return result.didResolveAll ? .inMusic : .inMusicPartial
+    switch importRun {
+    case .idle: return .review
+    case let .running(step, _):
+      switch step {
+      case .build: return .applying
+      case .convert: return .converting
+      case .verify: return .verifying
+      case .addToMusic: return .importing
+      case .confirmInMusic: return .readingMusic
+      }
+    case let .stopped(step, _, _): return .stopped(at: step)
+    case .filesReady: return .filesReady
+    case let .inMusic(progress):
+      if case let .completed(result) = progress.libraryReadState {
+        return result.didResolveAll ? .inMusic : .inMusicPartial
+      }
+      return .imported
     }
-    if libraryReadState.isRunning { return .readingMusic }
-    if libraryImportState.isRunning { return .importing }
-    if case .running = verificationState { return .verifying }
-    if conversionState.isRunning { return .converting }
-    if applyState.isRunning { return .applying }
-    if case .completed = libraryImportState { return .imported }
-    if hasVerifiedFiles { return .filesReady }
-    return .review
+  }
+
+  private func updateImportRun(_ update: (inout ImportRun.Progress) -> Void) {
+    var progress = importRun.progress ?? ImportRun.Progress()
+    update(&progress)
+    importRun = ImportRun.derive(progress)
   }
 
   var currentShowPlan: ShowPlan? {
@@ -123,36 +157,6 @@ final class LiveShowModel {
     case .inMusic:
       let count = completedLibraryResolution?.trackResolutions.count ?? 0
       return "In Music · \(count) of \(count)"
-    }
-  }
-
-  /// The earliest step that failed, finished unsuccessfully, or was refused Music
-  /// permission. Rerunning a step resets the ones after it, so the earliest is the one
-  /// Try Again resumes from.
-  private var stoppedStep: LiveShowStep? {
-    switch applyState {
-    case .failed: return .build
-    case let .completed(result) where !result.didSucceed: return .build
-    default: break
-    }
-    switch conversionState {
-    case .failed: return .convert
-    case let .completed(result) where !result.didSucceed: return .convert
-    default: break
-    }
-    switch verificationState {
-    case .failed: return .verify
-    case let .completed(result) where !result.didVerify: return .verify
-    default: break
-    }
-    switch libraryImportState {
-    case .failed, .permission: return .addToMusic
-    case let .completed(result) where !result.didSucceed: return .addToMusic
-    default: break
-    }
-    switch libraryReadState {
-    case .failed, .permission: return .confirmInMusic
-    default: return nil
     }
   }
 
@@ -249,6 +253,7 @@ final class LiveShowModel {
     importConfirmationMessage = ""
     do {
       scannedShowFolder = try fileSystemClient.scanShowFolder(root: url)
+      rememberShowFolder(scannedShowFolder?.root ?? url)
       setlistDraft = nil
       setlistOrigin = .filenames
       selectedSourceLabelID = nil
@@ -262,6 +267,7 @@ final class LiveShowModel {
       libraryImportState = .idle
       libraryReadState = .idle
       lastSuccessfulApplyPlan = nil
+      importRun = .idle(.init())
       scanErrorMessage = nil
       await readSetlistOnOpen()
     } catch {
@@ -274,39 +280,30 @@ final class LiveShowModel {
       libraryImportState = .idle
       libraryReadState = .idle
       lastSuccessfulApplyPlan = nil
+      importRun = .idle(.init())
       scanErrorMessage = error.localizedDescription
     }
   }
 
-  // MARK: - Pipeline stage rollup (derived — drives the M6 pipeline strip)
-
-  /// Coarse "where am I" over the five independent run states, most-advanced wins.
-  /// Derived, never stored. A run only counts toward its stage once it has *succeeded*
-  /// (a failed apply stays at `.planned`, a failed import at `.verified`, …) so the
-  /// strip never reads green while the underlying step actually failed.
-  enum PipelineStage: Int, Comparable {
-    case setup, planned, applied, verified, imported, resolved
-
-    static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+  func recentShowFolders() -> [URL] {
+    let folders = RecentShowFolders.available(recentShowFolderPaths) { url in
+      var isDirectory: ObjCBool = false
+      return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
+    }
+    $recentShowFolderPaths.withLock { $0 = folders.map(\.path) }
+    return folders
   }
 
-  var pipelineStage: PipelineStage {
-    if case let .completed(result) = libraryReadState, result.didResolveAll {
-      return .resolved
-    }
-    if case let .completed(result) = libraryImportState, result.didSucceed {
-      return .imported
-    }
-    if case let .completed(result) = verificationState, result.didVerify {
-      return .verified
-    }
-    if case let .completed(result) = applyState, result.didSucceed {
-      return .applied
-    }
-    if setlistDraft != nil {
-      return .planned
-    }
-    return .setup
+  func request(_ command: LiveShowCommand) {
+    commandRequest = LiveShowCommandRequest(id: uuid(), command: command)
+  }
+
+  func clearRecentShowFolders() {
+    $recentShowFolderPaths.withLock { $0 = RecentShowFolders.clear() }
+  }
+
+  private func rememberShowFolder(_ url: URL) {
+    $recentShowFolderPaths.withLock { $0 = RecentShowFolders.record(url.standardizedFileURL.path, in: $0) }
   }
 
   /// Terminal state: the produced files are all resolved back in the Music library.
@@ -316,11 +313,8 @@ final class LiveShowModel {
   /// slower steps (Import into Music, Read Music) show activity even when the user has
   /// navigated away from the Output tab.
   var isRunActive: Bool {
-    applyState.isRunning
-      || conversionState.isRunning
-      || verificationState.isRunning
-      || libraryImportState.isRunning
-      || libraryReadState.isRunning
+    if case .running = importRun { return true }
+    return false
   }
 
   /// The resolved library read, when the show has reached its terminal state. Drives the
@@ -341,6 +335,7 @@ final class LiveShowModel {
     libraryImportState = .idle
     libraryReadState = .idle
     lastSuccessfulApplyPlan = nil
+    importRun = .idle(.init())
     didCleanUpProducedFolders = false
     runGoal = .music
   }
@@ -352,6 +347,7 @@ final class LiveShowModel {
     libraryImportState = .idle
     libraryReadState = .idle
     lastSuccessfulApplyPlan = nil
+    importRun = .idle(.init())
     didCleanUpProducedFolders = false
     runGoal = .music
   }
@@ -442,6 +438,10 @@ final class LiveShowModel {
       loadSetlistDraft(filenameDraft(for: folder), origin: .filenames)
       setlistErrorMessage = nil
     }
+  }
+
+  func readSetlistAgain() async {
+    await readSetlistOnOpen()
   }
 
   private func normalizeOrFallback(_ candidate: SetlistSourceCandidate, for folder: ScannedShowFolder) async {
@@ -631,7 +631,7 @@ final class LiveShowModel {
     guard case let .completed(result) = applyState, result.didSucceed else {
       return false
     }
-    return lastSuccessfulApplyPlan == applyPlan
+    return importRun.progress?.plan == applyPlan && lastSuccessfulApplyPlan == applyPlan
   }
 
   func applyShowPlan(_ showPlan: ShowPlan, coverURL: URL?) async {
@@ -1329,6 +1329,101 @@ enum LiveShowPhase: Equatable {
   case inMusic
 }
 
+enum ImportRun: Equatable {
+  struct Progress: Equatable {
+    var plan: ApplyPlan?
+    var successfulApplyPlan: ApplyPlan?
+    var applyState: ApplyRunState = .idle
+    var conversionState: ConversionRunState = .idle
+    var verificationState: VerificationRunState = .idle
+    var libraryImportState: LibraryImportState = .idle
+    var libraryReadState: LibraryReadState = .idle
+
+    mutating func capturePlan(from state: ApplyRunState) {
+      if case let .running(plan) = state { self.plan = plan }
+    }
+
+  }
+
+  case idle(Progress)
+  case running(LiveShowStep, Progress)
+  case stopped(LiveShowStep, String, Progress)
+  case filesReady(Progress)
+  case inMusic(Progress)
+
+  var progress: Progress? {
+    switch self {
+    case let .idle(progress), let .running(_, progress), let .stopped(_, _, progress), let .filesReady(progress), let .inMusic(progress): progress
+    }
+  }
+
+  static func derive(_ progress: Progress) -> Self {
+    if progress.isReadingMusic { return .running(.confirmInMusic, progress) }
+    if progress.isAddingToMusic { return .running(.addToMusic, progress) }
+    if progress.verificationState.isRunning { return .running(.verify, progress) }
+    if progress.conversionState.isRunning { return .running(.convert, progress) }
+    if progress.applyState.isRunning { return .running(.build, progress) }
+
+    if case .completed = progress.libraryReadState {
+      return .inMusic(progress)
+    }
+    if case let .completed(result) = progress.libraryImportState, result.didSucceed {
+      return .inMusic(progress)
+    }
+
+    if let stopped = stoppedStep(in: progress) { return .stopped(stopped.step, stopped.message, progress) }
+    if case let .completed(result) = progress.verificationState, result.didVerify {
+      return .filesReady(progress)
+    }
+    return .idle(progress)
+  }
+
+  private static func stoppedStep(in progress: Progress) -> (step: LiveShowStep, message: String)? {
+    switch progress.applyState {
+    case let .failed(message): return (.build, message)
+    case let .completed(result) where !result.didSucceed: return (.build, result.exitSummary)
+    default: break
+    }
+    switch progress.conversionState {
+    case let .failed(message): return (.convert, message)
+    case let .completed(result) where !result.didSucceed: return (.convert, result.exitSummary)
+    default: break
+    }
+    switch progress.verificationState {
+    case let .failed(message): return (.verify, message)
+    case let .completed(result) where !result.didVerify: return (.verify, result.exitSummary)
+    default: break
+    }
+    switch progress.libraryImportState {
+    case let .failed(message): return (.addToMusic, message)
+    case let .permission(permission): return (.addToMusic, String(describing: permission))
+    case let .completed(result) where !result.didSucceed: return (.addToMusic, result.exitSummary)
+    default: break
+    }
+    switch progress.libraryReadState {
+    case let .failed(message): return (.confirmInMusic, message)
+    case let .permission(permission): return (.confirmInMusic, String(describing: permission))
+    default: return nil
+    }
+  }
+}
+
+private extension ImportRun.Progress {
+  var isReadingMusic: Bool {
+    switch libraryReadState {
+    case .requestingPermission, .running: true
+    case .idle, .permission, .completed, .failed: false
+    }
+  }
+
+  var isAddingToMusic: Bool {
+    switch libraryImportState {
+    case .requestingPermission, .running: true
+    case .idle, .permission, .completed, .failed: false
+    }
+  }
+}
+
 enum SetlistOrigin: Equatable {
   case savedReview
   case formatted(URL)
@@ -1360,4 +1455,21 @@ struct LiveShowPrimaryAction: Equatable {
   var title: String
   var enabled: Bool
   var reason: String? = nil
+}
+
+enum LiveShowCommand: Equatable {
+  case importToMusic
+  case buildFilesOnly
+  case tryAgain
+  case checkMusicAgain
+  case readSetlistAgain
+  case useFilenamesAsTitles
+  case showInFinder
+  case cleanUpAndClose
+  case closeShow
+}
+
+struct LiveShowCommandRequest: Equatable {
+  var id: UUID
+  var command: LiveShowCommand
 }

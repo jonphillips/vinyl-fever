@@ -45,6 +45,22 @@ struct LiveShowsView: View {
       }
     }
     .navigationTitle(model.scannedShowFolder?.root.lastPathComponent ?? "Live Shows")
+    .dropDestination(for: URL.self) { urls, _ in
+      guard let url = urls.first,
+        let route = LiveShowDrop.route(url, isDirectory: Self.isDirectory)
+      else { return false }
+      switch route {
+      case let .showFolder(folder):
+        Task { await model.scanShowFolder(at: folder) }
+      case let .setlist(file):
+        guard model.scannedShowFolder != nil else { return false }
+        Task { await model.loadSetlistText(from: file) }
+      case let .cover(image):
+        guard model.scannedShowFolder != nil else { return false }
+        model.selectedCoverURL = image
+      }
+      return true
+    }
     .toolbar {
       if model.scannedShowFolder != nil {
         ToolbarItem {
@@ -111,6 +127,48 @@ struct LiveShowsView: View {
     .task(id: AppSetting.current(from: persistedSettings)) {
       await model.refreshToolStatuses(settings: AppSetting.current(from: persistedSettings))
     }
+    .onChange(of: model.commandRequest) { _, request in
+      guard let request else { return }
+      model.commandRequest = nil
+      Task { await handle(request.command) }
+    }
+  }
+
+  private func handle(_ command: LiveShowCommand) async {
+    switch command {
+    case .importToMusic:
+      guard model.primaryAction.title == "Import to Music…" else { return }
+      await model.prepareImportConfirmation()
+      confirmation = .import
+    case .buildFilesOnly:
+      guard model.buildFilesAction.enabled else { return }
+      confirmation = .buildFiles
+    case .tryAgain:
+      guard case .stopped = model.phase else { return }
+      await model.tryAgain()
+    case .checkMusicAgain:
+      guard model.phase == .imported || model.phase == .inMusicPartial else { return }
+      await model.checkMusicAgain()
+    case .readSetlistAgain:
+      guard model.scannedShowFolder != nil, !model.isRunActive else { return }
+      await model.readSetlistAgain()
+    case .useFilenamesAsTitles:
+      guard !model.isRunActive else { return }
+      model.useFilenameTitles()
+    case .showInFinder:
+      if let root = model.scannedShowFolder?.root { NSWorkspace.shared.activateFileViewerSelecting([root]) }
+    case .cleanUpAndClose:
+      guard model.phase == .inMusic else { return }
+      confirmation = .cleanUp
+    case .closeShow:
+      guard !model.isRunActive else { return }
+      model.clearScannedShow()
+    }
+  }
+
+  private static func isDirectory(_ url: URL) -> Bool {
+    var isDirectory: ObjCBool = false
+    return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
   }
 
   private func showWindow(_ folder: ScannedShowFolder) -> some View {

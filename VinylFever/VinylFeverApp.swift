@@ -179,6 +179,8 @@ private func openInstalledCopyIfRunningBuildIsStale() async -> Bool {
 private struct VinylFeverWindow: App {
   @State private var model: AppModel
   @Shared(.appStorage("liveShowsInspectorPresented")) private var isLiveShowInspectorPresented = true
+  @NSApplicationDelegateAdaptor(VinylFeverAppDelegate.self) private var appDelegate
+  @Environment(\.openWindow) private var openWindow
 
   init() {
     _model = State(initialValue: AppModel())
@@ -187,19 +189,113 @@ private struct VinylFeverWindow: App {
   var body: some Scene {
     WindowGroup {
       AppShellView(model: model)
+        .onAppear {
+          appDelegate.openShowFolder = { url in
+            model.selectedSection = .liveShows
+            Task { await model.liveShow.scanShowFolder(at: url) }
+          }
+          appDelegate.openPendingFolders()
+        }
     }
     .commands {
-      CommandGroup(replacing: .newItem) {}
+      CommandGroup(replacing: .newItem) {
+        Button("Open Show Folder…") { openShowFolderPanel { url in
+          model.selectedSection = .liveShows
+          Task { await model.liveShow.scanShowFolder(at: url) }
+        } }
+        .keyboardShortcut("o", modifiers: .command)
+        Menu("Open Recent") {
+          let recent = model.liveShow.recentShowFolders()
+          if recent.isEmpty {
+            Text("No Recent Shows").disabled(true)
+          } else {
+            ForEach(recent, id: \.path) { url in
+              Button(url.lastPathComponent) {
+                model.selectedSection = .liveShows
+                Task { await model.liveShow.scanShowFolder(at: url) }
+              }
+            }
+          }
+          Divider()
+          Button("Clear Menu") { model.liveShow.clearRecentShowFolders() }
+            .disabled(recent.isEmpty)
+        }
+      }
+      CommandMenu("Show") {
+        Button("Import to Music") { model.liveShow.request(.importToMusic) }
+          .keyboardShortcut(.return, modifiers: .command)
+          .disabled(!model.liveShow.primaryAction.enabled || !(model.liveShow.phase == .review || model.liveShow.phase == .filesReady))
+        Button("Build Files Only…") { model.liveShow.request(.buildFilesOnly) }
+          .disabled(!model.liveShow.buildFilesAction.enabled)
+        Button("Try Again") { model.liveShow.request(.tryAgain) }
+          .disabled(model.liveShow.primaryAction.title != "Try Again" || !model.liveShow.primaryAction.enabled)
+        Button("Check Music Again") { model.liveShow.request(.checkMusicAgain) }
+          .disabled(model.liveShow.primaryAction.title != "Check Music Again" || !model.liveShow.primaryAction.enabled)
+        Button("Read Setlist Again") { model.liveShow.request(.readSetlistAgain) }
+          .disabled(model.liveShow.scannedShowFolder == nil || model.liveShow.isRunActive)
+        Button("Use Filenames as Titles") { model.liveShow.request(.useFilenamesAsTitles) }
+          .disabled(model.liveShow.scannedShowFolder == nil || model.liveShow.isRunActive)
+        Button("Show in Finder") { model.liveShow.request(.showInFinder) }
+          .keyboardShortcut("r", modifiers: [.shift, .command])
+          .disabled(model.liveShow.scannedShowFolder == nil)
+        Button("Clean Up & Close…") { model.liveShow.request(.cleanUpAndClose) }
+          .disabled(model.liveShow.primaryAction.title != "Clean Up & Close…" || !model.liveShow.primaryAction.enabled)
+        Button("Close Show") { model.liveShow.request(.closeShow) }
+          .disabled(model.liveShow.scannedShowFolder == nil || model.liveShow.isRunActive)
+      }
       CommandGroup(after: .sidebar) {
         Toggle("Show Inspector", isOn: Binding($isLiveShowInspectorPresented))
           .keyboardShortcut("i", modifiers: [.command, .option])
+      }
+      CommandGroup(after: .windowArrangement) {
+        Button("Run History") { openWindow(id: "run-history") }
       }
     }
 
     Settings {
       SettingsView(model: model)
     }
+
+    Window("Run History", id: "run-history") {
+      RunHistoryWindow()
+    }
+    .defaultSize(width: 900, height: 600)
   }
+}
+
+@MainActor
+private final class VinylFeverAppDelegate: NSObject, NSApplicationDelegate {
+  var openShowFolder: ((URL) -> Void)?
+  private var pendingFolders: [URL] = []
+
+  func application(_ application: NSApplication, open urls: [URL]) {
+    guard let folder = urls.first(where: { url in
+      var isDirectory: ObjCBool = false
+      return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
+    }) else { return }
+    guard let openShowFolder else {
+      pendingFolders.append(folder)
+      return
+    }
+    openShowFolder(folder)
+  }
+
+  func openPendingFolders() {
+    let folders = pendingFolders
+    pendingFolders = []
+    folders.forEach { openShowFolder?($0) }
+  }
+}
+
+@MainActor
+private func openShowFolderPanel(open: (URL) -> Void) {
+  let panel = NSOpenPanel()
+  panel.allowsMultipleSelection = false
+  panel.canChooseDirectories = true
+  panel.canChooseFiles = false
+  panel.canCreateDirectories = false
+  panel.prompt = "Open"
+  if panel.runModal() == .OK, let url = panel.url { open(url) }
 }
 
 @MainActor
