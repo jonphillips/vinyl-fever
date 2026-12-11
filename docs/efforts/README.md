@@ -5,3 +5,5 @@ Scoped briefs for off-arc work (defects, spin-offs, standalone fixes) that isn't
 
 This index lists live briefs only. Finished, retired, and parked briefs are in
 [archive/](archive/) (ADR-0005 D10); `DONE-LOG.md` records what shipped.
+
+- [Live Shows: fix a row and keep going](live-shows-fix-a-row.md): a missing title can be typed in place, and Remove Song… moves a row's file to the Trash and drops its title, so a show with an extra file can still import.
