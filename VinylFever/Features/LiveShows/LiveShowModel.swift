@@ -28,7 +28,13 @@ final class LiveShowModel {
   var setlistOrigin: SetlistOrigin = .filenames
   var setlistDraft: SetlistDraft? {
     didSet {
+      if oldValue != setlistDraft, !isRunActive { invalidateRunForPlanChange() }
       if !isLoadingSetlistDraft { scheduleSetlistAutosave() }
+    }
+  }
+  var selectedCoverURL: URL? {
+    didSet {
+      if oldValue != selectedCoverURL, !isRunActive { invalidateRunForPlanChange() }
     }
   }
   var setlistErrorMessage: String?
@@ -70,7 +76,49 @@ final class LiveShowModel {
     if conversionState.isRunning { return .converting }
     if applyState.isRunning { return .applying }
     if case .completed = libraryImportState { return .imported }
+    if hasVerifiedFiles { return .filesReady }
     return .review
+  }
+
+  var currentShowPlan: ShowPlan? {
+    guard let scannedShowFolder, let setlistDraft else { return nil }
+    let selectedSourceLabel = selectedSourceLabelID.flatMap { id in
+      (try? database.read { db in try SourceLabel.find(id).fetchOne(db) }) ?? nil
+    }
+    let metadata = ShowMetadata(tags: setlistDraft.tags, source: selectedSourceLabel)
+    return ShowPlan(folder: scannedShowFolder, setlist: setlistDraft, metadata: metadata)
+  }
+
+  var hasVerifiedFiles: Bool {
+    guard let plan = currentShowPlan, let root = scannedShowFolder?.root else { return false }
+    let applyPlan = ApplyPlan(showPlan: plan, showRoot: root, coverURL: selectedCoverURL)
+    return hasSuccessfulApply(for: applyPlan)
+      && hasSuccessfulFileVerify(for: ConversionPlan(applyPlan: applyPlan))
+  }
+
+  var statusTitle: String {
+    switch phase {
+    case .noShow: return ""
+    case .reading: return "Reading setlist with AI…"
+    case .review:
+      let files = scannedShowFolder?.audioFiles.count ?? 0
+      let issues = currentShowPlan?.issues.filter(\.isBlocking).count ?? 0
+      return issues == 0 ? "Ready · \(files) tracks" : "\(issues) problems · \(files) files"
+    case .applying: return "Building files…"
+    case .converting: return "Converting…"
+    case .verifying: return "Verifying…"
+    case .importing: return "Adding to Music…"
+    case .readingMusic: return "Checking Music…"
+    case let .stopped(step): return "Stopped at \(step.title)"
+    case .filesReady: return "Files ready · \(currentShowPlan?.tracks.count ?? 0) tracks"
+    case .imported: return "Imported · ready to check Music"
+    case .inMusicPartial:
+      let resolution = completedLibraryResolution
+      return "In Music · \(resolution?.resolvedCount ?? 0) of \(resolution?.trackResolutions.count ?? 0)"
+    case .inMusic:
+      let count = completedLibraryResolution?.trackResolutions.count ?? 0
+      return "In Music · \(count) of \(count)"
+    }
   }
 
   /// The earliest step that failed, finished unsuccessfully, or was refused Music
@@ -122,6 +170,8 @@ final class LiveShowModel {
       return LiveShowPrimaryAction(title: "Import to Music…", enabled: true)
     case .applying, .converting, .verifying, .importing, .readingMusic:
       return LiveShowPrimaryAction(title: "Import to Music", enabled: false, reason: "A step is already running.")
+    case .filesReady:
+      return LiveShowPrimaryAction(title: "Import to Music…", enabled: true)
     case .stopped:
       return LiveShowPrimaryAction(title: "Try Again", enabled: true)
     case .imported, .inMusicPartial:
@@ -131,15 +181,6 @@ final class LiveShowModel {
     }
   }
 
-  private var currentShowPlan: ShowPlan? {
-    guard let scannedShowFolder, let setlistDraft else { return nil }
-    let selectedSourceLabel = selectedSourceLabelID.flatMap { id in
-      (try? database.read { db in try SourceLabel.find(id).fetchOne(db) }) ?? nil
-    }
-    let metadata = ShowMetadata(tags: setlistDraft.tags, source: selectedSourceLabel)
-    return ShowPlan(folder: scannedShowFolder, setlist: setlistDraft, metadata: metadata)
-  }
-
   func scanShowFolder(at url: URL) async {
     didCleanUpProducedFolders = false
     do {
@@ -147,6 +188,7 @@ final class LiveShowModel {
       setlistDraft = nil
       setlistOrigin = .filenames
       selectedSourceLabelID = nil
+      selectedCoverURL = scannedShowFolder?.coverCandidates.first
       setlistInput = ""
       setlistNormalizationState = .idle
       currentMetadataByFileID = [:]
@@ -160,6 +202,7 @@ final class LiveShowModel {
       await readSetlistOnOpen()
     } catch {
       scannedShowFolder = nil
+      selectedCoverURL = nil
       currentMetadataByFileID = [:]
       applyState = .idle
       conversionState = .idle
@@ -203,7 +246,7 @@ final class LiveShowModel {
   }
 
   /// Terminal state: the produced files are all resolved back in the Music library.
-  var isShowComplete: Bool { pipelineStage == .resolved }
+  var isShowComplete: Bool { phase == .inMusic }
 
   /// Whether any live-show pipeline step is mid-run. Drives the sidebar spinner so the
   /// slower steps (Import into Music, Read Music) show activity even when the user has
@@ -237,6 +280,16 @@ final class LiveShowModel {
     didCleanUpProducedFolders = false
   }
 
+  private func invalidateRunForPlanChange() {
+    applyState = .idle
+    conversionState = .idle
+    verificationState = .idle
+    libraryImportState = .idle
+    libraryReadState = .idle
+    lastSuccessfulApplyPlan = nil
+    didCleanUpProducedFolders = false
+  }
+
   /// Terminal "Done": drop the scanned show so `LiveShowsView` falls back to its empty
   /// state. Clears the folder, the raw + parsed setlist, per-file metadata, and every
   /// run state. (No persistent imported-show list — that's out of scope for M6.)
@@ -245,6 +298,7 @@ final class LiveShowModel {
     scanErrorMessage = nil
     setlistInput = ""
     setlistDraft = nil
+    selectedCoverURL = nil
     setlistOrigin = .filenames
     setlistErrorMessage = nil
     currentMetadataByFileID = [:]
@@ -601,6 +655,9 @@ final class LiveShowModel {
   }
 
   func hasSuccessfulFileVerify(for plan: ConversionPlan) -> Bool {
+    guard let showPlan = currentShowPlan, let root = scannedShowFolder?.root else { return false }
+    let currentApplyPlan = ApplyPlan(showPlan: showPlan, showRoot: root, coverURL: selectedCoverURL)
+    guard plan.showRoot == root, hasSuccessfulApply(for: currentApplyPlan) else { return false }
     guard case let .completed(result) = verificationState, result.didVerify else {
       return false
     }
@@ -664,6 +721,153 @@ final class LiveShowModel {
       libraryReadState = .failed(error.localizedDescription)
       runLogErrorMessage = error.localizedDescription
     }
+  }
+
+  func importToMusic() async {
+    guard let folder = scannedShowFolder, let showPlan = currentShowPlan else { return }
+    let blockers = showPlan.issues.filter(\.isBlocking)
+    guard blockers.isEmpty else { return }
+    let applyPlan = ApplyPlan(showPlan: showPlan, showRoot: folder.root, coverURL: selectedCoverURL)
+    guard hasRequiredApplyTools(for: showPlan), hasRequiredConversionTools(for: applyPlan) else {
+      runLogErrorMessage = "Required audio tools are missing."
+      return
+    }
+
+    if !hasSuccessfulApply(for: applyPlan) {
+      do {
+        try await clearPreviousRunFiles(in: folder.root)
+      } catch {
+        runLogErrorMessage = error.localizedDescription
+        return
+      }
+    }
+
+    if !hasSuccessfulApply(for: applyPlan) {
+      await applyShowPlan(showPlan, coverURL: selectedCoverURL)
+      guard hasSuccessfulApply(for: applyPlan) else { return }
+    }
+    let conversionPlan = ConversionPlan(applyPlan: applyPlan)
+    if !hasSuccessfulFileVerify(for: conversionPlan) {
+      if hasSuccessfulApply(for: applyPlan) {
+        do {
+          try await fileOperationClient.removeItem(
+            folder.root.appendingPathComponent(ConversionPlan.outputDirectoryName, isDirectory: true)
+          )
+        } catch {
+          runLogErrorMessage = error.localizedDescription
+          return
+        }
+      }
+      await convertAndVerify(applyPlan)
+      guard hasSuccessfulFileVerify(for: conversionPlan) else { return }
+    }
+    if !isSuccessfulImport {
+      await importIntoMusicLibrary(for: conversionPlan)
+      guard isSuccessfulImport else { return }
+    }
+    await readMusicLibrary(for: conversionPlan)
+  }
+
+  func buildFilesOnly() async {
+    guard let folder = scannedShowFolder, let showPlan = currentShowPlan else { return }
+    guard showPlan.issues.allSatisfy({ !$0.isBlocking }) else { return }
+    let applyPlan = ApplyPlan(showPlan: showPlan, showRoot: folder.root, coverURL: selectedCoverURL)
+    guard hasRequiredApplyTools(for: showPlan), hasRequiredConversionTools(for: applyPlan) else {
+      runLogErrorMessage = "Required audio tools are missing."
+      return
+    }
+    do {
+      try await clearPreviousRunFiles(in: folder.root)
+    } catch {
+      runLogErrorMessage = error.localizedDescription
+      return
+    }
+    await applyShowPlan(showPlan, coverURL: selectedCoverURL)
+    guard hasSuccessfulApply(for: applyPlan) else { return }
+    await convertAndVerify(applyPlan)
+  }
+
+  func checkMusicAgain() async {
+    guard let folder = scannedShowFolder, let showPlan = currentShowPlan else { return }
+    let applyPlan = ApplyPlan(showPlan: showPlan, showRoot: folder.root, coverURL: selectedCoverURL)
+    await readMusicLibrary(for: ConversionPlan(applyPlan: applyPlan))
+  }
+
+  private var isSuccessfulImport: Bool {
+    guard case let .completed(result) = libraryImportState else { return false }
+    return result.didSucceed
+  }
+
+  private func clearPreviousRunFiles(in root: URL) async throws {
+    let working = root.appendingPathComponent(ApplyPlan.workingDirectoryName, isDirectory: true)
+    if try await fileOperationClient.fileExists(working) {
+      for url in try await fileOperationClient.directoryFiles(working) where url.lastPathComponent != "setlist.txt" {
+        try await fileOperationClient.removeItem(url)
+      }
+    }
+    try await fileOperationClient.removeItem(root.appendingPathComponent(ConversionPlan.outputDirectoryName, isDirectory: true))
+  }
+
+  func setTrackTitle(_ title: String, id: SetlistTrack.ID) {
+    guard var draft = setlistDraft, let index = draft.tracks.firstIndex(where: { $0.id == id }) else { return }
+    draft.tracks[index].title = title
+    setlistDraft = draft
+  }
+
+  func useFilenameTitles() {
+    guard let folder = scannedShowFolder else { return }
+    setlistInput = ""
+    setlistErrorMessage = nil
+    setlistNormalizationState = .idle
+    loadSetlistDraft(filenameDraft(for: folder), origin: .filenames)
+  }
+
+  func insertTitle(at index: Int, undoManager: UndoManager? = nil) {
+    performUndoableDraftEdit(named: "Insert Title", undoManager: undoManager) { draft in
+      let boundedIndex = min(max(index, 0), draft.tracks.count)
+      draft.tracks.insert(SetlistTrack(id: uuid(), title: ""), at: boundedIndex)
+    }
+  }
+
+  func deleteTitles(ids: Set<SetlistTrack.ID>, undoManager: UndoManager? = nil) {
+    performUndoableDraftEdit(named: "Delete Title", undoManager: undoManager) { draft in
+      draft.tracks.removeAll { ids.contains($0.id) }
+    }
+  }
+
+  func moveTitles(ids: Set<SetlistTrack.ID>, by offset: Int, undoManager: UndoManager? = nil) {
+    performUndoableDraftEdit(named: "Move Title", undoManager: undoManager) { draft in
+      guard !ids.isEmpty else { return }
+      let moving = draft.tracks.filter { ids.contains($0.id) }
+      var remaining = draft.tracks.filter { !ids.contains($0.id) }
+      let firstIndex = draft.tracks.firstIndex(where: { ids.contains($0.id) }) ?? 0
+      let destination = min(max(firstIndex + offset, 0), remaining.count)
+      remaining.insert(contentsOf: moving, at: destination)
+      draft.tracks = remaining
+    }
+  }
+
+  func replaceDraft(_ draft: SetlistDraft) {
+    setlistDraft = draft
+  }
+
+  private func performUndoableDraftEdit(
+    named name: String,
+    undoManager: UndoManager?,
+    edit: (inout SetlistDraft) -> Void
+  ) {
+    guard var draft = setlistDraft else { return }
+    let before = draft
+    edit(&draft)
+    guard draft != before else { return }
+    setlistDraft = draft
+    guard let undoManager else { return }
+    let after = draft
+    undoManager.registerUndo(withTarget: self) { model in
+      model.setlistDraft = before
+      undoManager.registerUndo(withTarget: model) { redoModel in redoModel.setlistDraft = after }
+    }
+    undoManager.setActionName(name)
   }
 
   func revealWorkingDirectory() async {
@@ -1002,6 +1206,7 @@ enum LiveShowPhase: Equatable {
   case verifying
   case importing
   case readingMusic
+  case filesReady
   case stopped(at: LiveShowStep)
   case imported
   case inMusicPartial
@@ -1023,6 +1228,16 @@ enum LiveShowStep: Equatable {
   case verify
   case addToMusic
   case confirmInMusic
+
+  var title: String {
+    switch self {
+    case .build: "Build"
+    case .convert: "Convert"
+    case .verify: "Verify"
+    case .addToMusic: "Add to Music"
+    case .confirmInMusic: "Confirm in Music"
+    }
+  }
 }
 
 struct LiveShowPrimaryAction: Equatable {

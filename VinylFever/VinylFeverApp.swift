@@ -177,6 +177,7 @@ private func openInstalledCopyIfRunningBuildIsStale() async -> Bool {
 
 private struct VinylFeverWindow: App {
   @State private var model: AppModel
+  @AppStorage("liveShows.inspectorPresented") private var isLiveShowInspectorPresented = true
 
   init() {
     _model = State(initialValue: AppModel())
@@ -188,6 +189,10 @@ private struct VinylFeverWindow: App {
     }
     .commands {
       CommandGroup(replacing: .newItem) {}
+      CommandGroup(after: .sidebar) {
+        Toggle("Show Inspector", isOn: $isLiveShowInspectorPresented)
+          .keyboardShortcut("i", modifiers: [.command, .option])
+      }
     }
 
     Settings {
