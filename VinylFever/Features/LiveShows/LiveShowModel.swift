@@ -254,21 +254,20 @@ final class LiveShowModel {
   func loadSetlistText(from url: URL) async {
     do {
       setlistInput = try loadTextFile(at: url)
-      await applySetlistInput()
-      if SetlistText.isFormatted(setlistInput), let setlistDraft {
-        loadSetlistDraft(setlistDraft, origin: .formatted(url))
-      }
-      setlistErrorMessage = nil
     } catch {
       setlistErrorMessage = error.localizedDescription
+      return
     }
+    await applySetlistInput(origin: .formatted(url))
   }
 
   func parseSetlistInput() async {
-    await applySetlistInput()
+    await applySetlistInput(origin: .pasted)
   }
 
-  private func applySetlistInput() async {
+  /// A setlist Jon chose by hand: formatted text is parsed and stamped with `origin`;
+  /// raw text goes to the AI, or, with no key, leaves the titles and says a key is needed.
+  private func applySetlistInput(origin: SetlistOrigin) async {
     guard SetlistText.isFormatted(setlistInput) else {
       guard isFrontierConfigured else {
         setlistErrorMessage = "Raw notes need a saved Claude key. Filenames remain the titles until one is available."
@@ -278,7 +277,7 @@ final class LiveShowModel {
       return
     }
     let draft = SetlistParser().parse(setlistInput)
-    setlistDraft = draft
+    loadSetlistDraft(draft, origin: origin)
     setlistErrorMessage = nil
     syncSelectedSourceLabel(to: draft.tags.source)
   }
@@ -1012,6 +1011,7 @@ enum LiveShowPhase: Equatable {
 enum SetlistOrigin: Equatable {
   case savedReview
   case formatted(URL)
+  case pasted
   case readWithAI(SetlistNormalizationResult)
   case filenames
 }

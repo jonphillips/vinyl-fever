@@ -191,6 +191,39 @@ struct LiveShowModelTests {
   }
 
   @Test
+  func handChosenRawTextWithoutKeyKeepsTitlesAndSaysAKeyIsNeeded() async throws {
+    let fixture = try Fixture(text: "Raw notes\n01 Song\n", audioNames: ["01 Intro.flac"])
+    defer { fixture.remove() }
+    let calls = CallCounter()
+    let model = Self.makeModel(fixture: fixture, calls: calls, hasKey: false)
+    await Self.scan(model, at: fixture.root)
+
+    await model.loadSetlistText(from: fixture.folder.setlistCandidates[0])
+
+    #expect(await calls.count == 0)
+    #expect(model.setlistDraft?.tracks.map(\.title) == ["Intro"])
+    #expect(model.setlistErrorMessage?.contains("Claude key") == true)
+  }
+
+  @Test
+  func pastedFormattedTextParsesAsPasted() async throws {
+    let fixture = try Fixture(text: "Raw notes\n", audioNames: ["01 Intro.flac"])
+    defer { fixture.remove() }
+    let model = Self.makeModel(fixture: fixture, calls: CallCounter(), hasKey: false)
+    await Self.scan(model, at: fixture.root)
+
+    model.setlistInput = "ARTIST: Artist\nALBUM: Album\n\nPasted song\n"
+    await withDependencies {
+      $0.uuid = .incrementing
+    } operation: {
+      await model.parseSetlistInput()
+    }
+
+    #expect(model.setlistDraft?.tracks.map(\.title) == ["Pasted song"])
+    #expect(model.setlistOrigin == .pasted)
+  }
+
+  @Test
   func phaseStopsAtTheEarliestFailedStepAndOffersTryAgain() throws {
     let fixture = try Fixture(text: "")
     defer { fixture.remove() }
