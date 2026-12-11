@@ -1,5 +1,11 @@
 # Done log
 
+## 2026-12-11 — Live Shows own model and automatic setlist reading (`effort/live-shows-as-a-mac-window-its-o`)
+
+- **Result:** Moved Live Shows state and functions into LiveShowModel; added deterministic setlist detection, source selection, filename titles, read-on-open behavior, Working draft autosave, and phase and primary-action state.
+- **Verification:** Ran against 7e7cad8 (pushed to origin/effort/live-shows-as-a-mac-window-its-o). Passed: swift test --package-path VinylFeverListening; swift test --package-path VinylFeverCore; xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation test; xcodebuild -scheme VinylFeverMobile -destination generic/platform=iOS Simulator -skipMacroValidation build; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation test; swift test --package-path VinylFeverNotes; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation test -only-testing:VinylFeverTests/LiveShowModelTests. Failed: none. Passed all package, macOS, iOS simulator, and opt-in performance suites; check-handoff passed.
+- **Owed:** M28 S1's device gate, in [device-passes.md](device-passes.md).
+
 ## 2026-12-09 — Device passes as a run sheet (`plan/device-pass-run-sheet`)
 
 - **Result:** `device-passes.md` gains a run sheet: the gates as nine sittings (the installs, the shelf, playing

@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 import VinylFeverCore
 
 struct LiveShowsView: View {
-  @Bindable var model: AppModel
+  @Bindable var model: LiveShowModel
   @State private var isShowingNormalizer = false
 
   var body: some View {
@@ -58,7 +58,7 @@ struct LiveShowsView: View {
     guard panel.runModal() == .OK, let url = panel.url else {
       return
     }
-    model.scanShowFolder(at: url)
+    Task { await model.scanShowFolder(at: url) }
   }
 
   private func openSetlistFile() {
@@ -73,7 +73,7 @@ struct LiveShowsView: View {
     guard panel.runModal() == .OK, let url = panel.url else {
       return
     }
-    model.loadSetlistText(from: url)
+    Task { await model.loadSetlistText(from: url) }
   }
 }
 
@@ -107,7 +107,7 @@ private struct EmptyLiveShowsView: View {
 
 private struct ScannedShowFolderView: View {
   let folder: ScannedShowFolder
-  @Bindable var model: AppModel
+  @Bindable var model: LiveShowModel
   let openFolder: () -> Void
   let openSetlistFile: () -> Void
   let openNormalizer: () -> Void
@@ -230,8 +230,8 @@ private struct ScannedShowFolderView: View {
       errorMessage: model.setlistErrorMessage,
       setlistCandidates: folder.setlistCandidates,
       root: folder.root,
-      parse: model.parseSetlistInput,
-      loadCandidate: model.loadSetlistText(from:),
+      parse: { Task { await model.parseSetlistInput() } },
+      loadCandidate: { url in Task { await model.loadSetlistText(from: url) } },
       openSetlistFile: openSetlistFile,
       openNormalizer: openNormalizer
     )
@@ -1697,7 +1697,7 @@ private struct CleanUpFilesButton: View {
 
 /// Four status cards rolling up the five run states; tapping a card selects its tab.
 private struct PipelineStrip: View {
-  let stage: AppModel.PipelineStage
+  let stage: LiveShowModel.PipelineStage
   @Binding var selection: ActivityTab
 
   var body: some View {
@@ -1964,5 +1964,5 @@ private extension URL {
   let _ = prepareDependencies {
     try! $0.bootstrapDatabase()
   }
-  LiveShowsView(model: AppModel())
+  LiveShowsView(model: LiveShowModel())
 }

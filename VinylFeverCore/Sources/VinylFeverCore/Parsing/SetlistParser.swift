@@ -93,7 +93,10 @@ public struct SetlistParser: Sendable {
     }
 
     if let numberedTitle = numberedTrackTitle(from: line) {
-      return cleanedTitle(numberedTitle)
+      if let title = cleanedTitle(numberedTitle) {
+        return title
+      }
+      return numberedTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : nil
     }
 
     guard !isStructuralHeader(line) else {

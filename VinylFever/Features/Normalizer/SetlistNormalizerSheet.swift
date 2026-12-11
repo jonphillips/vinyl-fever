@@ -7,7 +7,7 @@ import VinylFeverCore
 /// guardrail issues, and everything dropped — before an explicit Save writes the file.
 /// No auto-write, even at high confidence.
 struct SetlistNormalizerSheet: View {
-  @Bindable var model: AppModel
+  @Bindable var model: LiveShowModel
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
@@ -63,9 +63,6 @@ struct SetlistNormalizerSheet: View {
         ToolbarItem(placement: .cancellationAction) {
           Button("Close") { dismiss() }
         }
-      }
-      .task {
-        model.loadFrontierKeyPreview()
       }
     }
     .frame(minWidth: 640, minHeight: 560)

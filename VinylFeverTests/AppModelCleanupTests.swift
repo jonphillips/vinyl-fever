@@ -22,11 +22,11 @@ struct AppModelCleanupTests {
     } operation: {
       AppModel()
     }
-    model.scannedShowFolder = Self.folder(at: root)
-    model.libraryReadState = .completed(Self.resolvedResolution())
-    #expect(model.isShowComplete)
+    model.liveShow.scannedShowFolder = Self.folder(at: root)
+    model.liveShow.libraryReadState = .completed(Self.resolvedResolution())
+    #expect(model.liveShow.isShowComplete)
 
-    await model.cleanUpProducedFolders()
+    await model.liveShow.cleanUpProducedFolders()
 
     let removed = await recorder.urls
     #expect(
@@ -35,7 +35,7 @@ struct AppModelCleanupTests {
         root.appendingPathComponent(ConversionPlan.outputDirectoryName, isDirectory: true),
       ]
     )
-    #expect(model.didCleanUpProducedFolders)
+    #expect(model.liveShow.didCleanUpProducedFolders)
   }
 
   @Test
@@ -48,15 +48,15 @@ struct AppModelCleanupTests {
     } operation: {
       AppModel()
     }
-    model.scannedShowFolder = Self.folder(at: root)
+    model.liveShow.scannedShowFolder = Self.folder(at: root)
     // libraryReadState stays `.idle`, so the pipeline never reaches `.resolved`.
-    #expect(!model.isShowComplete)
+    #expect(!model.liveShow.isShowComplete)
 
-    await model.cleanUpProducedFolders()
+    await model.liveShow.cleanUpProducedFolders()
 
     let removed = await recorder.urls
     #expect(removed.isEmpty)
-    #expect(!model.didCleanUpProducedFolders)
+    #expect(!model.liveShow.didCleanUpProducedFolders)
   }
 
   // MARK: - Fixtures
