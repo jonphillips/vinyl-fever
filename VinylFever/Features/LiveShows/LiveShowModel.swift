@@ -290,7 +290,6 @@ final class LiveShowModel {
       var isDirectory: ObjCBool = false
       return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
     }
-    $recentShowFolderPaths.withLock { $0 = folders.map(\.path) }
     return folders
   }
 
