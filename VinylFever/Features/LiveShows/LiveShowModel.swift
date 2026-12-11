@@ -41,6 +41,7 @@ final class LiveShowModel {
     }
   }
   var setlistErrorMessage: String?
+  var fileOperationErrorMessage: String?
   var setlistNormalizationState: SetlistNormalizationRunState = .idle
   var selectedSourceLabelID: SourceLabel.ID? {
     didSet { applySelectedSourceLabel() }
@@ -1028,6 +1029,55 @@ final class LiveShowModel {
     guard var draft = setlistDraft, let index = draft.tracks.firstIndex(where: { $0.id == id }) else { return }
     draft.tracks[index].title = title
     setlistDraft = draft
+  }
+
+  func setTitle(_ title: String, forFileAt index: Int) {
+    guard var draft = setlistDraft, let folder = scannedShowFolder else { return }
+    let files = folder.audioFiles.sorted { $0.sortKey.localizedStandardCompare($1.sortKey) == .orderedAscending }
+    guard files.indices.contains(index) else { return }
+    while draft.tracks.count <= index {
+      draft.tracks.append(SetlistTrack(id: uuid(), title: ""))
+    }
+    draft.tracks[index].title = title
+    setlistDraft = draft
+  }
+
+  func title(forFileAt index: Int) -> String? {
+    guard let tracks = setlistDraft?.tracks, tracks.indices.contains(index) else { return nil }
+    return tracks[index].title
+  }
+
+  func removeSong(fileID: ScannedAudioFile.ID) async {
+    guard !isRunActive, var folder = scannedShowFolder else { return }
+    let files = folder.audioFiles.sorted { $0.sortKey.localizedStandardCompare($1.sortKey) == .orderedAscending }
+    guard let fileIndex = files.firstIndex(where: { $0.id == fileID }),
+      let file = files.first(where: { $0.id == fileID })
+    else { return }
+
+    let root = folder.root.standardizedFileURL
+    let target = file.url.standardizedFileURL
+    guard target.deletingLastPathComponent() == root else {
+      fileOperationErrorMessage = "\(target.path(percentEncoded: false)) is outside the show folder; refusing to move it to the Trash."
+      return
+    }
+
+    do {
+      try await fileOperationClient.trashItem(target)
+    } catch {
+      fileOperationErrorMessage = error.localizedDescription
+      return
+    }
+
+    fileOperationErrorMessage = nil
+    folder.audioFiles.removeAll { $0.id == fileID }
+    scannedShowFolder = folder
+    currentMetadataByFileID.removeValue(forKey: fileID)
+    if var draft = setlistDraft, draft.tracks.indices.contains(fileIndex) {
+      draft.tracks.remove(at: fileIndex)
+      setlistDraft = draft
+    } else {
+      invalidateRunForPlanChange()
+    }
   }
 
   func useFilenameTitles() {

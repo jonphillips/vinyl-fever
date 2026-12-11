@@ -14,6 +14,7 @@ struct LiveShowsView: View {
   @State private var isShowingPaste = false
   @State private var pastedText = ""
   @State private var dateText = ""
+  @State private var pendingSongRemoval: SongRemovalConfirmation?
   @State private var isShowingSource = false
   @State private var isShowingRunStatus = false
   @State private var coverImage: NSImage?
@@ -122,6 +123,22 @@ struct LiveShowsView: View {
     } message: { choice in
       Text(confirmationMessage(for: choice))
     }
+    .confirmationDialog(pendingSongRemoval?.dialogTitle ?? "Remove Song?", item: $pendingSongRemoval) { confirmation in
+      Button("Move to Trash", role: .destructive) {
+        Task { await model.removeSong(fileID: confirmation.fileID) }
+      }
+      Button("Cancel", role: .cancel) {}
+    } message: { confirmation in
+      Text(confirmation.dialogMessage)
+    }
+    .alert("Couldn't Remove Song", isPresented: Binding(
+      get: { model.fileOperationErrorMessage != nil },
+      set: { if !$0 { model.fileOperationErrorMessage = nil } }
+    )) {
+      Button("OK", role: .cancel) { model.fileOperationErrorMessage = nil }
+    } message: {
+      Text(model.fileOperationErrorMessage ?? "")
+    }
     .sheet(isPresented: $isShowingPaste) {
       pasteSheet
     }
@@ -148,6 +165,18 @@ struct LiveShowsView: View {
             .textFieldStyle(.plain)
             if !track.title.contains(where: \.isLetter) && !track.title.contains(where: \.isNumber) {
               Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).help("Title has no letters or numbers")
+            }
+          }
+        } else if let file = row.file,
+          let fileIndex = rows.firstIndex(where: { $0.file?.id == file.id }) {
+          HStack(spacing: 5) {
+            TextField("Add title", text: Binding(
+              get: { model.title(forFileAt: fileIndex) ?? "" },
+              set: { model.setTitle($0, forFileAt: fileIndex) }
+            ))
+            .textFieldStyle(.plain)
+            if model.title(forFileAt: fileIndex)?.isEmpty != false {
+              Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).help("Missing title")
             }
           }
         } else {
@@ -181,6 +210,26 @@ struct LiveShowsView: View {
     Divider()
     Button("Copy", systemImage: "doc.on.doc", action: copySelectedRows)
       .disabled(selectedTrackIDs.isEmpty)
+    Divider()
+    Button("Remove Song…", systemImage: "trash", role: .destructive) {
+      guard let row = selectedSongRow, let file = row.file else { return }
+      let title = row.track?.title
+      pendingSongRemoval = SongRemovalConfirmation(
+        fileID: file.id,
+        filename: file.url.lastPathComponent,
+        title: title?.isEmpty == false ? title : nil
+      )
+    }
+    .disabled(model.isRunActive || selectedSongRow == nil)
+  }
+
+  private var selectedSongRow: ShowTableRow? {
+    guard selectedRows.count == 1,
+      let folder = model.scannedShowFolder,
+      let row = ShowTableRow.rows(folder: folder, draft: model.setlistDraft, metadata: model.currentMetadataByFileID).first(where: { selectedRows.contains($0.id) }),
+      row.file != nil
+    else { return nil }
+    return row
   }
 
   private func inspector(_ folder: ScannedShowFolder) -> some View {
@@ -337,7 +386,9 @@ struct LiveShowsView: View {
   }
 
   private var selectedTrackIDs: Set<SetlistTrack.ID> {
-    Set(selectedRows.compactMap { id in if case let .track(trackID) = id { trackID } else { nil } })
+    guard let folder = model.scannedShowFolder else { return [] }
+    let rows = ShowTableRow.rows(folder: folder, draft: model.setlistDraft, metadata: model.currentMetadataByFileID)
+    return Set(rows.compactMap { selectedRows.contains($0.id) ? $0.track?.id : nil })
   }
 
   private var firstSelectedTrackIndex: Int {
@@ -478,8 +529,8 @@ struct ShowTableRow: Identifiable {
       let file = files.indices.contains(index) ? files[index] : nil
       let track = tracks.indices.contains(index) ? tracks[index] : nil
       let identifier: ID
-      if let track { identifier = .track(track.id) }
-      else if let file { identifier = .file(file.id) }
+      if let file { identifier = .file(file.id) }
+      else if let track { identifier = .track(track.id) }
       else { identifier = .empty(index) }
       let duration = file.flatMap { metadata[$0.id]?.tags?.durationSeconds }.map(Self.duration) ?? "—"
       return Self(id: identifier, number: String(index + 1), track: track, file: file, durationText: duration)
@@ -489,6 +540,19 @@ struct ShowTableRow: Identifiable {
   private static func duration(_ seconds: Double) -> String {
     let value = max(0, Int(seconds.rounded()))
     return "\(value / 60):\(String(format: "%02d", value % 60))"
+  }
+}
+
+private struct SongRemovalConfirmation: Identifiable {
+  var fileID: ScannedAudioFile.ID
+  var filename: String
+  var title: String?
+
+  var id: ScannedAudioFile.ID { fileID }
+  var dialogTitle: String { "Remove “\(filename)”?" }
+  var dialogMessage: String {
+    let titleMessage = title.map { " Its title, “\($0)”, is removed too." } ?? ""
+    return "Moves this file to the Trash and removes its row from the show. You can put it back from the Trash in Finder.\(titleMessage)"
   }
 }
 

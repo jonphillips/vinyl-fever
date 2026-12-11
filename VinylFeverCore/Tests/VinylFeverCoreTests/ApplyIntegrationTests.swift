@@ -302,6 +302,9 @@ private var realFileOperationClient: FileOperationClient {
       }
       try FileManager.default.removeItem(at: url)
     },
+    trashItem: { url in
+      try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+    },
     writeData: { data, destination in
       try data.write(to: destination, options: [.atomic])
     },

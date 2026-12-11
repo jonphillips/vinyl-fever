@@ -11,6 +11,131 @@ import VinylFeverCore
 @Suite
 struct LiveShowModelTests {
   @Test
+  func missingTitleCanBeAddedAtItsFilePositionAndInvalidatesTheRun() throws {
+    let fixture = try Fixture(text: "", audioNames: ["01.flac", "02.flac", "03.flac"])
+    defer { fixture.remove() }
+    let model = Self.makeModel(fixture: fixture, calls: CallCounter(), hasKey: false)
+    model.scannedShowFolder = fixture.folder
+    model.setlistDraft = SetlistDraft(tracks: [
+      SetlistTrack(id: UUID(), title: "First"),
+      SetlistTrack(id: UUID(), title: "Second"),
+    ])
+    model.importRun = .stopped(.build, "failed", Self.applyPlan(for: fixture.folder), .none)
+
+    model.setTitle("Encore", forFileAt: 2)
+
+    #expect(model.setlistDraft?.tracks.map(\.title) == ["First", "Second", "Encore"])
+    #expect(model.currentShowPlan?.issues.filter(\.isBlocking).isEmpty == true)
+    #expect(model.phase == .review)
+  }
+
+  @Test
+  func missingTitlePaddingLeavesIntermediateTrackFlagged() throws {
+    let fixture = try Fixture(text: "", audioNames: ["01.flac", "02.flac"])
+    defer { fixture.remove() }
+    let model = Self.makeModel(fixture: fixture, calls: CallCounter(), hasKey: false)
+    model.scannedShowFolder = fixture.folder
+    model.setlistDraft = SetlistDraft(tracks: [SetlistTrack(id: UUID(), title: "First")])
+
+    model.setTitle("", forFileAt: 1)
+
+    #expect(model.setlistDraft?.tracks.map(\.title) == ["First", ""])
+    #expect(model.currentShowPlan?.issues.contains(.missingTitle(trackIndex: 2)) == true)
+  }
+
+  @Test
+  func removingUntitledFileTrashesItAndClearsTheCountBlocker() async throws {
+    let fixture = try Fixture(text: "", audioNames: ["01.flac", "02.flac", "03.flac"])
+    defer { fixture.remove() }
+    let trash = TrashCounter()
+    let model = Self.makeModel(fixture: fixture, calls: CallCounter(), hasKey: false, trash: trash)
+    model.scannedShowFolder = fixture.folder
+    model.setlistDraft = SetlistDraft(tracks: [SetlistTrack(id: UUID(), title: "First"), SetlistTrack(id: UUID(), title: "Second")])
+
+    await model.removeSong(fileID: fixture.folder.audioFiles[2].id)
+
+    #expect(await trash.urls == [fixture.folder.audioFiles[2].url])
+    #expect(model.scannedShowFolder?.audioFiles.count == 2)
+    #expect(model.setlistDraft?.tracks.map(\.title) == ["First", "Second"])
+    #expect(model.currentShowPlan?.issues.filter(\.isBlocking).isEmpty == true)
+  }
+
+  @Test
+  func removingTitledFileRemovesItsTitleAndKeepsFollowingRowsAligned() async throws {
+    let fixture = try Fixture(text: "", audioNames: ["01.flac", "02.flac", "03.flac"])
+    defer { fixture.remove() }
+    let model = Self.makeModel(fixture: fixture, calls: CallCounter(), hasKey: false)
+    model.scannedShowFolder = fixture.folder
+    model.setlistDraft = SetlistDraft(tracks: [
+      SetlistTrack(id: UUID(), title: "First"),
+      SetlistTrack(id: UUID(), title: "Second"),
+      SetlistTrack(id: UUID(), title: "Third"),
+    ])
+
+    await model.removeSong(fileID: fixture.folder.audioFiles[1].id)
+
+    #expect(model.scannedShowFolder?.audioFiles.map(\.id) == [fixture.folder.audioFiles[0].id, fixture.folder.audioFiles[2].id])
+    #expect(model.setlistDraft?.tracks.map(\.title) == ["First", "Third"])
+    #expect(model.currentShowPlan?.issues.filter(\.isBlocking).isEmpty == true)
+  }
+
+  @Test
+  func failedTrashLeavesFolderDraftAndMetadataUntouched() async throws {
+    let fixture = try Fixture(text: "", audioNames: ["01.flac", "02.flac", "03.flac"])
+    defer { fixture.remove() }
+    let trash = TrashCounter()
+    let model = Self.makeModel(fixture: fixture, calls: CallCounter(), hasKey: false, trash: trash, trashFails: true)
+    model.scannedShowFolder = fixture.folder
+    let draft = SetlistDraft(tracks: [SetlistTrack(id: UUID(), title: "First"), SetlistTrack(id: UUID(), title: "Second"), SetlistTrack(id: UUID(), title: "Third")])
+    model.setlistDraft = draft
+    let metadata: [ScannedAudioFile.ID: AudioMetadataLoadState] = [fixture.folder.audioFiles[1].id: .notLoaded]
+    model.currentMetadataByFileID = metadata
+
+    await model.removeSong(fileID: fixture.folder.audioFiles[1].id)
+
+    #expect(await trash.urls == [fixture.folder.audioFiles[1].url])
+    #expect(model.scannedShowFolder == fixture.folder)
+    #expect(model.setlistDraft == draft)
+    #expect(model.currentMetadataByFileID == metadata)
+    #expect(model.fileOperationErrorMessage == "Trash failed")
+  }
+
+  @Test
+  func removeSongRefusesURLOutsideShowFolder() async throws {
+    let fixture = try Fixture(text: "", audioNames: ["01.flac"])
+    defer { fixture.remove() }
+    let external = fixture.root.deletingLastPathComponent().appendingPathComponent("outside.flac")
+    let externalFile = ScannedAudioFile(id: UUID(), url: external, format: .flac, sortKey: "outside.flac")
+    let folder = ScannedShowFolder(root: fixture.root, audioFiles: [externalFile], setlistCandidates: [], coverCandidates: [])
+    let trash = TrashCounter()
+    let model = Self.makeModel(fixture: fixture, calls: CallCounter(), hasKey: false, trash: trash)
+    model.scannedShowFolder = folder
+    model.setlistDraft = SetlistDraft(tracks: [SetlistTrack(id: UUID(), title: "Outside")])
+
+    await model.removeSong(fileID: externalFile.id)
+
+    #expect(await trash.urls.isEmpty)
+    #expect(model.scannedShowFolder == folder)
+    #expect(model.fileOperationErrorMessage?.contains("outside the show folder") == true)
+  }
+
+  @Test
+  func removeSongDoesNothingWhileRunIsActive() async throws {
+    let fixture = try Fixture(text: "", audioNames: ["01.flac"])
+    defer { fixture.remove() }
+    let trash = TrashCounter()
+    let model = Self.makeModel(fixture: fixture, calls: CallCounter(), hasKey: false, trash: trash)
+    model.scannedShowFolder = fixture.folder
+    model.setlistDraft = SetlistDraft(tracks: [SetlistTrack(id: UUID(), title: "First")])
+    model.importRun = .running(.build, Self.applyPlan(for: fixture.folder), .none)
+
+    await model.removeSong(fileID: fixture.folder.audioFiles[0].id)
+
+    #expect(await trash.urls.isEmpty)
+    #expect(model.scannedShowFolder == fixture.folder)
+  }
+
+  @Test
   func formattedCandidateParsesWithoutCallingNormalizer() async throws {
     let fixture = try Fixture(text: "ARTIST: Artist\nALBUM: Album\n\nSong\n")
     defer { fixture.remove() }
@@ -329,6 +454,8 @@ struct LiveShowModelTests {
     hasKey: Bool,
     clock: TestClock<Duration> = TestClock(),
     writes: WriteCounter = WriteCounter(),
+    trash: TrashCounter = TrashCounter(),
+    trashFails: Bool = false,
     normalizerFails: Bool = false,
     isDirectory: @escaping @Sendable (URL) -> Bool = { url in
       var isDirectory: ObjCBool = false
@@ -336,7 +463,6 @@ struct LiveShowModelTests {
     }
   ) -> LiveShowModel {
     let result = normalizationResult()
-    let id = UUID()
     return withDependencies {
       $0.fileSystemClient.isDirectory = isDirectory
       $0.fileSystemClient.scanShowFolder = { _ in fixture.folder }
@@ -348,8 +474,12 @@ struct LiveShowModelTests {
         await writes.record()
         try data.write(to: url)
       }
+      $0.fileOperationClient.trashItem = { url in
+        await trash.record(url)
+        if trashFails { throw TrashFailure.failed }
+      }
       $0.apiKeyStore = .testValue
-      $0.uuid = UUIDGenerator { id }
+      $0.uuid = .incrementing
       if hasKey { $0.apiKeyStore.setKey("sk-ant-test", for: .anthropic) }
       $0.continuousClock = clock
       $0.setlistNormalizer.normalize = { _ in
@@ -433,6 +563,16 @@ private actor CallCounter {
 private actor WriteCounter {
   private(set) var count = 0
   func record() { count += 1 }
+}
+
+private actor TrashCounter {
+  private(set) var urls: [URL] = []
+  func record(_ url: URL) { urls.append(url) }
+}
+
+private enum TrashFailure: Error, LocalizedError {
+  case failed
+  var errorDescription: String? { "Trash failed" }
 }
 
 private enum TestNormalizationError: Error {
