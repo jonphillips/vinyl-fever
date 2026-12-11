@@ -43,6 +43,33 @@ struct LiveShowPipelineTests {
   }
 
   @Test
+  func conversionThatReportsFailedFilesStopsAtConvertWithItsSummary() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let model = makeModel(fixture: fixture)
+    var client = executors(recorder: PipelineRecorder())
+    client.convert = { plan, _ in
+      ConversionResult(
+        run: self.runRecord(root: plan.showRoot, kind: .convert),
+        convertedTracks: plan.tracks.map { ConvertedTrack(id: $0.id, sourceURL: $0.workingFile, outputURL: $0.outputFile, status: .failed, note: "afconvert failed") },
+        exitSummary: "1 file failed"
+      )
+    }
+    await withDependencies({ $0.liveShowExecutorClient = client }) {
+      await model.buildFilesOnly()
+    }
+    #expect(model.phase == .stopped(at: .convert))
+    guard case let .stopped(_, message, _, _) = model.importRun else {
+      Issue.record("Expected a stopped run")
+      return
+    }
+    #expect(message == "1 file failed")
+    #expect(model.stepState(.build) == .succeeded)
+    #expect(model.stepState(.convert) == .failed)
+    #expect(model.stepState(.verify) == .notStarted)
+  }
+
+  @Test
   func filesOnlyRetryDoesNotImportOrReadMusic() async throws {
     let fixture = try Fixture()
     defer { fixture.remove() }

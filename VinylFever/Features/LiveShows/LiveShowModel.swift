@@ -318,7 +318,9 @@ final class LiveShowModel {
     case .useFilenamesAsTitles:
       useFilenameTitles()
     case .showInFinder:
-      if let root = scannedShowFolder?.root { NSWorkspace.shared.activateFileViewerSelecting([root]) }
+      guard let root = scannedShowFolder?.root else { return }
+      do { try await fileOperationClient.reveal(root) }
+      catch { runLogErrorMessage = error.localizedDescription }
     case .cleanUpAndClose:
       destination = .cleanUp
     case .closeShow:
@@ -775,12 +777,8 @@ final class LiveShowModel {
       let result = try await executors.convert(conversionPlan, toolPaths)
       setConversionStatus(.completed(result))
       runLogErrorMessage = nil
-      guard result.didSucceed else {
-        setVerificationStatus(.failed("Output preparation did not finish cleanly."))
-        setLibraryImportStatus(.idle)
-        setLibraryReadStatus(.idle)
-        return
-      }
+      // A failed conversion already stopped the run at Convert, with its own summary.
+      guard result.didSucceed else { return }
     } catch is CancellationError {
       setConversionStatus(.idle)
       setLibraryImportStatus(.idle)
@@ -1573,17 +1571,19 @@ struct LiveShowPrimaryAction: Equatable {
   var command: LiveShowCommand? = nil
 }
 
-enum Destination: String, Identifiable {
-  case `import`
-  case buildFiles
-  case cleanUp
+extension LiveShowModel {
+  enum Destination: String, Identifiable {
+    case `import`
+    case buildFiles
+    case cleanUp
 
-  var id: Self { self }
-  var title: String {
-    switch self {
-    case .import: "Import to Music"
-    case .buildFiles: "Build Files Only"
-    case .cleanUp: "Clean Up & Close"
+    var id: Self { self }
+    var title: String {
+      switch self {
+      case .import: "Import to Music"
+      case .buildFiles: "Build Files Only"
+      case .cleanUp: "Clean Up & Close"
+      }
     }
   }
 }

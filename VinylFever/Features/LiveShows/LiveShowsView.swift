@@ -97,9 +97,10 @@ struct LiveShowsView: View {
       ToolbarItem(placement: .automatic) {
         Menu {
           Button("Open…", action: openFolder)
-          if let root = model.scannedShowFolder?.root {
-            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([root]) }
-            Button("Close Show") { model.clearScannedShow() }
+          if model.scannedShowFolder != nil {
+            Button("Show in Finder") { Task { await model.perform(.showInFinder) } }
+            Button("Close Show") { Task { await model.perform(.closeShow) } }
+              .disabled(!model.isEnabled(.closeShow))
           }
         } label: { Image(systemName: "ellipsis.circle") }
       }
@@ -424,7 +425,7 @@ struct LiveShowsView: View {
     Task { await model.perform(command) }
   }
 
-  private func confirmationMessage(for choice: Destination) -> String {
+  private func confirmationMessage(for choice: LiveShowModel.Destination) -> String {
     switch choice {
     case .import: return model.importConfirmationMessage
     case .buildFiles: return "Builds the show in Working, converts or copies it to Output, and verifies the files. Existing run files will be replaced; Working/setlist.txt is kept."
