@@ -4,7 +4,7 @@
 setlist without being asked. A table pairs each file with its title, an inspector holds the show's
 details, and the toolbar shows where the show stands, with one button for the next step. The four
 tabs, the status cards, the four run buttons, and the Normalize sheet go. Rules in
-[../technical-architecture.md](../technical-architecture.md), jon-platform `AGENTS.md`, and
+[../technical-architecture.md](../../technical-architecture.md), jon-platform `AGENTS.md`, and
 jon-platform `docs/ios/ui-and-platforms.md` (§ Mac-primary apps, added with this milestone) apply.
 Where this doc and those conflict, stop and flag it.*
 
@@ -187,7 +187,7 @@ dispatch in `NEXT_UP.md`, and Dispatch 3's empties it.
       `Working/setlist.txt` wins over a root candidate; a draft edit writes `Working/setlist.txt`
       once after a second; render then parse keeps the album title, the sort album, and the source.
     - `phase` and `primaryAction` for every row of the table above that S1 can reach.
-    - Green per [../verification.md](../verification.md).
+    - Green per [../verification.md](../../verification.md).
 
 - [x] **S2 — The window, and one import run.**
   - **Delete** `PipelineStrip`, `ActivityTabBar`, `ActivityTab`, `OutputTab`, `ShowHeader`,
@@ -252,7 +252,7 @@ dispatch in `NEXT_UP.md`, and Dispatch 3's empties it.
     - Title edits: Insert, Delete, and Move change the draft as expected, and undo restores it.
     - `primaryAction` for every row of the phase table.
     - The table's pairing for equal counts, more files than titles, and more titles than files.
-    - Green per [../verification.md](../verification.md). The Mac app has no simulator: name the
+    - Green per [../verification.md](../../verification.md). The Mac app has no simulator: name the
       Music import and the table's reorder as unverified in the PR, and append the gate below to
       `device-passes.md`.
   - **Gate (Jon, Mac, the Kenny Loggins 1982-12-12 folder).**
@@ -264,7 +264,7 @@ dispatch in `NEXT_UP.md`, and Dispatch 3's empties it.
        `In Music · 25 of 25`. Open the status popover and look at a step's details.
     5. Clean Up & Close… → `Working/` and `Output/` are gone and the originals are untouched.
 
-- [ ] **S3 — One run state.**
+- [x] **S3 — One run state.**
   - Replace `applyState`, `conversionState`, `verificationState`, `libraryImportState`,
     `libraryReadState`, and `lastSuccessfulApplyPlan` with one `ImportRun` enum: idle, running a
     step, stopped at a step with its message, files ready, and in Music, each carrying the results
@@ -272,9 +272,9 @@ dispatch in `NEXT_UP.md`, and Dispatch 3's empties it.
     phase reads `ImportRun` alone, and the `can*`/`*DisabledReason` checks are gone.
   - **DoD:** S2's run tests pass unchanged against the new state. A test that editing a title after
     Files ready makes Import start again from apply. Green per
-    [../verification.md](../verification.md).
+    [../verification.md](../../verification.md).
 
-- [ ] **S4 — The menu bar, drops, and Run History.**
+- [x] **S4 — The menu bar, drops, and Run History.**
   - **File menu** (into the `.newItem` group that's empty today): Open Show Folder… ⌘O, and Open
     Recent with the last 10 folders (paths in `@Shared(.appStorage)`, missing ones dropped, Clear
     Menu at the bottom). Opening switches the sidebar to Live Shows.
@@ -292,7 +292,7 @@ dispatch in `NEXT_UP.md`, and Dispatch 3's empties it.
     frame and split are remembered.
   - **DoD:** tests for the recent-folders list (order, the cap of 10, a missing folder dropped,
     Clear) and the drop routing (folder, text, image, anything else ignored). Green per
-    [../verification.md](../verification.md). Append the gate to `device-passes.md`.
+    [../verification.md](../../verification.md). Append the gate to `device-passes.md`.
   - **Gate (Jon, Mac).** ⌘O opens a folder. Quit and relaunch: File → Open Recent lists it. Drag a
     show folder onto the window, then another onto the Dock icon: each opens. Drop a `.txt` on the
     window: it becomes the setlist. The Show menu's items enable and disable with the toolbar's

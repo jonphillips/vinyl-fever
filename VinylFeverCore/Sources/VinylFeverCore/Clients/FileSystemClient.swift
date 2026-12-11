@@ -4,6 +4,7 @@ import Foundation
 
 @DependencyClient
 public struct FileSystemClient: Sendable {
+  public var isDirectory: @Sendable (_ url: URL) -> Bool = { Self.isDirectory(at: $0) }
   public var scanShowFolder: @Sendable (_ root: URL) throws -> ScannedShowFolder
   public var scanAudioFolder: @Sendable (_ root: URL) throws -> [ScannedAudioFile]
   public var discoverCompilationAlbumSeedFolders: @Sendable (_ root: URL) throws -> [URL]
@@ -180,13 +181,19 @@ extension FileSystemClient: DependencyKey {
   }
 
   public static var liveValue: Self {
-    Self { root in
+    Self(isDirectory: { Self.isDirectory(at: $0) }) { root in
       try LiveShowFolderScanner().scanShowFolder(at: root)
     } scanAudioFolder: { root in
       try LiveShowFolderScanner().scanAudioFolder(at: root)
     } discoverCompilationAlbumSeedFolders: { root in
       try LiveShowFolderScanner().discoverCompilationAlbumSeedFolders(at: root)
     }
+  }
+
+  private static func isDirectory(at url: URL) -> Bool {
+    var isDirectory: ObjCBool = false
+    return FileManager.default.fileExists(atPath: url.path(percentEncoded: false), isDirectory: &isDirectory)
+      && isDirectory.boolValue
   }
 }
 

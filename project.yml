@@ -152,6 +152,12 @@ targets:
         LSApplicationCategoryType: public.app-category.music
         NSAppleEventsUsageDescription: Vinyl Fever reads Music library tracks and sends playlist alerts through Messages.
         NSAppleMusicUsageDescription: Vinyl Fever searches Apple Music and creates playlists in your library.
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Live Show Folder
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: None
+            LSItemContentTypes:
+              - public.folder
     settings:
       base:
         # The helper build phase runs SwiftPM against the sibling shared package checkout;

@@ -11,7 +11,6 @@ struct LiveShowsView: View {
   @Shared(.appStorage("liveShowsInspectorPresented")) private var isInspectorPresented = true
   @Shared(.appStorage("liveShowsTableColumns")) private var columnCustomization = TableColumnCustomization<ShowTableRow>()
   @State private var selectedRows = Set<ShowTableRow.ID>()
-  @State private var confirmation: Confirmation?
   @State private var isShowingPaste = false
   @State private var pastedText = ""
   @State private var dateText = ""
@@ -45,6 +44,23 @@ struct LiveShowsView: View {
       }
     }
     .navigationTitle(model.scannedShowFolder?.root.lastPathComponent ?? "Live Shows")
+    .dropDestination(for: URL.self) { urls, _ in
+      guard !model.isRunActive else { return false }
+      guard let url = urls.first,
+        let route = LiveShowDrop.route(url, isDirectory: model.isDirectory)
+      else { return false }
+      switch route {
+      case let .showFolder(folder):
+        Task { await model.scanShowFolder(at: folder) }
+      case let .setlist(file):
+        guard model.scannedShowFolder != nil else { return false }
+        Task { await model.loadSetlistText(from: file) }
+      case let .cover(image):
+        guard model.scannedShowFolder != nil, !model.isRunActive else { return false }
+        model.selectedCoverURL = image
+      }
+      return true
+    }
     .toolbar {
       if model.scannedShowFolder != nil {
         ToolbarItem {
@@ -59,8 +75,8 @@ struct LiveShowsView: View {
         }
         ToolbarItem {
           Menu {
-            Button("Build Files Only…") { confirmation = .buildFiles }
-              .disabled(!model.buildFilesAction.enabled)
+            Button("Build Files Only…") { Task { await model.perform(.buildFilesOnly) } }
+              .disabled(!model.isEnabled(.buildFilesOnly))
           } label: {
             Label(model.primaryAction.title, systemImage: primaryActionSymbol)
           } primaryAction: { performPrimaryAction() }
@@ -81,14 +97,15 @@ struct LiveShowsView: View {
       ToolbarItem(placement: .automatic) {
         Menu {
           Button("Open…", action: openFolder)
-          if let root = model.scannedShowFolder?.root {
-            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([root]) }
-            Button("Close Show") { model.clearScannedShow() }
+          if model.scannedShowFolder != nil {
+            Button("Show in Finder") { Task { await model.perform(.showInFinder) } }
+            Button("Close Show") { Task { await model.perform(.closeShow) } }
+              .disabled(!model.isEnabled(.closeShow))
           }
         } label: { Image(systemName: "ellipsis.circle") }
       }
     }
-    .confirmationDialog(confirmation?.title ?? "", item: $confirmation) { choice in
+    .confirmationDialog(model.destination?.title ?? "", item: $model.destination) { choice in
       switch choice {
       case .import:
         Button("Import to Music") { Task { await model.importToMusic() } }
@@ -259,17 +276,17 @@ struct LiveShowsView: View {
     VStack(alignment: .leading, spacing: 12) {
       Text("Import to Music").font(.headline)
       stepDisclosure("Build files", step: .build) {
-        ApplyRunStatus(state: model.applyState, revealWorkingDirectory: { Task { await model.revealWorkingDirectory() } })
+        ApplyRunStatus(state: model.importRun.applyStatus(), revealWorkingDirectory: { Task { await model.revealWorkingDirectory() } })
       }
       if let showPlan = model.currentShowPlan {
         let applyPlan = ApplyPlan(showPlan: showPlan, showRoot: model.scannedShowFolder?.root ?? URL(fileURLWithPath: "/"), coverURL: model.selectedCoverURL)
         let conversionPlan = ConversionPlan(applyPlan: applyPlan)
         stepDisclosure("Convert to ALAC or Copy to Output", step: .convert) {
-          ConversionRunStatus(state: model.conversionState, plan: conversionPlan, revealOutputDirectory: { Task { await model.revealOutputDirectory() } })
+          ConversionRunStatus(state: model.importRun.conversionStatus(), plan: conversionPlan, revealOutputDirectory: { Task { await model.revealOutputDirectory() } })
         }
-        stepDisclosure("Verify", step: .verify) { VerificationRunStatus(state: model.verificationState, root: model.scannedShowFolder?.root ?? URL(fileURLWithPath: "/")) }
-        stepDisclosure("Add to Music", step: .addToMusic) { LibraryImportStatus(state: model.libraryImportState, root: model.scannedShowFolder?.root ?? URL(fileURLWithPath: "/")) }
-        stepDisclosure("Confirm in Music", step: .confirmInMusic) { LibraryReadStatus(state: model.libraryReadState, root: model.scannedShowFolder?.root ?? URL(fileURLWithPath: "/")) }
+        stepDisclosure("Verify", step: .verify) { VerificationRunStatus(state: model.importRun.verificationStatus(), root: model.scannedShowFolder?.root ?? URL(fileURLWithPath: "/")) }
+        stepDisclosure("Add to Music", step: .addToMusic) { LibraryImportStatus(state: model.importRun.libraryImportStatus(), root: model.scannedShowFolder?.root ?? URL(fileURLWithPath: "/")) }
+        stepDisclosure("Confirm in Music", step: .confirmInMusic) { LibraryReadStatus(state: model.importRun.libraryReadStatus(), root: model.scannedShowFolder?.root ?? URL(fileURLWithPath: "/")) }
       }
       HStack {
         Button("Reveal Working") { Task { await model.revealWorkingDirectory() } }
@@ -404,21 +421,11 @@ struct LiveShowsView: View {
   }
 
   private func performPrimaryAction() {
-    switch model.phase {
-    case .review, .filesReady:
-      Task {
-        await model.prepareImportConfirmation()
-        confirmation = .import
-      }
-    case .stopped: Task { await model.tryAgain() }
-    case .imported, .inMusicPartial: Task { await model.checkMusicAgain() }
-    case .inMusic: confirmation = .cleanUp
-    case .noShow: openFolder()
-    default: break
-    }
+    guard let command = model.primaryAction.command else { openFolder(); return }
+    Task { await model.perform(command) }
   }
 
-  private func confirmationMessage(for choice: Confirmation) -> String {
+  private func confirmationMessage(for choice: LiveShowModel.Destination) -> String {
     switch choice {
     case .import: return model.importConfirmationMessage
     case .buildFiles: return "Builds the show in Working, converts or copies it to Output, and verifies the files. Existing run files will be replaced; Working/setlist.txt is kept."
@@ -449,18 +456,6 @@ struct LiveShowsView: View {
   }
 
   @Environment(\.undoManager) private var undoManager
-
-  private enum Confirmation: String, Identifiable {
-    case `import`, buildFiles, cleanUp
-    var id: String { rawValue }
-    var title: String {
-      switch self {
-      case .import: "Import this show to Music?"
-      case .buildFiles: "Build and verify show files?"
-      case .cleanUp: "Clean up and close this show?"
-      }
-    }
-  }
 
   private enum InspectorField: Hashable {
     case album

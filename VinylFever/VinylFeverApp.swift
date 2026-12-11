@@ -179,6 +179,8 @@ private func openInstalledCopyIfRunningBuildIsStale() async -> Bool {
 private struct VinylFeverWindow: App {
   @State private var model: AppModel
   @Shared(.appStorage("liveShowsInspectorPresented")) private var isLiveShowInspectorPresented = true
+  @NSApplicationDelegateAdaptor(VinylFeverAppDelegate.self) private var appDelegate
+  @Environment(\.openWindow) private var openWindow
 
   init() {
     _model = State(initialValue: AppModel())
@@ -187,19 +189,120 @@ private struct VinylFeverWindow: App {
   var body: some Scene {
     WindowGroup {
       AppShellView(model: model)
+        .onAppear {
+          appDelegate.openShowFolder = { url in
+            guard !model.liveShow.isRunActive else { return }
+            model.selectedSection = .liveShows
+            Task { await model.liveShow.scanShowFolder(at: url) }
+          }
+          appDelegate.isDirectory = model.liveShow.isDirectory
+          appDelegate.openPendingFolders()
+        }
     }
     .commands {
-      CommandGroup(replacing: .newItem) {}
+      CommandGroup(replacing: .newItem) {
+        Button("Open Show Folder…") { openShowFolderPanel { url in
+          model.selectedSection = .liveShows
+          Task { await model.liveShow.scanShowFolder(at: url) }
+        } }
+        .keyboardShortcut("o", modifiers: .command)
+        .disabled(model.liveShow.isRunActive)
+        Menu("Open Recent") {
+          let recent = model.liveShow.recentShowFolders
+          if recent.isEmpty {
+            Text("No Recent Shows").disabled(true)
+          } else {
+            ForEach(recent, id: \.path) { url in
+              Button(url.lastPathComponent) {
+                model.selectedSection = .liveShows
+                Task { await model.liveShow.scanShowFolder(at: url) }
+              }
+              .disabled(model.liveShow.isRunActive)
+            }
+          }
+          Divider()
+          Button("Clear Menu") { model.liveShow.clearRecentShowFolders() }
+            .disabled(recent.isEmpty)
+        }
+      }
+      CommandMenu("Show") {
+        Button("Import to Music…") { runLiveShowCommand(.importToMusic) }
+          .keyboardShortcut(.return, modifiers: .command)
+          .disabled(!model.liveShow.isEnabled(.importToMusic))
+        Button("Build Files Only…") { runLiveShowCommand(.buildFilesOnly) }
+          .disabled(!model.liveShow.isEnabled(.buildFilesOnly))
+        Button("Try Again") { runLiveShowCommand(.tryAgain) }
+          .disabled(!model.liveShow.isEnabled(.tryAgain))
+        Button("Check Music Again") { runLiveShowCommand(.checkMusicAgain) }
+          .disabled(!model.liveShow.isEnabled(.checkMusicAgain))
+        Button("Read Setlist Again") { runLiveShowCommand(.readSetlistAgain) }
+          .disabled(!model.liveShow.isEnabled(.readSetlistAgain))
+        Button("Use Filenames as Titles") { runLiveShowCommand(.useFilenamesAsTitles) }
+          .disabled(!model.liveShow.isEnabled(.useFilenamesAsTitles))
+        Button("Show in Finder") { runLiveShowCommand(.showInFinder) }
+          .keyboardShortcut("r", modifiers: [.shift, .command])
+          .disabled(!model.liveShow.isEnabled(.showInFinder))
+        Button("Clean Up & Close…") { runLiveShowCommand(.cleanUpAndClose) }
+          .disabled(!model.liveShow.isEnabled(.cleanUpAndClose))
+        Button("Close Show") { runLiveShowCommand(.closeShow) }
+          .disabled(!model.liveShow.isEnabled(.closeShow))
+      }
       CommandGroup(after: .sidebar) {
         Toggle("Show Inspector", isOn: Binding($isLiveShowInspectorPresented))
           .keyboardShortcut("i", modifiers: [.command, .option])
+      }
+      CommandGroup(after: .windowArrangement) {
+        Button("Run History") { openWindow(id: "run-history") }
       }
     }
 
     Settings {
       SettingsView(model: model)
     }
+
+    Window("Run History", id: "run-history") {
+      RunHistoryWindow()
+    }
+    .defaultSize(width: 900, height: 600)
   }
+
+  private func runLiveShowCommand(_ command: LiveShowCommand) {
+    model.selectedSection = .liveShows
+    Task { await model.liveShow.perform(command) }
+  }
+}
+
+@MainActor
+private final class VinylFeverAppDelegate: NSObject, NSApplicationDelegate {
+  var openShowFolder: ((URL) -> Void)?
+  var isDirectory: (URL) -> Bool = FileSystemClient.liveValue.isDirectory
+  private var pendingFolders: [URL] = []
+
+  func application(_ application: NSApplication, open urls: [URL]) {
+    guard let folder = urls.first(where: isDirectory) else { return }
+    guard let openShowFolder else {
+      pendingFolders.append(folder)
+      return
+    }
+    openShowFolder(folder)
+  }
+
+  func openPendingFolders() {
+    let folders = pendingFolders
+    pendingFolders = []
+    folders.forEach { openShowFolder?($0) }
+  }
+}
+
+@MainActor
+private func openShowFolderPanel(open: (URL) -> Void) {
+  let panel = NSOpenPanel()
+  panel.allowsMultipleSelection = false
+  panel.canChooseDirectories = true
+  panel.canChooseFiles = false
+  panel.canCreateDirectories = false
+  panel.prompt = "Open"
+  if panel.runModal() == .OK, let url = panel.url { open(url) }
 }
 
 @MainActor

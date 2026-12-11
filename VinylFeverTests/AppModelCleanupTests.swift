@@ -23,7 +23,8 @@ struct AppModelCleanupTests {
       AppModel()
     }
     model.liveShow.scannedShowFolder = Self.folder(at: root)
-    model.liveShow.libraryReadState = .completed(Self.resolvedResolution())
+    let plan = ApplyPlan(showPlan: ShowPlan(folder: Self.folder(at: root), setlist: SetlistDraft(tracks: []), metadata: ShowMetadata(tags: ShowTags())), showRoot: root)
+    model.liveShow.importRun = .inMusic(plan, Self.applyResult(root), Self.conversionResult(root), Self.verificationResult(root), Self.importResult(root), Self.resolvedResolution())
     #expect(model.liveShow.isShowComplete)
 
     await model.liveShow.cleanUpProducedFolders()
@@ -82,6 +83,22 @@ struct AppModelCleanupTests {
         )
       ]
     )
+  }
+
+  private static func applyResult(_ root: URL) -> ApplyResult {
+    ApplyResult(run: RunRecord(id: UUID(), showRootPath: root.path, kind: .apply, startedAt: Date(), finishedAt: Date(), command: "test"), appliedTracks: [], exitSummary: "Built")
+  }
+
+  private static func conversionResult(_ root: URL) -> ConversionResult {
+    ConversionResult(run: RunRecord(id: UUID(), showRootPath: root.path, kind: .convert, startedAt: Date(), finishedAt: Date(), command: "test"), convertedTracks: [], exitSummary: "Converted")
+  }
+
+  private static func importResult(_ root: URL) -> ImportResult {
+    ImportResult(run: RunRecord(id: UUID(), showRootPath: root.path, kind: .importLibrary, startedAt: Date(), finishedAt: Date(), command: "test"), tracks: [ImportedTrack(id: UUID(), sourceURL: root.appendingPathComponent("Song.flac"), libraryRef: ImportedTrackRef(id: "library-track-1"), status: .imported)], exitSummary: "Imported")
+  }
+
+  private static func verificationResult(_ root: URL) -> VerificationResult {
+    VerificationResult(run: RunRecord(id: UUID(), showRootPath: root.path, kind: .verify, startedAt: Date(), finishedAt: Date(), command: "test"), expectedFileCount: 0, actualFileCount: 0, files: [], exitSummary: "Verified")
   }
 }
 
