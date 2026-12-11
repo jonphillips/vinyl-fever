@@ -230,7 +230,7 @@ struct CollectionsView: View {
   }
 
   private func clearSelectionIfDeleted(albumIDs: [CompilationAlbum.ID]) {
-    guard let selectedAlbumID, !albumIDs.contains(selectedAlbumID) else { return }
+    guard selectedAlbumID.map({ !albumIDs.contains($0) }) == true else { return }
     selectedAlbumID = nil
   }
 
