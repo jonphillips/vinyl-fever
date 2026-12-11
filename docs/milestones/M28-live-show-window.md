@@ -140,7 +140,7 @@ them and the Import confirmation repeats them, but they don't block.
 Dispatch 1 is S1. Dispatch 2 is S2. Dispatch 3 is S3 and S4. Each completing PR sets the next
 dispatch in `NEXT_UP.md`, and Dispatch 3's empties it.
 
-- [ ] **S1 — Live Shows' own model, and the setlist reads itself.**
+- [x] **S1 — Live Shows' own model, and the setlist reads itself.**
   - **Move first, as its own commit:** Live Shows' state and functions leave `AppModel` for a new
     `@Observable LiveShowModel` (`VinylFever/Features/LiveShows/`), unchanged in behavior. `AppModel`
     keeps `liveShow: LiveShowModel`, and the sidebar spinner reads `liveShow.isRunActive`. Source
