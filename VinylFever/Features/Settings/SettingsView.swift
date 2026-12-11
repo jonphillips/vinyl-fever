@@ -40,20 +40,7 @@ struct SettingsView: View {
   var body: some View {
     NavigationStack {
       Form {
-        Section("Audio Tools") {
-          ForEach(AudioTool.allCases) { tool in
-            ToolStatusRow(
-              status: model.toolStatus(for: tool),
-              overridePath: settings.toolPathOverrides.path(for: tool) ?? "",
-              saveOverride: { path in
-                model.saveToolOverride(path, for: tool, settings: settings)
-              },
-              clearOverride: {
-                model.saveToolOverride(nil, for: tool, settings: settings)
-              }
-            )
-          }
-        }
+        audioToolsSection
 
         if let errorMessage = model.toolStatusErrorMessage {
           Label(errorMessage, systemImage: "exclamationmark.triangle")
@@ -254,6 +241,25 @@ struct SettingsView: View {
     .task(id: settings) {
       await model.refreshToolStatuses(settings: settings)
     }
+  }
+
+  private var audioToolsSection: some View {
+    Section("Audio Tools") {
+      ForEach(AudioTool.allCases) { tool in
+        audioToolRow(for: tool)
+      }
+    }
+  }
+
+  private func audioToolRow(for tool: AudioTool) -> some View {
+    let status = model.toolStatus(for: tool)
+    let overridePath = settings.toolPathOverrides.path(for: tool) ?? ""
+    return ToolStatusRow(
+      status: status,
+      overridePath: overridePath,
+      saveOverride: { path in model.saveToolOverride(path, for: tool, settings: settings) },
+      clearOverride: { model.saveToolOverride(nil, for: tool, settings: settings) }
+    )
   }
 
   private func refreshButtonTapped() async {

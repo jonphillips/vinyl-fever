@@ -5,6 +5,34 @@ import Foundation
 /// the same renderer drives the preview and the eventual write, so what Jon approves
 /// is byte-for-byte what lands on disk.
 public enum SetlistText {
+  /// Identifies the canonical rendered-setlist shape before invoking the permissive
+  /// parser. Raw trading notes may contain numbered lines that look parseable, so the
+  /// parser must only receive text with this explicit header and ordering.
+  public static func isFormatted(_ text: String) -> Bool {
+    let lines = text
+      .replacingOccurrences(of: "\r\n", with: "\n")
+      .replacingOccurrences(of: "\r", with: "\n")
+      .split(separator: "\n")
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+    guard let first = lines.first, first.uppercased().hasPrefix("ARTIST:") else {
+      return false
+    }
+
+    var foundAlbum = false
+    for line in lines.dropFirst() {
+      if line.uppercased().hasPrefix("ALBUM:") {
+        foundAlbum = true
+        continue
+      }
+      if line.contains(":") {
+        continue
+      }
+      return foundAlbum
+    }
+    return false
+  }
+
   /// The composed `ALBUM:` value: `YYYY-MM-DD: Location - Venue (Source)`, with the
   /// documented per-field fallbacks (`Unknown Date`, `Unknown City`, `Unknown Venue`,
   /// `(unknown)`). If the draft already carries an explicit `album` (e.g. a curated

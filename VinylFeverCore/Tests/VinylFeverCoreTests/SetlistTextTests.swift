@@ -1,9 +1,10 @@
 import CustomDump
+import DependenciesTestSupport
 import Foundation
 import Testing
 @testable import VinylFeverCore
 
-@Suite
+@Suite(.dependency(\.uuid, .incrementing))
 struct SetlistTextTests {
   @Test
   func composesAlbumLineFromComponents() {
@@ -68,5 +69,55 @@ struct SetlistTextTests {
 
       """
     )
+  }
+
+  @Test
+  func recognizesOnlyTheRenderedHeaderAndOrdering() {
+    let rendered = SetlistText.render(
+      SetlistDraft(tags: ShowTags(artist: .value("Artist"), album: .value("Album")), tracks: [
+        SetlistTrack(id: UUID(1), title: "Track")
+      ])
+    )
+    #expect(SetlistText.isFormatted(rendered))
+    #expect(!SetlistText.isFormatted("Trading note\n01 First Song\nALBUM: Late"))
+    #expect(!SetlistText.isFormatted("ARTIST: Artist\nFirst Song\nALBUM: Late"))
+    #expect(!SetlistText.isFormatted("ARTIST: Artist\nFirst Song"))
+    #expect(!SetlistText.isFormatted("ARTIST: Artist\nALBUM: Late"))
+  }
+
+  @Test
+  func rawSetlistFixturesAreNeverRecognizedAsFormatted() throws {
+    let directory = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()
+      .appendingPathComponent("Fixtures/RawSetlists", isDirectory: true)
+    let urls = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+      .filter { $0.pathExtension == "txt" && $0.lastPathComponent != "00_manifest.txt" }
+    #expect(!urls.isEmpty)
+    for url in urls {
+      let text = try String(contentsOf: url, encoding: .utf8)
+      #expect(!SetlistText.isFormatted(text), "\(url.lastPathComponent) must remain raw")
+    }
+  }
+
+  @Test
+  func renderThenParseKeepsAlbumTitleAndSource() {
+    let original = SetlistDraft(
+      tags: ShowTags(
+        artist: .value("Artist"),
+        albumArtist: .value("Artist"),
+        date: .iso(year: 1982, month: 12, day: 12),
+        venue: .value("The Armadillo"),
+        location: .value("Austin, TX"),
+        source: .value("FM")
+      ),
+      tracks: [SetlistTrack(id: UUID(1), title: "Footloose")]
+    )
+
+    let parsed = SetlistParser().parse(SetlistText.render(original))
+    let originalMetadata = ShowMetadata(tags: original.tags)
+    let parsedMetadata = ShowMetadata(tags: parsed.tags)
+    #expect(parsedMetadata.albumTitle == originalMetadata.albumTitle)
+    #expect(parsedMetadata.sortAlbum == originalMetadata.sortAlbum)
+    #expect(parsed.tags.source == .value("FM"))
   }
 }

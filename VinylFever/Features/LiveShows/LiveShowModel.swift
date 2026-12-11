@@ -1,0 +1,968 @@
+import AppKit
+import Dependencies
+import Foundation
+import LLMClientKit
+import Observation
+import SQLiteData
+import VinylFeverCore
+
+@MainActor
+@Observable
+final class LiveShowModel {
+  @ObservationIgnored @Dependency(\.fileSystemClient) private var fileSystemClient
+  @ObservationIgnored @Dependency(\.fileOperationClient) private var fileOperationClient
+  @ObservationIgnored @Dependency(\.toolPathClient) private var toolPathClient
+  @ObservationIgnored @Dependency(\.audioMetadataClient) private var audioMetadataClient
+  @ObservationIgnored @Dependency(\.scriptClient) private var scriptClient
+  @ObservationIgnored @Dependency(\.runLogClient) private var runLogClient
+  @ObservationIgnored @Dependency(\.musicAppClient) private var musicAppClient
+  @ObservationIgnored @Dependency(\.defaultDatabase) private var database
+  @ObservationIgnored @Dependency(\.uuid) private var uuid
+  @ObservationIgnored @Dependency(\.setlistNormalizer) private var setlistNormalizer
+  @ObservationIgnored @Dependency(\.apiKeyStore) private var apiKeyStore
+  @ObservationIgnored @Dependency(\.continuousClock) private var clock
+
+  var scannedShowFolder: ScannedShowFolder?
+  var scanErrorMessage: String?
+  var setlistInput = ""
+  var setlistDraft: SetlistDraft? {
+    didSet { scheduleSetlistAutosave() }
+  }
+  var setlistErrorMessage: String?
+  var setlistNormalizationState: SetlistNormalizationRunState = .idle
+  var selectedSourceLabelID: SourceLabel.ID? {
+    didSet { applySelectedSourceLabel() }
+  }
+  var currentMetadataByFileID: [ScannedAudioFile.ID: AudioMetadataLoadState] = [:]
+  var applyState: ApplyRunState = .idle
+  var conversionState: ConversionRunState = .idle
+  var verificationState: VerificationRunState = .idle
+  var libraryImportState: LibraryImportState = .idle
+  var libraryReadState: LibraryReadState = .idle
+  var lastSuccessfulApplyPlan: ApplyPlan?
+  var didCleanUpProducedFolders = false
+  var toolStatuses = AudioTool.allCases.map { ToolStatus.missing(tool: $0) }
+  var hasResolvedToolStatuses = false
+  var toolStatusErrorMessage: String?
+  var runLogErrorMessage: String?
+
+  @ObservationIgnored private var setlistAutosaveTask: Task<Void, Never>?
+
+  /// The one-second delay is the M28 S1 autosave debounce from the accepted brief.
+  private static let setlistAutosaveDebounce = Duration.seconds(1)
+
+  var isFrontierConfigured: Bool { apiKeyStore.key(.anthropic) != nil }
+
+  var phase: LiveShowPhase {
+    guard scannedShowFolder != nil else { return .noShow }
+    if setlistDraft == nil, setlistNormalizationState.isRunning { return .reading }
+    if case .failed = applyState { return .stopped }
+    if case .failed = conversionState { return .stopped }
+    if case .failed = verificationState { return .stopped }
+    if case .failed = libraryImportState { return .stopped }
+    if case .failed = libraryReadState { return .stopped }
+    if case let .completed(result) = libraryReadState {
+      return result.didResolveAll ? .inMusic : .inMusicPartial
+    }
+    if libraryReadState.isRunning { return .readingMusic }
+    if libraryImportState.isRunning { return .importing }
+    if case .running = verificationState { return .verifying }
+    if conversionState.isRunning { return .converting }
+    if applyState.isRunning { return .applying }
+    if case .completed = libraryImportState { return .imported }
+    return .review
+  }
+
+  var primaryAction: LiveShowPrimaryAction {
+    switch phase {
+    case .noShow:
+      return LiveShowPrimaryAction(title: "Open…", enabled: true)
+    case .reading:
+      return LiveShowPrimaryAction(title: "Import to Music", enabled: false, reason: "Reading the setlist.")
+    case .review:
+      guard let plan = currentShowPlan else {
+        return LiveShowPrimaryAction(title: "Import to Music", enabled: false, reason: "The show is still being read.")
+      }
+      if let issue = plan.issues.first(where: \.isBlocking) {
+        return LiveShowPrimaryAction(title: "Import to Music", enabled: false, reason: issue.message)
+      }
+      guard hasRequiredApplyTools(for: plan) else {
+        return LiveShowPrimaryAction(title: "Import to Music", enabled: false, reason: "Required audio tools are missing.")
+      }
+      return LiveShowPrimaryAction(title: "Import to Music…", enabled: true)
+    case .applying, .converting, .verifying, .importing, .readingMusic:
+      return LiveShowPrimaryAction(title: "Import to Music", enabled: false, reason: "A step is already running.")
+    case .stopped:
+      return LiveShowPrimaryAction(title: "Try Again", enabled: true)
+    case .imported, .inMusicPartial:
+      return LiveShowPrimaryAction(title: "Check Music Again", enabled: true)
+    case .inMusic:
+      return LiveShowPrimaryAction(title: "Clean Up & Close…", enabled: true)
+    }
+  }
+
+  private var currentShowPlan: ShowPlan? {
+    guard let scannedShowFolder, let setlistDraft else { return nil }
+    let selectedSourceLabel = selectedSourceLabelID.flatMap { id in
+      (try? database.read { db in try SourceLabel.find(id).fetchOne(db) }) ?? nil
+    }
+    let metadata = ShowMetadata(tags: setlistDraft.tags, source: selectedSourceLabel)
+    return ShowPlan(folder: scannedShowFolder, setlist: setlistDraft, metadata: metadata)
+  }
+
+  func scanShowFolder(at url: URL) async {
+    didCleanUpProducedFolders = false
+    do {
+      scannedShowFolder = try fileSystemClient.scanShowFolder(root: url)
+      setlistDraft = nil
+      selectedSourceLabelID = nil
+      setlistInput = ""
+      setlistNormalizationState = .idle
+      currentMetadataByFileID = [:]
+      applyState = .idle
+      conversionState = .idle
+      verificationState = .idle
+      libraryImportState = .idle
+      libraryReadState = .idle
+      lastSuccessfulApplyPlan = nil
+      scanErrorMessage = nil
+      await readSetlistOnOpen()
+    } catch {
+      scannedShowFolder = nil
+      currentMetadataByFileID = [:]
+      applyState = .idle
+      conversionState = .idle
+      verificationState = .idle
+      libraryImportState = .idle
+      libraryReadState = .idle
+      lastSuccessfulApplyPlan = nil
+      scanErrorMessage = error.localizedDescription
+    }
+  }
+
+  // MARK: - Pipeline stage rollup (derived — drives the M6 pipeline strip)
+
+  /// Coarse "where am I" over the five independent run states, most-advanced wins.
+  /// Derived, never stored. A run only counts toward its stage once it has *succeeded*
+  /// (a failed apply stays at `.planned`, a failed import at `.verified`, …) so the
+  /// strip never reads green while the underlying step actually failed.
+  enum PipelineStage: Int, Comparable {
+    case setup, planned, applied, verified, imported, resolved
+
+    static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+  }
+
+  var pipelineStage: PipelineStage {
+    if case let .completed(result) = libraryReadState, result.didResolveAll {
+      return .resolved
+    }
+    if case let .completed(result) = libraryImportState, result.didSucceed {
+      return .imported
+    }
+    if case let .completed(result) = verificationState, result.didVerify {
+      return .verified
+    }
+    if case let .completed(result) = applyState, result.didSucceed {
+      return .applied
+    }
+    if setlistDraft != nil {
+      return .planned
+    }
+    return .setup
+  }
+
+  /// Terminal state: the produced files are all resolved back in the Music library.
+  var isShowComplete: Bool { pipelineStage == .resolved }
+
+  /// Whether any live-show pipeline step is mid-run. Drives the sidebar spinner so the
+  /// slower steps (Import into Music, Read Music) show activity even when the user has
+  /// navigated away from the Output tab.
+  var isLiveShowRunActive: Bool {
+    applyState.isRunning
+      || conversionState.isRunning
+      || verificationState.isRunning
+      || libraryImportState.isRunning
+      || libraryReadState.isRunning
+  }
+
+  /// The resolved library read, when the show has reached its terminal state. Drives the
+  /// completion pill's `resolved n/n` copy; `nil` until every produced file resolves.
+  var completedLibraryResolution: LibraryResolutionResult? {
+    guard case let .completed(result) = libraryReadState, result.didResolveAll else {
+      return nil
+    }
+    return result
+  }
+
+  /// Reset just the pipeline run states (apply → resolve) plus the remembered apply plan,
+  /// leaving the scanned folder and parsed setlist intact so a plan can be re-run.
+  func resetPlanRun() {
+    applyState = .idle
+    conversionState = .idle
+    verificationState = .idle
+    libraryImportState = .idle
+    libraryReadState = .idle
+    lastSuccessfulApplyPlan = nil
+    didCleanUpProducedFolders = false
+  }
+
+  /// Terminal "Done": drop the scanned show so `LiveShowsView` falls back to its empty
+  /// state. Clears the folder, the raw + parsed setlist, per-file metadata, and every
+  /// run state. (No persistent imported-show list — that's out of scope for M6.)
+  func clearScannedShow() {
+    scannedShowFolder = nil
+    scanErrorMessage = nil
+    setlistInput = ""
+    setlistDraft = nil
+    setlistErrorMessage = nil
+    currentMetadataByFileID = [:]
+    resetPlanRun()
+  }
+
+  func loadSetlistText(from url: URL) async {
+    do {
+      setlistInput = try loadTextFile(at: url)
+      await applySetlistInput()
+      setlistErrorMessage = nil
+    } catch {
+      setlistErrorMessage = error.localizedDescription
+    }
+  }
+
+  func parseSetlistInput() async {
+    await applySetlistInput()
+  }
+
+  private func applySetlistInput() async {
+    guard SetlistText.isFormatted(setlistInput) else {
+      guard isFrontierConfigured else {
+        setlistErrorMessage = "Raw notes need a saved Claude key. Filenames remain the titles until one is available."
+        return
+      }
+      await normalizeSetlistInput()
+      return
+    }
+    let draft = SetlistParser().parse(setlistInput)
+    setlistDraft = draft
+    setlistErrorMessage = nil
+    syncSelectedSourceLabel(to: draft.tags.source)
+  }
+
+  private func readSetlistOnOpen() async {
+    guard let folder = scannedShowFolder else { return }
+    let workingURL = folder.root
+      .appendingPathComponent(ApplyPlan.workingDirectoryName, isDirectory: true)
+      .appendingPathComponent("setlist.txt")
+    let workingExists = (try? await fileOperationClient.fileExists(workingURL)) == true
+    let workingCandidate: SetlistSourceCandidate? = if workingExists,
+      let text = try? loadTextFile(at: workingURL)
+    {
+      SetlistSourceCandidate(url: workingURL, text: text)
+    } else {
+      nil
+    }
+    let candidates = folder.setlistCandidates.compactMap { url -> SetlistSourceCandidate? in
+      guard let text = try? loadTextFile(at: url) else { return nil }
+      return SetlistSourceCandidate(url: url, text: text)
+    }
+    switch SetlistSourceChoice.choose(
+      workingSetlist: workingCandidate,
+      candidates: candidates,
+      hasFrontierKey: isFrontierConfigured
+    ) {
+    case let .parse(candidate):
+      if SetlistText.isFormatted(candidate.text) {
+        setlistInput = candidate.text
+        setlistDraft = SetlistParser().parse(candidate.text)
+        syncSelectedSourceLabel(to: setlistDraft?.tags.source ?? .unknown)
+        setlistErrorMessage = nil
+      } else {
+        await normalizeOrFallback(candidate, for: folder)
+      }
+    case let .normalize(candidate):
+      await normalizeOrFallback(candidate, for: folder)
+    case .filenames:
+      setlistInput = ""
+      setlistDraft = filenameDraft(for: folder)
+      setlistErrorMessage = nil
+    }
+  }
+
+  private func normalizeOrFallback(_ candidate: SetlistSourceCandidate, for folder: ScannedShowFolder) async {
+    setlistInput = candidate.text
+    guard isFrontierConfigured else {
+      setlistDraft = filenameDraft(for: folder)
+      setlistErrorMessage = "Raw notes need a saved Claude key. Filenames remain the titles until one is available."
+      return
+    }
+    setlistNormalizationState = .running
+    do {
+      let result = try await setlistNormalizer.normalize(candidate.text)
+      guard scannedShowFolder?.root == folder.root else { return }
+      setlistNormalizationState = .completed(result)
+      setlistDraft = result.draft
+      syncSelectedSourceLabel(to: result.draft.tags.source)
+      setlistErrorMessage = nil
+    } catch is CancellationError {
+      setlistNormalizationState = .idle
+    } catch {
+      guard scannedShowFolder?.root == folder.root else { return }
+      setlistNormalizationState = .failed(error.localizedDescription)
+      setlistErrorMessage = error.localizedDescription
+      setlistDraft = filenameDraft(for: folder)
+    }
+  }
+
+  private func filenameDraft(for folder: ScannedShowFolder) -> SetlistDraft {
+    SetlistDraft(
+      tracks: zip(FilenameTitles.titles(for: folder.audioFiles), folder.audioFiles).map { pair in
+        SetlistTrack(id: uuid(), title: pair.0)
+      }
+    )
+  }
+
+  private func applySelectedSourceLabel() {
+    guard var draft = setlistDraft else { return }
+    guard let selectedSourceLabelID else {
+      draft.tags.source = .unknown
+      setlistDraft = draft
+      return
+    }
+    let source = (try? database.read { db in
+      try SourceLabel.find(selectedSourceLabelID).fetchOne(db)
+    }) ?? nil
+    guard let source else { return }
+    draft.tags.source = Field(source.token)
+    setlistDraft = draft
+  }
+
+  private func scheduleSetlistAutosave() {
+    setlistAutosaveTask?.cancel()
+    guard setlistDraft != nil, scannedShowFolder != nil else { return }
+    setlistAutosaveTask = Task { [weak self] in
+      guard let self else { return }
+      do {
+        try await clock.sleep(for: Self.setlistAutosaveDebounce)
+        try Task.checkCancellation()
+        guard let draft = setlistDraft, let folder = scannedShowFolder else { return }
+        let working = folder.root.appendingPathComponent(ApplyPlan.workingDirectoryName, isDirectory: true)
+        try await fileOperationClient.createDirectory(working)
+        try await fileOperationClient.writeData(
+          Data(SetlistText.render(draft).utf8),
+          working.appendingPathComponent("setlist.txt")
+        )
+      } catch is CancellationError {
+      } catch {
+        runLogErrorMessage = error.localizedDescription
+      }
+    }
+  }
+
+  /// Point the header Source picker at the source the parser/Normalizer inferred, so a
+  /// show that already names its source (`… (FM)`) shows it without a manual pick. Only
+  /// matches the built-in vocabulary; a custom inferred token still drives the album
+  /// title via `ShowMetadata`'s fallback but leaves the picker on its current value.
+  private func syncSelectedSourceLabel(to source: Field) {
+    let key = SourceLabel.normalizedToken(source.text).lowercased()
+    guard !key.isEmpty else {
+      selectedSourceLabelID = nil
+      return
+    }
+    guard let match = SourceLabel.builtIns.first(where: { $0.normalizedTokenKey == key })
+    else { return }
+    selectedSourceLabelID = match.id
+  }
+
+  // MARK: - Setlist Normalizer (raw notes → setlist.txt)
+
+  func normalizeSetlistInput() async {
+    let rawInput = setlistInput
+    guard !rawInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      setlistNormalizationState = .failed("Paste or load raw notes before normalizing.")
+      return
+    }
+
+    setlistNormalizationState = .running
+    do {
+      let result = try await setlistNormalizer.normalize(rawInput)
+      setlistNormalizationState = .completed(result)
+      setlistDraft = result.draft
+      syncSelectedSourceLabel(to: result.draft.tags.source)
+      setlistErrorMessage = nil
+    } catch is CancellationError {
+      setlistNormalizationState = .idle
+    } catch {
+      setlistNormalizationState = .failed(error.localizedDescription)
+    }
+  }
+
+  /// Write the approved, rendered `setlist.txt`. The single write in the flow — only
+  /// reachable from the preview's explicit Save.
+  func writeNormalizedSetlist(_ result: SetlistNormalizationResult, to url: URL) async {
+    do {
+      try await fileOperationClient.writeData(Data(result.renderedText.utf8), url)
+      // Fold the approved result into the parsed-setlist surface so the rest of the
+      // live-show flow can pick it up.
+      setlistInput = result.renderedText
+      setlistDraft = result.draft
+      syncSelectedSourceLabel(to: result.draft.tags.source)
+      setlistNormalizationState = .saved(url)
+      runLogErrorMessage = nil
+    } catch {
+      setlistNormalizationState = .failed(error.localizedDescription)
+      runLogErrorMessage = error.localizedDescription
+    }
+  }
+
+
+  func toolStatus(for tool: AudioTool) -> ToolStatus {
+    toolStatuses.first { $0.tool == tool } ?? .missing(tool: tool)
+  }
+
+  func refreshToolStatuses(settings: AppSetting) async {
+    do {
+      toolStatuses = try await toolPathClient.resolveTools(settings.toolPathOverrides)
+      hasResolvedToolStatuses = true
+      toolStatusErrorMessage = nil
+    } catch is CancellationError {
+    } catch {
+      hasResolvedToolStatuses = false
+      toolStatusErrorMessage = error.localizedDescription
+    }
+  }
+
+  func hasRequiredApplyTools(for plan: ShowPlan?) -> Bool {
+    guard let plan else {
+      return false
+    }
+    let applyPlan = ApplyPlan(showPlan: plan, showRoot: scannedShowFolder?.root ?? URL(fileURLWithPath: "/"))
+    return applyPlan.requiredTools.allSatisfy { tool in
+      toolStatus(for: tool).resolvedPath != nil
+    }
+  }
+
+  func hasRequiredConversionTools(for applyPlan: ApplyPlan?) -> Bool {
+    guard let applyPlan else {
+      return false
+    }
+    return ConversionPlan(applyPlan: applyPlan).requiredTools.allSatisfy { tool in
+      toolStatus(for: tool).resolvedPath != nil
+    }
+  }
+
+  func hasSuccessfulApply(for applyPlan: ApplyPlan) -> Bool {
+    guard case let .completed(result) = applyState, result.didSucceed else {
+      return false
+    }
+    return lastSuccessfulApplyPlan == applyPlan
+  }
+
+  func applyShowPlan(_ showPlan: ShowPlan, coverURL: URL?) async {
+    guard let scannedShowFolder else {
+      applyState = .failed("Open a show folder before applying.")
+      return
+    }
+
+    let applyPlan = ApplyPlan(
+      showPlan: showPlan,
+      showRoot: scannedShowFolder.root,
+      coverURL: coverURL
+    )
+    applyState = .running(applyPlan)
+    conversionState = .idle
+    verificationState = .idle
+    libraryImportState = .idle
+    libraryReadState = .idle
+    lastSuccessfulApplyPlan = nil
+
+    do {
+      let result = try await ApplyExecutor().apply(
+        applyPlan,
+        toolPaths: AudioToolPaths(statuses: toolStatuses)
+      )
+      applyState = .completed(result)
+      lastSuccessfulApplyPlan = result.didSucceed ? applyPlan : nil
+      runLogErrorMessage = nil
+    } catch is CancellationError {
+      applyState = .idle
+    } catch {
+      applyState = .failed(error.localizedDescription)
+      runLogErrorMessage = error.localizedDescription
+    }
+  }
+
+  func convertAndVerify(_ applyPlan: ApplyPlan) async {
+    guard hasSuccessfulApply(for: applyPlan) else {
+      conversionState = .failed("Apply must finish successfully before conversion.")
+      verificationState = .idle
+      libraryImportState = .idle
+      libraryReadState = .idle
+      return
+    }
+
+    let conversionPlan = ConversionPlan(applyPlan: applyPlan)
+    let toolPaths = AudioToolPaths(statuses: toolStatuses)
+    guard conversionPlan.requiredTools.allSatisfy({ toolStatus(for: $0).resolvedPath != nil }) else {
+      conversionState = .failed("Required output and verification tools are missing.")
+      verificationState = .idle
+      libraryImportState = .idle
+      libraryReadState = .idle
+      return
+    }
+
+    verificationState = .idle
+    libraryImportState = .idle
+    libraryReadState = .idle
+    conversionState = .running(conversionPlan)
+    do {
+      let result = try await ConversionExecutor().convert(conversionPlan, toolPaths: toolPaths)
+      conversionState = .completed(result)
+      runLogErrorMessage = nil
+      guard result.didSucceed else {
+        verificationState = .failed("Output preparation did not finish cleanly.")
+        libraryImportState = .idle
+        libraryReadState = .idle
+        return
+      }
+    } catch is CancellationError {
+      conversionState = .idle
+      libraryImportState = .idle
+      libraryReadState = .idle
+      return
+    } catch {
+      conversionState = .failed(error.localizedDescription)
+      verificationState = .idle
+      libraryImportState = .idle
+      libraryReadState = .idle
+      runLogErrorMessage = error.localizedDescription
+      return
+    }
+
+    verificationState = .running(conversionPlan)
+    do {
+      let result = try await VerificationExecutor().verify(conversionPlan, toolPaths: toolPaths)
+      verificationState = .completed(result)
+      runLogErrorMessage = nil
+    } catch is CancellationError {
+      verificationState = .idle
+    } catch {
+      verificationState = .failed(error.localizedDescription)
+      libraryImportState = .idle
+      libraryReadState = .idle
+      runLogErrorMessage = error.localizedDescription
+    }
+  }
+
+  func hasSuccessfulFileVerify(for plan: ConversionPlan) -> Bool {
+    guard case let .completed(result) = verificationState, result.didVerify else {
+      return false
+    }
+    return result.files.map(\.id) == plan.tracks.map(\.id)
+  }
+
+  func importIntoMusicLibrary(for plan: ConversionPlan) async {
+    guard hasSuccessfulFileVerify(for: plan) else {
+      libraryImportState = .failed("File verification must finish successfully before import.")
+      libraryReadState = .idle
+      return
+    }
+
+    libraryImportState = .requestingPermission
+    let permission = await musicAppClient.requestAutomationPermission()
+    guard permission == .authorized else {
+      libraryImportState = .permission(permission)
+      return
+    }
+
+    libraryImportState = .running(plan)
+    libraryReadState = .idle
+    do {
+      let watchFolder = try resolvedMusicWatchFolder()
+      let result = try await LibraryImportExecutor().importToLibrary(plan, watchFolder: watchFolder)
+      libraryImportState = .completed(result)
+      runLogErrorMessage = nil
+    } catch is CancellationError {
+      libraryImportState = .idle
+    } catch {
+      libraryImportState = .failed(error.localizedDescription)
+      runLogErrorMessage = error.localizedDescription
+    }
+  }
+
+  func readMusicLibrary(for plan: ConversionPlan) async {
+    guard hasSuccessfulFileVerify(for: plan) else {
+      libraryReadState = .failed("File verification must finish successfully before reading Music.")
+      return
+    }
+
+    libraryReadState = .requestingPermission
+    let permission = await musicAppClient.requestAutomationPermission()
+    guard permission == .authorized else {
+      libraryReadState = .permission(permission)
+      return
+    }
+
+    libraryReadState = .running(plan)
+    do {
+      let libraryTracks = try await musicAppClient.readAlbumTracks(
+        MusicAlbumReadRequest(albumTitle: plan.albumTitle)
+      )
+      libraryReadState = .completed(
+        MusicLibraryMatcher.resolve(plan: plan, libraryTracks: libraryTracks)
+      )
+      runLogErrorMessage = nil
+    } catch is CancellationError {
+      libraryReadState = .idle
+    } catch {
+      libraryReadState = .failed(error.localizedDescription)
+      runLogErrorMessage = error.localizedDescription
+    }
+  }
+
+  func revealWorkingDirectory() async {
+    guard let scannedShowFolder else {
+      return
+    }
+    do {
+      try await fileOperationClient.reveal(
+        scannedShowFolder.root.appendingPathComponent(ApplyPlan.workingDirectoryName, isDirectory: true)
+      )
+      runLogErrorMessage = nil
+    } catch {
+      runLogErrorMessage = error.localizedDescription
+    }
+  }
+
+  /// Delete the derived `Working/` and `Output/` folders once the show is fully
+  /// resolved in Music. Gated on `isShowComplete` so the on-disk copies are only removed
+  /// after Music holds the tracks — the source audio and setlist at the root are left
+  /// untouched. `removeItem` is recursive and a no-op on a missing path, so an absent
+  /// derived folder is fine.
+  func cleanUpProducedFolders() async {
+    guard let scannedShowFolder, isShowComplete else {
+      return
+    }
+    let root = scannedShowFolder.root
+    do {
+      try await fileOperationClient.removeItem(
+        root.appendingPathComponent(ApplyPlan.workingDirectoryName, isDirectory: true)
+      )
+      try await fileOperationClient.removeItem(
+        root.appendingPathComponent(ConversionPlan.outputDirectoryName, isDirectory: true)
+      )
+      didCleanUpProducedFolders = true
+      runLogErrorMessage = nil
+    } catch {
+      runLogErrorMessage = error.localizedDescription
+    }
+  }
+
+  func revealOutputDirectory() async {
+    guard let scannedShowFolder else {
+      return
+    }
+    do {
+      try await fileOperationClient.reveal(
+        scannedShowFolder.root.appendingPathComponent(ConversionPlan.outputDirectoryName, isDirectory: true)
+      )
+      runLogErrorMessage = nil
+    } catch {
+      runLogErrorMessage = error.localizedDescription
+    }
+  }
+
+  func refreshCurrentMetadata() async {
+    guard let scannedShowFolder else {
+      currentMetadataByFileID = [:]
+      return
+    }
+
+    let files = scannedShowFolder.audioFiles
+    guard hasResolvedToolStatuses else {
+      currentMetadataByFileID = Dictionary(
+        uniqueKeysWithValues: files.map { ($0.id, .notLoaded) }
+      )
+      return
+    }
+
+    currentMetadataByFileID = Dictionary(
+      uniqueKeysWithValues: files.map { ($0.id, .loading) }
+    )
+
+    let toolPaths = AudioToolPaths(statuses: toolStatuses)
+    let audioMetadataClient = self.audioMetadataClient
+    var outcomes: [MetadataReadOutcome] = []
+    await withTaskGroup(of: (ScannedAudioFile.ID, AudioMetadataLoadState).self) { group in
+      for file in files {
+        group.addTask {
+          do {
+            try Task.checkCancellation()
+            let tags = try await audioMetadataClient.read(
+              AudioMetadataRequest(file: file, toolPaths: toolPaths)
+            )
+            return (file.id, .loaded(tags))
+          } catch is CancellationError {
+            return (file.id, .notLoaded)
+          } catch {
+            return (file.id, .failed(error.localizedDescription))
+          }
+        }
+      }
+
+      for await (id, state) in group {
+        currentMetadataByFileID[id] = state
+        guard let file = files.first(where: { $0.id == id }) else {
+          continue
+        }
+        let outcome = metadataReadOutcome(file: file, state: state)
+        outcomes.append(outcome)
+      }
+    }
+
+    guard !Task.isCancelled else {
+      return
+    }
+    guard shouldRecordMetadataReadRun(folder: scannedShowFolder, outcomes: outcomes) else {
+      return
+    }
+
+    let run = await openMetadataReadRun(
+      folder: scannedShowFolder,
+      files: files,
+      toolPaths: toolPaths
+    )
+    let sortedOutcomes = outcomes.sorted {
+      $0.file.url.path(percentEncoded: false) < $1.file.url.path(percentEncoded: false)
+    }
+    for outcome in sortedOutcomes {
+      await appendMetadataReadOutcome(outcome, to: run)
+    }
+    let failedCount = sortedOutcomes.count { $0.status == .failed }
+    await closeMetadataReadRun(run, fileCount: files.count, failedCount: failedCount)
+  }
+
+
+  private func loadTextFile(at url: URL) throws -> String {
+    var detectedEncoding = String.Encoding.utf8
+    if let text = try? String(contentsOf: url, usedEncoding: &detectedEncoding) {
+      return text
+    }
+
+    let data = try Data(contentsOf: url)
+    for encoding in fallbackTextEncodings {
+      if let text = String(data: data, encoding: encoding) {
+        return text
+      }
+    }
+
+    throw CocoaError(.fileReadInapplicableStringEncoding)
+  }
+
+  private var fallbackTextEncodings: [String.Encoding] {
+    [
+      .utf8,
+      .windowsCP1252,
+      .macOSRoman,
+      .isoLatin1,
+    ]
+  }
+
+  private func openMetadataReadRun(
+    folder: ScannedShowFolder,
+    files: [ScannedAudioFile],
+    toolPaths: AudioToolPaths
+  ) async -> RunRecord? {
+    do {
+      let run = try await runLogClient.open(
+        RunLogOpenRequest(
+          showRootPath: folder.root.path(percentEncoded: false),
+          kind: .metadataRead,
+          command: metadataReadCommandText(files: files, toolPaths: toolPaths)
+        )
+      )
+      runLogErrorMessage = nil
+      return run
+    } catch {
+      runLogErrorMessage = error.localizedDescription
+      return nil
+    }
+
+  }
+
+  private func appendMetadataReadOutcome(_ outcome: MetadataReadOutcome, to run: RunRecord?) async {
+    guard let run else {
+      return
+    }
+
+    do {
+      _ = try await runLogClient.appendFileOutcome(
+        RunLogFileOutcomeRequest(
+          runID: run.id,
+          sourcePath: outcome.file.url.path(percentEncoded: false),
+          status: outcome.status,
+          note: outcome.note
+        )
+      )
+      runLogErrorMessage = nil
+    } catch {
+      runLogErrorMessage = error.localizedDescription
+    }
+  }
+
+  private func closeMetadataReadRun(
+    _ run: RunRecord?,
+    fileCount: Int,
+    failedCount: Int
+  ) async {
+    guard let run else {
+      return
+    }
+
+    do {
+      _ = try await runLogClient.close(
+        RunLogCloseRequest(
+          runID: run.id,
+          exitSummary: metadataReadExitSummary(fileCount: fileCount, failedCount: failedCount)
+        )
+      )
+      runLogErrorMessage = nil
+    } catch {
+      runLogErrorMessage = error.localizedDescription
+    }
+  }
+
+  private func shouldRecordMetadataReadRun(
+    folder: ScannedShowFolder,
+    outcomes: [MetadataReadOutcome]
+  ) -> Bool {
+    do {
+      let rootPath = folder.root.path(percentEncoded: false)
+      let current = metadataReadSnapshots(from: outcomes)
+      return try database.read { db in
+        guard let previous = try RunHistory.mostRecentMetadataReadOutcomes(
+          showRootPath: rootPath,
+          in: db
+        ) else {
+          return true
+        }
+        return previous != current
+      }
+    } catch {
+      runLogErrorMessage = error.localizedDescription
+      return true
+    }
+  }
+
+  private func metadataReadSnapshots(
+    from outcomes: [MetadataReadOutcome]
+  ) -> [RunFileOutcomeSummary] {
+    outcomes
+      .map { outcome in
+        RunFileOutcomeSummary(
+          sourcePath: outcome.file.url.path(percentEncoded: false),
+          status: outcome.status,
+          note: outcome.note
+        )
+      }
+      .sorted { $0.sourcePath < $1.sourcePath }
+  }
+
+  private func metadataReadOutcome(
+    file: ScannedAudioFile,
+    state: AudioMetadataLoadState
+  ) -> MetadataReadOutcome {
+    switch state {
+    case .notLoaded:
+      MetadataReadOutcome(file: file, status: .skipped, note: "Metadata read was cancelled.")
+    case .loading:
+      MetadataReadOutcome(file: file, status: .skipped, note: "Metadata read did not finish.")
+    case .loaded:
+      MetadataReadOutcome(file: file, status: .read, note: "Read current tags.")
+    case let .failed(message):
+      MetadataReadOutcome(file: file, status: .failed, note: message)
+    }
+  }
+
+  private func metadataReadExitSummary(fileCount: Int, failedCount: Int) -> String {
+    if failedCount == 0 {
+      return "ok"
+    }
+    return "\(failedCount) of \(fileCount) failed"
+  }
+
+  private func metadataReadCommandText(
+    files: [ScannedAudioFile],
+    toolPaths: AudioToolPaths
+  ) -> String {
+    let commands = files.flatMap { file in
+      metadataReadCommands(file: file, toolPaths: toolPaths)
+    }
+    guard !commands.isEmpty else {
+      return "No metadata commands could be constructed; one or more tools are missing."
+    }
+    return commands.map(\.commandLine).joined(separator: "\n")
+  }
+
+  private func metadataReadCommands(
+    file: ScannedAudioFile,
+    toolPaths: AudioToolPaths
+  ) -> [ScriptCommand] {
+    do {
+      switch file.format {
+      case .flac:
+        return [
+          try AudioMetadataCommands.flacTagExport(url: file.url, toolPaths: toolPaths),
+          try AudioMetadataCommands.flacStreamInfo(url: file.url, toolPaths: toolPaths),
+          try AudioMetadataCommands.flacPictureList(url: file.url, toolPaths: toolPaths),
+        ]
+      case .mp3, .m4a:
+        return [
+          try AudioMetadataCommands.ffprobeJSON(url: file.url, toolPaths: toolPaths),
+        ]
+      }
+    } catch {
+      return []
+    }
+  }
+
+  private func resolvedMusicWatchFolder() throws -> URL {
+    let settings = (try? database.read { db in
+      try AppSetting.find(AppSetting.singletonID).fetchOne(db)
+    }) ?? nil
+    guard let url = settings?.musicWatchFolderURL else {
+      throw MusicImportSetupError.notConfigured
+    }
+    var isDirectory: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false), isDirectory: &isDirectory),
+      isDirectory.boolValue
+    else {
+      throw MusicImportSetupError.missing(url)
+    }
+    guard FileManager.default.isWritableFile(atPath: url.path(percentEncoded: false)) else {
+      throw MusicImportSetupError.notWritable(url)
+    }
+    return url
+  }
+
+}
+
+enum LiveShowPhase: Equatable {
+  case noShow
+  case reading
+  case review
+  case applying
+  case converting
+  case verifying
+  case importing
+  case readingMusic
+  case stopped
+  case imported
+  case inMusicPartial
+  case inMusic
+}
+
+struct LiveShowPrimaryAction: Equatable {
+  var title: String
+  var enabled: Bool
+  var reason: String? = nil
+}

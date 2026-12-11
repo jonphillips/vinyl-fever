@@ -1,0 +1,197 @@
+import Clocks
+import Dependencies
+import Foundation
+import LLMClientKit
+import Testing
+import VinylFeverCore
+
+@testable import VinylFever
+
+@MainActor
+@Suite
+struct LiveShowModelTests {
+  @Test
+  func formattedCandidateParsesWithoutCallingNormalizer() async throws {
+    let fixture = try Fixture(text: "ARTIST: Artist\nALBUM: Album\n\nSong\n")
+    defer { fixture.remove() }
+    let calls = CallCounter()
+    let model = Self.makeModel(fixture: fixture, calls: calls, hasKey: true)
+
+    await Self.scan(model, at: fixture.root)
+
+    #expect(model.setlistDraft?.tracks.map { $0.title } == ["Song"])
+    #expect(await calls.count == 0)
+    #expect(model.phase == LiveShowPhase.review)
+    #expect(model.primaryAction.title == "Import to Music")
+    #expect(model.primaryAction.enabled == false)
+  }
+
+  @Test
+  func rawCandidateWithKeyNormalizesOnceAndUsesTheReturnedDraft() async throws {
+    let fixture = try Fixture(text: "Trading note\n01 Song\n")
+    defer { fixture.remove() }
+    let calls = CallCounter()
+    let model = Self.makeModel(fixture: fixture, calls: calls, hasKey: true)
+
+    await Self.scan(model, at: fixture.root)
+
+    #expect(await calls.count == 1)
+    #expect(model.setlistDraft?.tracks.map { $0.title } == ["Normalized song"])
+    #expect(model.phase == LiveShowPhase.review)
+  }
+
+  @Test
+  func rawCandidateWithoutKeyUsesFilenameTitles() async throws {
+    let fixture = try Fixture(text: "Trading note\n01 Song\n", audioNames: ["01 - Song.flac", "Track03.flac"])
+    defer { fixture.remove() }
+    let calls = CallCounter()
+    let model = Self.makeModel(fixture: fixture, calls: calls, hasKey: false)
+
+    await Self.scan(model, at: fixture.root)
+
+    #expect(await calls.count == 0)
+    #expect(model.setlistDraft?.tracks.map { $0.title } == ["Song", ""])
+  }
+
+  @Test
+  func existingWorkingSetlistWinsAndReadingDisablesThePrimaryAction() async throws {
+    let fixture = try Fixture(text: "ARTIST: Root\nALBUM: Root Album\n\nRoot song\n")
+    defer { fixture.remove() }
+    let working = fixture.root.appendingPathComponent("Working/setlist.txt")
+    try FileManager.default.createDirectory(at: working.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("ARTIST: Working\nALBUM: Working Album\n\nWorking song\n".utf8).write(to: working)
+    let model = Self.makeModel(fixture: fixture, calls: CallCounter(), hasKey: false)
+
+    await Self.scan(model, at: fixture.root)
+    #expect(model.setlistDraft?.tracks.map { $0.title } == ["Working song"])
+
+    model.setlistDraft = nil
+    model.setlistNormalizationState = .running
+    #expect(model.phase == .reading)
+    #expect(model.primaryAction.title == "Import to Music")
+    #expect(!model.primaryAction.enabled)
+    #expect(model.primaryAction.reason == "Reading the setlist.")
+  }
+
+  @Test
+  func draftAutosavesToWorkingAfterOneSecond() async throws {
+    let fixture = try Fixture(text: "ARTIST: Artist\nALBUM: Album\n\nSong\n")
+    defer { fixture.remove() }
+    let clock = TestClock()
+    let writes = WriteCounter()
+    let model = Self.makeModel(
+      fixture: fixture,
+      calls: CallCounter(),
+      hasKey: false,
+      clock: clock,
+      writes: writes
+    )
+
+    await Self.scan(model, at: fixture.root)
+    var draft = model.setlistDraft!
+    draft.tracks[0].title = "Edited song"
+    model.setlistDraft = draft
+    await Task.yield()
+    await clock.advance(by: .seconds(1))
+    await Task.yield()
+
+    let saved = fixture.root.appendingPathComponent("Working/setlist.txt")
+    #expect(FileManager.default.fileExists(atPath: saved.path))
+    #expect(try String(contentsOf: saved, encoding: .utf8) == SetlistText.render(model.setlistDraft!))
+    #expect(await writes.count == 1)
+  }
+
+  private static func makeModel(
+    fixture: Fixture,
+    calls: CallCounter,
+    hasKey: Bool,
+    clock: TestClock<Duration> = TestClock(),
+    writes: WriteCounter = WriteCounter()
+  ) -> LiveShowModel {
+    let result = normalizationResult()
+    let id = UUID()
+    return withDependencies {
+      $0.fileSystemClient.scanShowFolder = { _ in fixture.folder }
+      $0.fileOperationClient.fileExists = { url in FileManager.default.fileExists(atPath: url.path) }
+      $0.fileOperationClient.createDirectory = { url in
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+      }
+      $0.fileOperationClient.writeData = { data, url in
+        await writes.record()
+        try data.write(to: url)
+      }
+      $0.apiKeyStore = .testValue
+      $0.uuid = UUIDGenerator { id }
+      if hasKey { $0.apiKeyStore.setKey("sk-ant-test", for: .anthropic) }
+      $0.continuousClock = clock
+      $0.setlistNormalizer.normalize = { _ in
+        await calls.record()
+        return result
+      }
+    } operation: {
+      LiveShowModel()
+    }
+  }
+
+  private static func normalizationResult() -> SetlistNormalizationResult {
+    let normalized = NormalizedDraft(
+      tags: NormalizedTags(artist: "Artist", albumArtist: "Artist"),
+      tracks: [NormalizedTrack(title: "Normalized song")],
+      sourceEvidence: "",
+      confidence: .high,
+      dropped: []
+    )
+    return SetlistNormalizationResult(
+      draft: SetlistDraft(
+        tags: ShowTags(artist: .value("Artist"), albumArtist: .value("Artist")),
+        tracks: [SetlistTrack(id: UUID(), title: "Normalized song")]
+      ),
+      normalized: normalized,
+      issues: [],
+      removedHashLines: []
+    )
+  }
+
+  private static func scan(_ model: LiveShowModel, at url: URL) async {
+    let id = UUID()
+    await withDependencies {
+      $0.uuid = UUIDGenerator { id }
+    } operation: {
+      await model.scanShowFolder(at: url)
+    }
+  }
+}
+
+private struct Fixture {
+  let root: URL
+  let folder: ScannedShowFolder
+
+  init(text: String, audioNames: [String] = []) throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("live-show-\(UUID())", isDirectory: true)
+    self.root = root
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let setlist = root.appendingPathComponent("notes.txt")
+    try Data(text.utf8).write(to: setlist)
+    let audio = audioNames.map { name in
+      ScannedAudioFile(
+        id: UUID(),
+        url: root.appendingPathComponent(name),
+        format: .flac,
+        sortKey: name
+      )
+    }
+    folder = ScannedShowFolder(root: root, audioFiles: audio, setlistCandidates: [setlist], coverCandidates: [])
+  }
+
+  func remove() { try? FileManager.default.removeItem(at: root) }
+}
+
+private actor CallCounter {
+  private(set) var count = 0
+  func record() { count += 1 }
+}
+
+private actor WriteCounter {
+  private(set) var count = 0
+  func record() { count += 1 }
+}
