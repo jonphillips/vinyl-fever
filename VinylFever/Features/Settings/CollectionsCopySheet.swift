@@ -22,6 +22,8 @@ struct CollectionsCopySheet: View {
                 Text(model.backupTitle(backup)).tag(String?.some(backup.host))
               }
             }
+            // A preview started mid-copy could land after it and replace the copied result.
+            .disabled(model.state == .loading)
           }
 
           if model.selectedBackup != nil, model.isStale {
