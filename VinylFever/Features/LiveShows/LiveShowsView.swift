@@ -1,49 +1,428 @@
 import AppKit
 import Dependencies
 import SQLiteData
+import Sharing
 import SwiftUI
 import UniformTypeIdentifiers
 import VinylFeverCore
 
 struct LiveShowsView: View {
   @Bindable var model: LiveShowModel
-  @State private var isShowingNormalizer = false
+  @Shared(.appStorage("liveShowsInspectorPresented")) private var isInspectorPresented = true
+  @Shared(.appStorage("liveShowsTableColumns")) private var columnCustomization = TableColumnCustomization<ShowTableRow>()
+  @State private var selectedRows = Set<ShowTableRow.ID>()
+  @State private var confirmation: Confirmation?
+  @State private var isShowingPaste = false
+  @State private var pastedText = ""
+  @State private var dateText = ""
+  @State private var isShowingSource = false
+  @State private var isShowingRunStatus = false
+  @State private var coverImage: NSImage?
+  @FocusState private var focusedInspectorField: InspectorField?
+
+  @FetchAll(SourceLabel.order(by: \.token))
+  private var persistedSourceLabels: [SourceLabel]
+  @FetchAll(AppSetting.all)
+  private var persistedSettings: [AppSetting]
 
   var body: some View {
     Group {
-      if let scannedShowFolder = model.scannedShowFolder {
-        ScannedShowFolderView(
-          folder: scannedShowFolder,
-          model: model,
-          openFolder: openFolder,
-          openSetlistFile: openSetlistFile,
-          openNormalizer: { isShowingNormalizer = true }
-        )
+      if let folder = model.scannedShowFolder {
+        showWindow(folder)
       } else {
-        EmptyLiveShowsView(
-          scanErrorMessage: model.scanErrorMessage,
-          openFolder: openFolder
-        )
+        ContentUnavailableView {
+          Label("Open a show folder", systemImage: "music.note.list")
+        } description: {
+          if let message = model.scanErrorMessage {
+            Text(message)
+          } else {
+            Text("Review a live show, prepare its files, and import it to Music — or drop a folder here.")
+          }
+        } actions: {
+          Button(action: openFolder) { Label("Open…", systemImage: "folder") }
+            .buttonStyle(.borderedProminent)
+        }
       }
     }
-    .navigationTitle("Live Shows")
+    .navigationTitle(model.scannedShowFolder?.root.lastPathComponent ?? "Live Shows")
     .toolbar {
-      ToolbarItem {
-        Button {
-          isShowingNormalizer = true
-        } label: {
-          Label("Normalize Notes", systemImage: "wand.and.stars")
+      if model.scannedShowFolder != nil {
+        ToolbarItem {
+          Button { isShowingRunStatus = true } label: {
+            HStack(spacing: 7) {
+              if model.isRunActive { ProgressView().controlSize(.small) }
+              Text(model.statusTitle).foregroundStyle(statusColor)
+            }
+          }
+          .popover(isPresented: $isShowingRunStatus, arrowEdge: .bottom) { runStatusPopover }
+          .help("Show import progress and step details")
         }
-        .help("AI: turn raw trading notes into a structured setlist. Distinct from Parse Setlist (deterministic).")
+        ToolbarItem {
+          Menu {
+            Button("Build Files Only…") { confirmation = .buildFiles }
+              .disabled(!model.buildFilesAction.enabled)
+          } label: {
+            Label(model.primaryAction.title, systemImage: primaryActionSymbol)
+          } primaryAction: { performPrimaryAction() }
+          .menuStyle(.button)
+          .buttonStyle(.borderedProminent)
+          .disabled(!model.primaryAction.enabled)
+          .help(model.primaryAction.reason ?? model.primaryAction.title)
+        }
+        ToolbarItem {
+          Toggle(isOn: Binding($isInspectorPresented)) {
+            Label("Show Inspector", systemImage: "sidebar.right")
+          }
+          .toggleStyle(.button)
+        }
+      } else {
+        ToolbarItem { Button(action: openFolder) { Label("Open…", systemImage: "folder") } }
       }
-      ToolbarItem {
-        Button(action: openFolder) {
-          Label("Open Show Folder", systemImage: "folder")
-        }
+      ToolbarItem(placement: .automatic) {
+        Menu {
+          Button("Open…", action: openFolder)
+          if let root = model.scannedShowFolder?.root {
+            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([root]) }
+            Button("Close Show") { model.clearScannedShow() }
+          }
+        } label: { Image(systemName: "ellipsis.circle") }
       }
     }
-    .sheet(isPresented: $isShowingNormalizer) {
-      SetlistNormalizerSheet(model: model)
+    .confirmationDialog(confirmation?.title ?? "", item: $confirmation) { choice in
+      switch choice {
+      case .import:
+        Button("Import to Music") { Task { await model.importToMusic() } }
+        Button("Cancel", role: .cancel) {}
+      case .buildFiles:
+        Button("Build Files Only") { Task { await model.buildFilesOnly() } }
+        Button("Cancel", role: .cancel) {}
+      case .cleanUp:
+        Button("Clean Up & Close", role: .destructive) {
+          Task { await model.cleanUpAndClose() }
+        }
+        Button("Cancel", role: .cancel) {}
+      }
+    } message: { choice in
+      Text(confirmationMessage(for: choice))
+    }
+    .sheet(isPresented: $isShowingPaste) {
+      pasteSheet
+    }
+    .task(id: AppSetting.current(from: persistedSettings)) {
+      await model.refreshToolStatuses(settings: AppSetting.current(from: persistedSettings))
+    }
+  }
+
+  private func showWindow(_ folder: ScannedShowFolder) -> some View {
+    let rows = ShowTableRow.rows(folder: folder, draft: model.setlistDraft, metadata: model.currentMetadataByFileID)
+    return Table(rows, selection: $selectedRows, columnCustomization: Binding($columnCustomization)) {
+      TableColumn("#") { row in Text(row.number).monospacedDigit() }.width(min: 42, ideal: 48, max: 58)
+      TableColumn("File") { row in
+        if let file = row.file { Text(file.url.lastPathComponent).lineLimit(1).help(file.url.path) }
+        else { Label("No file", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+      }.width(min: 170, ideal: 250)
+      TableColumn("Title") { row in
+        if let track = row.track {
+          HStack(spacing: 5) {
+            TextField("Title", text: Binding(
+              get: { model.setlistDraft?.tracks.first(where: { $0.id == track.id })?.title ?? track.title },
+              set: { model.setTrackTitle($0, id: track.id) }
+            ))
+            .textFieldStyle(.plain)
+            if !track.title.contains(where: \.isLetter) && !track.title.contains(where: \.isNumber) {
+              Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).help("Title has no letters or numbers")
+            }
+          }
+        } else {
+          Label("Missing title", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+        }
+      }.width(min: 180, ideal: 280)
+      TableColumn("Time") { row in Text(row.durationText).monospacedDigit().foregroundStyle(.secondary) }.width(min: 55, ideal: 65, max: 80)
+      TableColumn("Format") { row in Text(row.file?.format.rawValue.uppercased() ?? "—").foregroundStyle(.secondary) }.width(min: 65, ideal: 70, max: 90)
+    }
+    .contextMenu { tableContextMenu }
+    .onCopyCommand { model.copyText(for: selectedTrackIDs).map { [NSItemProvider(object: $0 as NSString)] } ?? [] }
+    .onDeleteCommand { model.deleteTitles(ids: selectedTrackIDs, undoManager: undoManager) }
+    .disabled(model.isRunActive)
+    .inspector(isPresented: Binding($isInspectorPresented)) { inspector(folder) }
+    .navigationDocument(folder.root)
+    .task(id: MetadataRefreshID(root: folder.root, fileIDs: folder.audioFiles.map(\.id), toolStatuses: model.toolStatuses, hasResolvedToolStatuses: model.hasResolvedToolStatuses)) {
+      await model.refreshCurrentMetadata()
+    }
+  }
+
+  @ViewBuilder private var tableContextMenu: some View {
+    Button("Insert Title Above", systemImage: "plus") { model.insertTitle(at: firstSelectedTrackIndex, undoManager: undoManager) }
+      .disabled(selectedTrackIDs.isEmpty)
+    Button("Delete Title", systemImage: "trash", role: .destructive) { model.deleteTitles(ids: selectedTrackIDs, undoManager: undoManager) }
+      .disabled(selectedTrackIDs.isEmpty)
+    Divider()
+    Button("Move Title Up", systemImage: "arrow.up") { model.moveTitles(ids: selectedTrackIDs, by: -1, undoManager: undoManager) }
+      .disabled(selectedTrackIDs.isEmpty)
+    Button("Move Title Down", systemImage: "arrow.down") { model.moveTitles(ids: selectedTrackIDs, by: 1, undoManager: undoManager) }
+      .disabled(selectedTrackIDs.isEmpty)
+    Divider()
+    Button("Copy", systemImage: "doc.on.doc", action: copySelectedRows)
+      .disabled(selectedTrackIDs.isEmpty)
+  }
+
+  private func inspector(_ folder: ScannedShowFolder) -> some View {
+    Form {
+      Section("Show") {
+        TextField("Artist", text: fieldBinding(\.artist))
+        TextField("Album", text: fieldBinding(\.album))
+          .focused($focusedInspectorField, equals: .album)
+          .onSubmit(fillAlbumFields)
+        TextField("Album Artist", text: fieldBinding(\.albumArtist))
+        TextField("Date", text: $dateText)
+          .onChange(of: dateText) { _, value in updateDate(value) }
+          .onAppear { dateText = model.setlistDraft?.tags.date.text ?? "" }
+          .onChange(of: model.setlistDraft?.tags.date) { _, value in dateText = value?.text ?? "" }
+        TextField("Venue", text: fieldBinding(\.venue))
+        TextField("Location", text: fieldBinding(\.location))
+        sourcePicker
+        LabeledContent("Album title", value: metadata?.albumTitle ?? "—")
+        LabeledContent("Sort album", value: metadata?.sortAlbum ?? "—")
+      }
+      Section("Cover") {
+        if let cover = model.selectedCoverURL {
+          HStack {
+            Image(nsImage: coverImage ?? NSImage(size: NSSize(width: 44, height: 44)))
+              .resizable().scaledToFit().frame(width: 44, height: 44)
+            Text(cover.lastPathComponent).lineLimit(1)
+          }
+        }
+        Picker("Artwork", selection: $model.selectedCoverURL) {
+          Text("None").tag(URL?.none)
+          ForEach(folder.coverCandidates, id: \.self) { url in Text(url.lastPathComponent).tag(Optional(url)) }
+        }
+      }
+      Section("Setlist") {
+        setlistSourcePicker(folder)
+        Text(originDescription).foregroundStyle(.secondary)
+        if case let .readWithAI(result) = model.setlistOrigin {
+          ForEach(Array(result.issues.enumerated()), id: \.offset) { _, issue in Label(issue.displayMessage, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+          DisclosureGroup("Dropped lines (\(result.allDropped.count))") {
+            ForEach(Array(result.allDropped.enumerated()), id: \.offset) { _, line in Text(line).font(.caption) }
+          }
+        }
+        if let error = model.setlistErrorMessage { Text(error).foregroundStyle(.orange) }
+        if !model.isFrontierConfigured, model.setlistErrorMessage != nil {
+          SettingsLink { Text("Open Settings…") }
+        }
+        Button("Show Source Text…") { isShowingSource = true }
+          .popover(isPresented: $isShowingSource) {
+            ScrollView { Text(model.setlistInput).textSelection(.enabled).padding() }.frame(minWidth: 420, minHeight: 280)
+          }
+      }
+      if let error = model.runLogErrorMessage { Section("Run") { Text(error).foregroundStyle(.red) } }
+    }
+    .formStyle(.grouped)
+    .padding()
+    .frame(minWidth: 280)
+    .disabled(model.isRunActive)
+    .onChange(of: focusedInspectorField) { oldValue, newValue in
+      if oldValue == .album, newValue != .album { fillAlbumFields() }
+    }
+    .task(id: model.selectedCoverURL) {
+      coverImage = model.selectedCoverURL.flatMap(NSImage.init(contentsOf:))
+    }
+  }
+
+  private var sourcePicker: some View {
+    Picker("Source", selection: $model.selectedSourceLabelID) {
+      Text("Unknown").tag(SourceLabel.ID?.none)
+      ForEach(SourceLabel.deduplicated(persistedSourceLabels)) { label in Text(label.token).tag(Optional(label.id)) }
+    }
+  }
+
+  private func setlistSourcePicker(_ folder: ScannedShowFolder) -> some View {
+    Menu {
+      Button("Filenames") { model.useFilenameTitles() }
+      if let root = model.scannedShowFolder?.root {
+        let working = root.appendingPathComponent(ApplyPlan.workingDirectoryName).appendingPathComponent("setlist.txt")
+        Button("Your saved review (Working/setlist.txt)") { Task { await model.loadSetlistText(from: working) } }
+          .disabled(model.setlistOrigin != .savedReview && !FileManager.default.fileExists(atPath: working.path))
+      }
+      ForEach(folder.setlistCandidates, id: \.self) { url in
+        Button(url.lastPathComponent) { Task { await model.loadSetlistText(from: url) } }
+      }
+      Divider()
+      Button("Choose File…", action: openSetlistFile)
+      Button("Paste Text…") { pastedText = ""; isShowingPaste = true }
+    } label: {
+      Label(originLabel, systemImage: "text.page")
+    }
+  }
+
+  private var runStatusPopover: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text("Import to Music").font(.headline)
+      stepDisclosure("Build files", step: .build) {
+        ApplyRunStatus(state: model.applyState, revealWorkingDirectory: { Task { await model.revealWorkingDirectory() } })
+      }
+      if let showPlan = model.currentShowPlan {
+        let applyPlan = ApplyPlan(showPlan: showPlan, showRoot: model.scannedShowFolder?.root ?? URL(fileURLWithPath: "/"), coverURL: model.selectedCoverURL)
+        let conversionPlan = ConversionPlan(applyPlan: applyPlan)
+        stepDisclosure("Convert to ALAC or Copy to Output", step: .convert) {
+          ConversionRunStatus(state: model.conversionState, plan: conversionPlan, revealOutputDirectory: { Task { await model.revealOutputDirectory() } })
+        }
+        stepDisclosure("Verify", step: .verify) { VerificationRunStatus(state: model.verificationState, root: model.scannedShowFolder?.root ?? URL(fileURLWithPath: "/")) }
+        stepDisclosure("Add to Music", step: .addToMusic) { LibraryImportStatus(state: model.libraryImportState, root: model.scannedShowFolder?.root ?? URL(fileURLWithPath: "/")) }
+        stepDisclosure("Confirm in Music", step: .confirmInMusic) { LibraryReadStatus(state: model.libraryReadState, root: model.scannedShowFolder?.root ?? URL(fileURLWithPath: "/")) }
+      }
+      HStack {
+        Button("Reveal Working") { Task { await model.revealWorkingDirectory() } }
+        Button("Reveal Output") { Task { await model.revealOutputDirectory() } }
+      }
+    }
+    .padding(16)
+    .frame(width: 420)
+  }
+
+  private func stepDisclosure<Content: View>(_ title: String, step: LiveShowStep, @ViewBuilder content: @escaping () -> Content) -> some View {
+    DisclosureGroup { content().padding(.leading, 24) } label: {
+      Label(title, systemImage: stepImage(model.stepState(step)))
+    }
+  }
+
+  private func stepImage(_ state: LiveShowModel.StepState) -> String {
+    switch state {
+    case .notStarted: "circle"
+    case .running: "hourglass"
+    case .succeeded: "checkmark.circle.fill"
+    case .failed: "xmark.circle.fill"
+    }
+  }
+
+  private var pasteSheet: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text("Read Setlist Text").font(.headline)
+      TextEditor(text: $pastedText).font(.body.monospaced()).frame(minWidth: 440, minHeight: 260)
+      HStack {
+        Spacer()
+        Button("Cancel", role: .cancel) { isShowingPaste = false }
+        Button("Read") {
+          model.setlistInput = pastedText
+          Task { await model.parseSetlistInput() }
+          isShowingPaste = false
+        }.keyboardShortcut(.defaultAction)
+      }
+    }
+    .padding(20)
+    .fixedSize()
+  }
+
+  private var metadata: ShowMetadata? {
+    guard let draft = model.setlistDraft else { return nil }
+    let label = SourceLabel.deduplicated(persistedSourceLabels).first { $0.id == model.selectedSourceLabelID }
+    return ShowMetadata(tags: draft.tags, source: label)
+  }
+
+  private var selectedTrackIDs: Set<SetlistTrack.ID> {
+    Set(selectedRows.compactMap { id in if case let .track(trackID) = id { trackID } else { nil } })
+  }
+
+  private var firstSelectedTrackIndex: Int {
+    guard let draft = model.setlistDraft else { return 0 }
+    return draft.tracks.firstIndex(where: { selectedTrackIDs.contains($0.id) }) ?? 0
+  }
+
+  private var primaryActionSymbol: String {
+    switch model.phase {
+    case .stopped: "arrow.clockwise"
+    case .inMusic: "checkmark.seal"
+    case .imported, .inMusicPartial: "arrow.clockwise"
+    default: "square.and.arrow.down"
+    }
+  }
+
+  private var statusColor: Color {
+    switch model.phase {
+    case .stopped: .red
+    case .inMusic: .green
+    case .inMusicPartial: .orange
+    case .review where !(model.currentShowPlan?.issues.filter(\.isBlocking).isEmpty ?? true): .orange
+    default: .secondary
+    }
+  }
+
+  private var originLabel: String {
+    switch model.setlistOrigin {
+    case .savedReview: "Your saved review"
+    case let .formatted(url): url.lastPathComponent
+    case .pasted: "Pasted text"
+    case .readWithAI: "AI normalized notes"
+    case .filenames: "Filenames"
+    }
+  }
+
+  private var originDescription: String {
+    switch model.setlistOrigin {
+    case .savedReview: "Your saved review · parsed from Working/setlist.txt"
+    case .formatted: "Formatted setlist · parsed locally"
+    case .pasted: SetlistText.isFormatted(model.setlistInput) ? "Formatted setlist · parsed locally" : "Pasted notes · read with AI when available"
+    case let .readWithAI(result): "Read with AI · \(result.normalized.confidence.rawValue) confidence"
+    case .filenames: "From filenames"
+    }
+  }
+
+  private func fieldBinding(_ keyPath: WritableKeyPath<ShowTags, Field>) -> Binding<String> {
+    Binding(
+      get: { model.setlistDraft.map { $0.tags[keyPath: keyPath].text } ?? "" },
+      set: { value in
+        guard var draft = model.setlistDraft else { return }
+        draft.tags[keyPath: keyPath] = Field(value)
+        model.setlistDraft = draft
+      }
+    )
+  }
+
+  private func updateDate(_ value: String) {
+    guard var draft = model.setlistDraft else { return }
+    if value.isEmpty {
+      draft.tags.date = .unknown
+    } else {
+      let parsed = DateField(isoString: value)
+      guard parsed != .unknown else { return }
+      draft.tags.date = parsed
+    }
+    model.setlistDraft = draft
+  }
+
+  private func fillAlbumFields() {
+    guard var draft = model.setlistDraft else { return }
+    draft.tags.album = Field(draft.tags.album.text)
+    draft.tags = draft.tags.fillingFieldsFromAlbum()
+    model.setlistDraft = draft
+  }
+
+  private func copySelectedRows() {
+    guard let text = model.copyText(for: selectedTrackIDs) else { return }
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType: .string)
+  }
+
+  private func performPrimaryAction() {
+    switch model.phase {
+    case .review, .filesReady:
+      Task {
+        await model.prepareImportConfirmation()
+        confirmation = .import
+      }
+    case .stopped: Task { await model.tryAgain() }
+    case .imported, .inMusicPartial: Task { await model.checkMusicAgain() }
+    case .inMusic: confirmation = .cleanUp
+    case .noShow: openFolder()
+    default: break
+    }
+  }
+
+  private func confirmationMessage(for choice: Confirmation) -> String {
+    switch choice {
+    case .import: return model.importConfirmationMessage
+    case .buildFiles: return "Builds the show in Working, converts or copies it to Output, and verifies the files. Existing run files will be replaced; Working/setlist.txt is kept."
+    case .cleanUp: return "Deletes Working/ and Output/. The original show folder files remain."
     }
   }
 
@@ -54,10 +433,7 @@ struct LiveShowsView: View {
     panel.canChooseFiles = false
     panel.canCreateDirectories = false
     panel.prompt = "Open"
-
-    guard panel.runModal() == .OK, let url = panel.url else {
-      return
-    }
+    guard panel.runModal() == .OK, let url = panel.url else { return }
     Task { await model.scanShowFolder(at: url) }
   }
 
@@ -66,532 +442,76 @@ struct LiveShowsView: View {
     panel.allowsMultipleSelection = false
     panel.canChooseDirectories = false
     panel.canChooseFiles = true
-    panel.canCreateDirectories = false
     panel.allowedContentTypes = [.plainText, .text]
-    panel.prompt = "Load"
-
-    guard panel.runModal() == .OK, let url = panel.url else {
-      return
-    }
+    panel.prompt = "Choose"
+    guard panel.runModal() == .OK, let url = panel.url else { return }
     Task { await model.loadSetlistText(from: url) }
   }
-}
 
-private struct EmptyLiveShowsView: View {
-  let scanErrorMessage: String?
-  let openFolder: () -> Void
+  @Environment(\.undoManager) private var undoManager
 
-  var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 24) {
-        ContentUnavailableView {
-          Label("Live Shows", systemImage: "music.note.list")
-        } description: {
-          if let scanErrorMessage {
-            Text(scanErrorMessage)
-          }
-        } actions: {
-          Button(action: openFolder) {
-            Label("Open Show Folder", systemImage: "folder")
-          }
-          .buttonStyle(.borderedProminent)
-        }
-
-        RunHistorySection()
+  private enum Confirmation: String, Identifiable {
+    case `import`, buildFiles, cleanUp
+    var id: String { rawValue }
+    var title: String {
+      switch self {
+      case .import: "Import this show to Music?"
+      case .buildFiles: "Build and verify show files?"
+      case .cleanUp: "Clean up and close this show?"
       }
-      .frame(maxWidth: 980, alignment: .leading)
-      .padding(24)
     }
+  }
+
+  private enum InspectorField: Hashable {
+    case album
   }
 }
 
-private struct ScannedShowFolderView: View {
-  let folder: ScannedShowFolder
-  @Bindable var model: LiveShowModel
-  let openFolder: () -> Void
-  let openSetlistFile: () -> Void
-  let openNormalizer: () -> Void
+struct ShowTableRow: Identifiable {
+  enum ID: Hashable { case track(UUID); case file(UUID); case empty(Int) }
+  var id: ID
+  var number: String
+  var track: SetlistTrack?
+  var file: ScannedAudioFile?
+  var durationText: String
 
-  @State private var selectedTab: ActivityTab = .setlist
-
-  @FetchAll(SourceLabel.order(by: \.token))
-  private var persistedSourceLabels: [SourceLabel]
-  @FetchAll(AppSetting.all)
-  private var persistedSettings: [AppSetting]
-
-  var body: some View {
-    let sourceLabels = SourceLabel.deduplicated(persistedSourceLabels)
-    let settings = AppSetting.current(from: persistedSettings)
-    let selectedSourceLabel = sourceLabels.first { $0.id == model.selectedSourceLabelID }
-    let metadata = model.setlistDraft.map {
-      ShowMetadata(tags: $0.tags, source: selectedSourceLabel)
-    }
-    let showPlan: ShowPlan? =
-      if let setlistDraft = model.setlistDraft, let metadata {
-        ShowPlan(folder: folder, setlist: setlistDraft, metadata: metadata)
-      } else {
-        nil
-      }
-
-    VStack(spacing: 0) {
-      VStack(alignment: .leading, spacing: 16) {
-        ShowHeader(
-          root: folder.root,
-          sourceLabels: sourceLabels,
-          selectedSourceLabelID: $model.selectedSourceLabelID,
-          openFolder: openFolder,
-          done: model.clearScannedShow
-        )
-        if let errorMessage = model.scanErrorMessage {
-          ScanErrorBanner(message: errorMessage)
-        }
-        if let resolution = model.completedLibraryResolution {
-          HStack(spacing: 12) {
-            CompletionPill(resolution: resolution)
-            CleanUpFilesButton(
-              didCleanUp: model.didCleanUpProducedFolders,
-              cleanUp: {
-                Task { await model.cleanUpProducedFolders() }
-              }
-            )
-          }
-        }
-        PipelineStrip(stage: model.pipelineStage, selection: $selectedTab)
-        ActivityTabBar(selection: $selectedTab)
-      }
-      .frame(maxWidth: 980, alignment: .leading)
-      .padding(.horizontal, 24)
-      .padding(.top, 20)
-      .padding(.bottom, 16)
-
-      Divider()
-
-      ScrollView {
-        VStack(alignment: .leading, spacing: 24) {
-          switch selectedTab {
-          case .setlist:
-            setlistTab(metadata: metadata)
-          case .plan:
-            planTab(showPlan: showPlan)
-          case .output:
-            outputTab(showPlan: showPlan)
-          case .history:
-            if let errorMessage = model.runLogErrorMessage {
-              ScanErrorBanner(message: errorMessage)
-            }
-            RunHistorySection()
-          }
-        }
-        .frame(maxWidth: 980, alignment: .leading)
-        .padding(24)
-      }
-    }
-    .task(id: settings) {
-      await model.refreshToolStatuses(settings: settings)
-    }
-    .task(id: MetadataRefreshID(
-      folder: folder,
-      toolStatuses: model.toolStatuses,
-      hasResolvedToolStatuses: model.hasResolvedToolStatuses
-    )) {
-      await model.refreshCurrentMetadata()
+  static func rows(folder: ScannedShowFolder, draft: SetlistDraft?, metadata: [ScannedAudioFile.ID: AudioMetadataLoadState]) -> [Self] {
+    let files = folder.audioFiles.sorted { $0.sortKey.localizedStandardCompare($1.sortKey) == .orderedAscending }
+    let tracks = draft?.tracks ?? []
+    let count = max(files.count, tracks.count)
+    return (0..<count).map { index in
+      let file = files.indices.contains(index) ? files[index] : nil
+      let track = tracks.indices.contains(index) ? tracks[index] : nil
+      let identifier: ID
+      if let track { identifier = .track(track.id) }
+      else if let file { identifier = .file(file.id) }
+      else { identifier = .empty(index) }
+      let duration = file.flatMap { metadata[$0.id]?.tags?.durationSeconds }.map(Self.duration) ?? "—"
+      return Self(id: identifier, number: String(index + 1), track: track, file: file, durationText: duration)
     }
   }
 
-  // MARK: - Tab bodies (S1 wraps the existing sections unchanged)
-
-  @ViewBuilder
-  private func setlistTab(metadata: ShowMetadata?) -> some View {
-    ScanSection(
-      title: "Audio Files",
-      systemImage: "waveform",
-      count: folder.audioFiles.count
-    ) {
-      if folder.audioFiles.isEmpty {
-        EmptyScanSectionRow(title: "No audio files")
-      } else {
-        LazyVStack(alignment: .leading, spacing: 0) {
-          ForEach(folder.audioFiles) { file in
-            ScannedAudioFileRow(file: file, root: folder.root)
-          }
-        }
-      }
-    }
-    ScanSection(
-      title: "Setlists",
-      systemImage: "text.page",
-      count: folder.setlistCandidates.count
-    ) {
-      CandidateList(urls: folder.setlistCandidates, root: folder.root)
-    }
-    SetlistInputSection(
-      setlistInput: $model.setlistInput,
-      draft: $model.setlistDraft,
-      errorMessage: model.setlistErrorMessage,
-      setlistCandidates: folder.setlistCandidates,
-      root: folder.root,
-      parse: { Task { await model.parseSetlistInput() } },
-      loadCandidate: { url in Task { await model.loadSetlistText(from: url) } },
-      openSetlistFile: openSetlistFile,
-      openNormalizer: openNormalizer
-    )
-    AlbumTitleSection(metadata: metadata)
-    ScanSection(
-      title: "Cover Art",
-      systemImage: "photo",
-      count: folder.coverCandidates.count
-    ) {
-      CandidateList(urls: folder.coverCandidates, root: folder.root)
-    }
-  }
-
-  @ViewBuilder
-  private func planTab(showPlan: ShowPlan?) -> some View {
-    PlanPreviewSection(
-      plan: showPlan,
-      root: folder.root,
-      coverURL: folder.coverCandidates.first,
-      currentMetadataByFileID: model.currentMetadataByFileID,
-      applyState: model.applyState,
-      conversionState: model.conversionState,
-      verificationState: model.verificationState,
-      libraryImportState: model.libraryImportState,
-      libraryReadState: model.libraryReadState,
-      hasRequiredApplyTools: model.hasRequiredApplyTools(for: showPlan),
-      hasRequiredConversionTools: { applyPlan in
-        model.hasRequiredConversionTools(for: applyPlan)
-      },
-      hasSuccessfulApply: { applyPlan in
-        model.hasSuccessfulApply(for: applyPlan)
-      },
-      hasSuccessfulFileVerify: { conversionPlan in
-        model.hasSuccessfulFileVerify(for: conversionPlan)
-      },
-      apply: { plan in
-        Task {
-          await model.applyShowPlan(plan, coverURL: folder.coverCandidates.first)
-        }
-      },
-      convertAndVerify: { applyPlan in
-        Task {
-          await model.convertAndVerify(applyPlan)
-        }
-      },
-      importIntoMusicLibrary: { conversionPlan in
-        Task {
-          await model.importIntoMusicLibrary(for: conversionPlan)
-        }
-      },
-      readMusicLibrary: { conversionPlan in
-        Task {
-          await model.readMusicLibrary(for: conversionPlan)
-        }
-      }
-    )
-  }
-
-  @ViewBuilder
-  private func outputTab(showPlan: ShowPlan?) -> some View {
-    OutputTab(
-      showPlan: showPlan,
-      root: folder.root,
-      coverURL: folder.coverCandidates.first,
-      applyState: model.applyState,
-      conversionState: model.conversionState,
-      verificationState: model.verificationState,
-      libraryImportState: model.libraryImportState,
-      libraryReadState: model.libraryReadState,
-      isShowComplete: model.isShowComplete,
-      revealWorkingDirectory: {
-        Task {
-          await model.revealWorkingDirectory()
-        }
-      },
-      revealOutputDirectory: {
-        Task {
-          await model.revealOutputDirectory()
-        }
-      }
-    )
+  private static func duration(_ seconds: Double) -> String {
+    let value = max(0, Int(seconds.rounded()))
+    return "\(value / 60):\(String(format: "%02d", value % 60))"
   }
 }
 
-private struct PlanPreviewSection: View {
-  let plan: ShowPlan?
-  let root: URL
-  let coverURL: URL?
-  let currentMetadataByFileID: [ScannedAudioFile.ID: AudioMetadataLoadState]
-  let applyState: ApplyRunState
-  let conversionState: ConversionRunState
-  let verificationState: VerificationRunState
-  let libraryImportState: LibraryImportState
-  let libraryReadState: LibraryReadState
-  let hasRequiredApplyTools: Bool
-  let hasRequiredConversionTools: (ApplyPlan) -> Bool
-  let hasSuccessfulApply: (ApplyPlan) -> Bool
-  let hasSuccessfulFileVerify: (ConversionPlan) -> Bool
-  let apply: (ShowPlan) -> Void
-  let convertAndVerify: (ApplyPlan) -> Void
-  let importIntoMusicLibrary: (ConversionPlan) -> Void
-  let readMusicLibrary: (ConversionPlan) -> Void
-
-  var body: some View {
-    ScanSection(
-      title: "Import Plan",
-      systemImage: "list.bullet.rectangle",
-      count: plan?.tracks.count ?? 0
-    ) {
-      if let plan {
-        let applyPlan = ApplyPlan(showPlan: plan, showRoot: root, coverURL: coverURL)
-        let conversionPlan = ConversionPlan(applyPlan: applyPlan)
-        VStack(alignment: .leading, spacing: 16) {
-          PlanActionBar(
-            plan: plan,
-            applyPlan: applyPlan,
-            applyState: applyState,
-            conversionState: conversionState,
-            verificationState: verificationState,
-            libraryImportState: libraryImportState,
-            libraryReadState: libraryReadState,
-            hasRequiredApplyTools: hasRequiredApplyTools,
-            hasRequiredConversionTools: hasRequiredConversionTools(applyPlan),
-            hasSuccessfulApply: hasSuccessfulApply(applyPlan),
-            hasSuccessfulFileVerify: hasSuccessfulFileVerify(conversionPlan),
-            apply: { apply(plan) },
-            convertAndVerify: { convertAndVerify(applyPlan) },
-            importIntoMusicLibrary: { importIntoMusicLibrary(conversionPlan) },
-            readMusicLibrary: { readMusicLibrary(conversionPlan) }
-          )
-          PlanMetadataHeader(plan: plan)
-          if plan.tracks.isEmpty {
-            EmptyScanSectionRow(title: "No file-to-track mappings")
-          } else {
-            LazyVStack(alignment: .leading, spacing: 10) {
-              ForEach(plan.tracks) { trackPlan in
-                TrackPlanRow(
-                  trackPlan: trackPlan,
-                  root: root,
-                  currentMetadata: currentMetadataByFileID[trackPlan.sourceFile.id] ?? .notLoaded
-                )
-              }
-            }
-          }
-        }
-        .padding(.vertical, 8)
-      } else {
-        EmptyScanSectionRow(title: "Parse a setlist to preview the import plan")
-      }
-    }
-  }
+private struct MetadataRefreshID: Equatable {
+  var root: URL
+  var fileIDs: [ScannedAudioFile.ID]
+  var toolStatuses: [ToolStatus]
+  var hasResolvedToolStatuses: Bool
 }
 
-/// The Plan tab's action row: readiness label, the four pipeline buttons (Apply →
-/// Read Music) with their enablement logic, and any blocking plan issues. The
-/// per-step `*RunStatus` walls it used to render now live in the Output tab.
-private struct PlanActionBar: View {
-  let plan: ShowPlan
-  let applyPlan: ApplyPlan
-  let applyState: ApplyRunState
-  let conversionState: ConversionRunState
-  let verificationState: VerificationRunState
-  let libraryImportState: LibraryImportState
-  let libraryReadState: LibraryReadState
-  let hasRequiredApplyTools: Bool
-  let hasRequiredConversionTools: Bool
-  let hasSuccessfulApply: Bool
-  let hasSuccessfulFileVerify: Bool
-  let apply: () -> Void
-  let convertAndVerify: () -> Void
-  let importIntoMusicLibrary: () -> Void
-  let readMusicLibrary: () -> Void
-
-  @State private var isConfirmingApply = false
-
-  var body: some View {
-    let conversionPlan = ConversionPlan(applyPlan: applyPlan)
-    VStack(alignment: .leading, spacing: 10) {
-      HStack(alignment: .firstTextBaseline, spacing: 12) {
-        Label(
-          plan.isReadyToImport ? "Ready to import" : "Not ready to import",
-          systemImage: plan.isReadyToImport ? "checkmark.circle" : "exclamationmark.triangle"
-        )
-        .foregroundStyle(plan.isReadyToImport ? .green : .orange)
-        Spacer()
-        Button {
-          isConfirmingApply = true
-        } label: {
-          Label("Apply", systemImage: "hammer")
-        }
-        .disabled(!canApply)
-        .help(disabledReason ?? "Apply the plan into Working.")
-        .confirmationDialog("Apply into Working?", isPresented: $isConfirmingApply) {
-          Button("Apply") {
-            apply()
-          }
-          Button("Cancel", role: .cancel) {
-          }
-        } message: {
-          Text("Copies and tags \(plan.tracks.count) files. Existing Working destinations are reported as conflicts.")
-        }
-        Button(action: convertAndVerify) {
-          Label(convertButtonTitle(conversionPlan), systemImage: conversionSystemImage(conversionPlan))
-        }
-        .disabled(!canConvert)
-        .help(convertDisabledReason ?? convertHelp(conversionPlan))
-        Button(action: importIntoMusicLibrary) {
-          Label("Import", systemImage: "square.and.arrow.down")
-        }
-        .disabled(!canImport)
-        .help(importDisabledReason ?? "Add the verified files to Music.")
-        Button(action: readMusicLibrary) {
-          Label("Read Music", systemImage: "music.note")
-        }
-        .disabled(!canReadMusic)
-        .help(readMusicDisabledReason ?? "Read Music for this album and resolve produced files.")
-      }
-
-      if !plan.issues.isEmpty {
-        VStack(alignment: .leading, spacing: 6) {
-          ForEach(plan.issues, id: \.self) { issue in
-            Label(issue.message, systemImage: "exclamationmark.circle")
-              .font(.callout)
-              .foregroundStyle(.secondary)
-          }
-        }
-      }
-    }
-  }
-
-  private var canApply: Bool {
-    plan.isReadyToImport && hasRequiredApplyTools && !applyState.isRunning
-  }
-
-  private var disabledReason: String? {
-    if applyState.isRunning {
-      return "Apply is already running."
-    }
-    if !plan.isReadyToImport {
-      return "Resolve blocking plan issues first."
-    }
-    if !hasRequiredApplyTools {
-      return "Required audio tools are missing."
-    }
-    return nil
-  }
-
-  private var canConvert: Bool {
-    hasSuccessfulApply &&
-      hasRequiredConversionTools &&
-      !applyState.isRunning &&
-      !conversionState.isRunning &&
-      !verificationState.isRunning &&
-      !libraryImportState.isRunning &&
-      !libraryReadState.isRunning
-  }
-
-  private var convertDisabledReason: String? {
-    if applyState.isRunning {
-      return "Apply is already running."
-    }
-    if conversionState.isRunning {
-      return "Conversion is already running."
-    }
-    if verificationState.isRunning {
-      return "Verification is already running."
-    }
-    if libraryImportState.isRunning {
-      return "Import is already running."
-    }
-    if libraryReadState.isRunning {
-      return "Music read is already running."
-    }
-    if !hasSuccessfulApply {
-      return "Apply must finish successfully first."
-    }
-    if !hasRequiredConversionTools {
-      return "Required conversion and verification tools are missing."
-    }
-    return nil
-  }
-
-  private var canReadMusic: Bool {
-    hasSuccessfulFileVerify &&
-      !applyState.isRunning &&
-      !conversionState.isRunning &&
-      !verificationState.isRunning &&
-      !libraryImportState.isRunning &&
-      !libraryReadState.isRunning
-  }
-
-  private var canImport: Bool {
-    hasSuccessfulFileVerify &&
-      !applyState.isRunning &&
-      !conversionState.isRunning &&
-      !verificationState.isRunning &&
-      !libraryImportState.isRunning &&
-      !libraryReadState.isRunning
-  }
-
-  private var importDisabledReason: String? {
-    if applyState.isRunning {
-      return "Apply is already running."
-    }
-    if conversionState.isRunning {
-      return "Conversion is already running."
-    }
-    if verificationState.isRunning {
-      return "Verification is already running."
-    }
-    if libraryImportState.isRunning {
-      return "Import is already running."
-    }
-    if libraryReadState.isRunning {
-      return "Music read is already running."
-    }
-    if !hasSuccessfulFileVerify {
-      return "File verification must finish successfully first."
-    }
-    return nil
-  }
-
-  private var readMusicDisabledReason: String? {
-    if applyState.isRunning {
-      return "Apply is already running."
-    }
-    if conversionState.isRunning {
-      return "Conversion is already running."
-    }
-    if verificationState.isRunning {
-      return "Verification is already running."
-    }
-    if libraryImportState.isRunning {
-      return "Import is already running."
-    }
-    if libraryReadState.isRunning {
-      return "Music read is already running."
-    }
-    if !hasSuccessfulFileVerify {
-      return "File verification must finish successfully first."
-    }
-    return nil
-  }
-
-  private func convertButtonTitle(_ plan: ConversionPlan) -> LocalizedStringResource {
-    plan.requiresConversion ? "Convert" : "Prepare Output"
-  }
-
-  private func conversionSystemImage(_ plan: ConversionPlan) -> String {
-    plan.requiresConversion ? "arrow.triangle.2.circlepath" : "folder"
-  }
-
-  private func convertHelp(_ plan: ConversionPlan) -> String {
-    if plan.requiresConversion {
-      return "Convert FLAC Working files to ALAC and verify Output."
-    }
-    return "Copy passthrough tracks into Output, then verify them."
+private extension URL {
+  func relativePath(from root: URL) -> String {
+    let rootPath = root.standardizedFileURL.path
+    let filePath = standardizedFileURL.path
+    guard filePath.hasPrefix(rootPath) else { return lastPathComponent }
+    return String(filePath.dropFirst(rootPath.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
   }
 }
-
 private struct ApplyRunStatus: View {
   let state: ApplyRunState
   let revealWorkingDirectory: () -> Void
@@ -940,1029 +860,4 @@ private struct LibraryTrackResolutionRow: View {
       return "New — will import."
     }
   }
-}
-
-private struct PlanMetadataHeader: View {
-  let plan: ShowPlan
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Label("Album metadata", systemImage: "music.note.list")
-        .font(.subheadline.weight(.semibold))
-      Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 8) {
-        ProposedMetadataRow(title: "Album", value: plan.metadata.albumTitle)
-        ProposedMetadataRow(title: "Sort Album", value: plan.metadata.sortAlbum)
-        ProposedMetadataRow(title: "Artist", value: plan.metadata.tags.artist.displayText)
-        ProposedMetadataRow(title: "Album Artist", value: plan.metadata.tags.albumArtist.displayText)
-      }
-    }
-  }
-}
-
-private struct ProposedMetadataRow: View {
-  let title: LocalizedStringResource
-  let value: String
-
-  var body: some View {
-    GridRow {
-      Text(title)
-        .foregroundStyle(.secondary)
-      Text(value)
-        .textSelection(.enabled)
-    }
-  }
-}
-
-private struct ApplyOperationsPreview: View {
-  let applyPlan: ApplyPlan
-  let root: URL
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      HStack(spacing: 8) {
-        Label("Working", systemImage: "folder")
-          .font(.subheadline.weight(.semibold))
-        Text(applyPlan.workingDirectory.relativePath(from: root))
-          .font(.caption.monospaced())
-          .foregroundStyle(.secondary)
-          .textSelection(.enabled)
-      }
-
-      LazyVStack(alignment: .leading, spacing: 4) {
-        ForEach(Array(applyPlan.operations.enumerated()), id: \.offset) { _, operation in
-          ApplyOperationRow(operation: operation, root: root)
-        }
-      }
-    }
-  }
-}
-
-private struct ApplyOperationRow: View {
-  let operation: FileOperation
-  let root: URL
-
-  var body: some View {
-    HStack(alignment: .firstTextBaseline, spacing: 8) {
-      Image(systemName: systemImage)
-        .foregroundStyle(.secondary)
-        .frame(width: 18)
-      Text(text)
-        .font(.caption.monospaced())
-        .foregroundStyle(.secondary)
-        .textSelection(.enabled)
-    }
-  }
-
-  private var systemImage: String {
-    switch operation {
-    case .copy:
-      "doc.on.doc"
-    case .writeTags:
-      "tag"
-    }
-  }
-
-  private var text: String {
-    switch operation {
-    case let .copy(source, destination):
-      "\(source.relativePath(from: root)) -> \(destination.relativePath(from: root))"
-    case let .writeTags(track):
-      "tag \(track.workingFile.relativePath(from: root))"
-    }
-  }
-}
-
-private struct TrackPlanRow: View {
-  let trackPlan: TrackPlan
-  let root: URL
-  let currentMetadata: AudioMetadataLoadState
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      HStack(alignment: .top, spacing: 12) {
-        Text(trackPlan.proposedTags.trackNumber.map(String.init) ?? "-")
-          .font(.callout.monospacedDigit())
-          .foregroundStyle(.secondary)
-          .frame(width: 28, alignment: .trailing)
-        VStack(alignment: .leading, spacing: 4) {
-          Text(trackPlan.proposedFilename)
-            .font(.callout.monospaced())
-            .textSelection(.enabled)
-          Text(trackPlan.sourceFile.url.relativePath(from: root))
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .textSelection(.enabled)
-        }
-      }
-
-      if !metadataChanges.isEmpty {
-        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 4) {
-          GridRow {
-            Text("")
-            Text("Current")
-              .font(.caption.weight(.semibold))
-              .foregroundStyle(.secondary)
-            Text("Proposed")
-              .font(.caption.weight(.semibold))
-              .foregroundStyle(.secondary)
-          }
-          ForEach(metadataChanges) { change in
-            TrackMetadataComparisonRow(
-              title: change.title,
-              current: change.current,
-              proposed: change.proposed
-            )
-          }
-        }
-      }
-
-      CurrentMetadataStatus(state: currentMetadata)
-    }
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(.vertical, 8)
-  }
-
-  private var metadataChanges: [TrackMetadataChange] {
-    guard let currentTags = currentMetadata.tags else {
-      return []
-    }
-
-    return [
-      TrackMetadataChange(
-        id: "title",
-        title: "Title",
-        current: currentTags.title,
-        proposed: trackPlan.proposedTags.title
-      ),
-      TrackMetadataChange(
-        id: "track",
-        title: "Track",
-        current: currentTags.trackNumber.map(String.init),
-        proposed: trackPlan.proposedTags.trackNumber.map(String.init)
-      ),
-      TrackMetadataChange(
-        id: "disc",
-        title: "Disc",
-        current: currentTags.discNumber.map(String.init),
-        proposed: trackPlan.proposedTags.discNumber.map(String.init)
-      ),
-    ].filter { change in
-      normalized(change.current) != normalized(change.proposed)
-    }
-  }
-
-  private func normalized(_ value: String?) -> String? {
-    guard let value else { return nil }
-    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-    return trimmed.isEmpty ? nil : trimmed
-  }
-}
-
-private struct TrackMetadataChange: Identifiable {
-  let id: String
-  let title: LocalizedStringResource
-  let current: String?
-  let proposed: String?
-}
-
-private struct TrackMetadataComparisonRow: View {
-  let title: LocalizedStringResource
-  let current: String?
-  let proposed: String?
-
-  var body: some View {
-    GridRow {
-      Text(title)
-        .font(.caption)
-        .foregroundStyle(.secondary)
-      TagValueText(value: current)
-      TagValueText(value: proposed)
-    }
-  }
-}
-
-private struct TagValueText: View {
-  let value: String?
-
-  var body: some View {
-    let trimmedValue = value?.trimmingCharacters(in: .whitespacesAndNewlines)
-    let displayValue =
-      if let trimmedValue, !trimmedValue.isEmpty {
-        trimmedValue
-      } else {
-        "None"
-      }
-    Text(displayValue)
-      .font(.caption)
-      .foregroundStyle(displayValue == "None" ? .tertiary : .secondary)
-      .textSelection(.enabled)
-  }
-}
-
-private struct CurrentMetadataStatus: View {
-  let state: AudioMetadataLoadState
-
-  var body: some View {
-    switch state {
-    case .notLoaded:
-      EmptyView()
-    case .loading:
-      Label("Reading current tags", systemImage: "hourglass")
-        .font(.caption)
-        .foregroundStyle(.secondary)
-    case let .failed(message):
-      Label(message, systemImage: "exclamationmark.triangle")
-        .font(.caption)
-        .foregroundStyle(.orange)
-    case let .loaded(tags):
-      HStack(spacing: 10) {
-        Label(
-          tags.hasAudioStream ? "Audio stream" : "No audio stream",
-          systemImage: tags.hasAudioStream ? "waveform" : "waveform.slash"
-        )
-        Label(
-          tags.hasEmbeddedArtwork ? "Artwork" : "No artwork",
-          systemImage: tags.hasEmbeddedArtwork ? "photo" : "photo.badge.exclamationmark"
-        )
-      }
-      .font(.caption)
-      .foregroundStyle(.secondary)
-    }
-  }
-}
-
-private struct MetadataRefreshID: Equatable {
-  var root: URL
-  var fileIDs: [ScannedAudioFile.ID]
-  var toolStatuses: [ToolStatus]
-  var hasResolvedToolStatuses: Bool
-
-  init(
-    folder: ScannedShowFolder,
-    toolStatuses: [ToolStatus],
-    hasResolvedToolStatuses: Bool
-  ) {
-    root = folder.root
-    fileIDs = folder.audioFiles.map(\.id)
-    self.toolStatuses = toolStatuses
-    self.hasResolvedToolStatuses = hasResolvedToolStatuses
-  }
-}
-
-private struct RunHistorySection: View {
-  @Fetch(RunHistoryRequest())
-  private var runHistory = RunHistoryRequest.Value()
-
-  var body: some View {
-    ScanSection(
-      title: "Run History",
-      systemImage: "clock.arrow.circlepath",
-      count: runHistory.entries.count
-    ) {
-      if runHistory.entries.isEmpty {
-        EmptyScanSectionRow(title: "No runs recorded yet")
-      } else {
-        LazyVStack(alignment: .leading, spacing: 0) {
-          ForEach(runHistory.entries) { entry in
-            RunHistoryEntryRow(entry: entry)
-          }
-        }
-      }
-    }
-  }
-}
-
-private struct RunHistoryEntryRow: View {
-  let entry: RunHistoryEntry
-
-  @State private var isExpanded = false
-
-  var body: some View {
-    DisclosureGroup(isExpanded: $isExpanded) {
-      VStack(alignment: .leading, spacing: 10) {
-        RunHistoryCommand(command: entry.run.command)
-        if entry.fileOutcomes.isEmpty {
-          EmptyScanSectionRow(title: "No file outcomes")
-        } else {
-          LazyVStack(alignment: .leading, spacing: 8) {
-            ForEach(entry.fileOutcomes) { outcome in
-              RunFileOutcomeRow(outcome: outcome)
-            }
-          }
-        }
-      }
-      .padding(.top, 8)
-    } label: {
-      RunHistoryEntryLabel(entry: entry)
-    }
-    .padding(.vertical, 8)
-  }
-}
-
-private struct RunHistoryEntryLabel: View {
-  let entry: RunHistoryEntry
-
-  var body: some View {
-    HStack(alignment: .firstTextBaseline, spacing: 12) {
-      Label(entry.run.kind.displayName, systemImage: "terminal")
-        .font(.callout.weight(.semibold))
-      Text(entry.run.startedAt, format: .dateTime.month().day().hour().minute())
-        .foregroundStyle(.secondary)
-      Text(entry.run.exitSummary.isEmpty ? "open" : entry.run.exitSummary)
-        .foregroundStyle(entry.run.exitSummary == "ok" ? .green : .secondary)
-      Spacer()
-      Text(entry.fileOutcomes.count, format: .number)
-        .font(.caption.monospacedDigit())
-        .foregroundStyle(.secondary)
-    }
-  }
-}
-
-private struct RunHistoryCommand: View {
-  let command: String
-
-  var body: some View {
-    Text(command)
-      .font(.caption.monospaced())
-      .foregroundStyle(.secondary)
-      .textSelection(.enabled)
-      .lineLimit(8)
-  }
-}
-
-private struct RunFileOutcomeRow: View {
-  let outcome: RunFileOutcome
-
-  var body: some View {
-    HStack(alignment: .firstTextBaseline, spacing: 10) {
-      Label(outcome.status.displayName, systemImage: systemImage)
-        .foregroundStyle(statusColor)
-        .frame(width: 88, alignment: .leading)
-      VStack(alignment: .leading, spacing: 3) {
-        Text(outcome.sourcePath)
-          .font(.caption.monospaced())
-          .textSelection(.enabled)
-        if let producedPath = outcome.producedPath {
-          Text(producedPath)
-            .font(.caption.monospaced())
-            .foregroundStyle(.secondary)
-            .textSelection(.enabled)
-        }
-        if !outcome.note.isEmpty {
-          Text(outcome.note)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-        }
-      }
-    }
-  }
-
-  private var systemImage: String {
-    switch outcome.status {
-    case .read:
-      "checkmark.circle"
-    case .created:
-      "plus.circle"
-    case .skipped:
-      "minus.circle"
-    case .failed:
-      "exclamationmark.triangle"
-    }
-  }
-
-  private var statusColor: Color {
-    switch outcome.status {
-    case .read, .created:
-      .green
-    case .skipped:
-      .secondary
-    case .failed:
-      .red
-    }
-  }
-}
-
-private struct AlbumTitleSection: View {
-  let metadata: ShowMetadata?
-
-  var body: some View {
-    ScanSection(
-      title: "Album Title",
-      systemImage: "record.circle"
-    ) {
-      Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 10) {
-        GridRow {
-          Text("Album")
-            .foregroundStyle(.secondary)
-          Text(metadata?.albumTitle ?? "Parse a setlist to compute the album title.")
-            .textSelection(.enabled)
-        }
-
-        GridRow {
-          Text("Sort Album")
-            .foregroundStyle(.secondary)
-          Text(metadata?.sortAlbum ?? "Parse a setlist to compute the sort album.")
-            .foregroundStyle(metadata == nil ? .secondary : .primary)
-            .textSelection(.enabled)
-        }
-      }
-      .padding(.vertical, 8)
-    }
-  }
-}
-
-private struct SetlistInputSection: View {
-  @Binding var setlistInput: String
-  @Binding var draft: SetlistDraft?
-  let errorMessage: String?
-  let setlistCandidates: [URL]
-  let root: URL
-  let parse: () -> Void
-  let loadCandidate: (URL) -> Void
-  let openSetlistFile: () -> Void
-  let openNormalizer: () -> Void
-
-  var body: some View {
-    ScanSection(
-      title: "Parsed Setlist",
-      systemImage: "text.badge.checkmark",
-      count: draft?.tracks.count ?? 0
-    ) {
-      VStack(alignment: .leading, spacing: 14) {
-        SetlistTextInput(
-          text: $setlistInput,
-          parse: parse,
-          openSetlistFile: openSetlistFile,
-          openNormalizer: openNormalizer
-        )
-        if !setlistCandidates.isEmpty {
-          DetectedSetlistButtons(
-            urls: setlistCandidates,
-            root: root,
-            load: loadCandidate
-          )
-        }
-        if let errorMessage {
-          ScanErrorBanner(message: errorMessage)
-        }
-        if draft != nil {
-          // Bind through a default rather than `Binding($draft)`: SwiftUI updates a
-          // surviving child's binding *before* re-running this body to drop it, so a
-          // force-unwrapping binding traps the instant `draft` goes nil (e.g. Done
-          // clears the show while the Setlist tab is open). Yielding an empty draft on
-          // nil is read-only churn the removal pass immediately discards.
-          SetlistDraftEditor(draft: Binding(
-            get: { draft ?? SetlistDraft() },
-            set: { draft = $0 }
-          ))
-        } else {
-          EmptyScanSectionRow(title: "No parsed setlist yet")
-        }
-      }
-      .padding(.vertical, 8)
-    }
-  }
-}
-
-private struct SetlistTextInput: View {
-  @Binding var text: String
-  let parse: () -> Void
-  let openSetlistFile: () -> Void
-  let openNormalizer: () -> Void
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      TextEditor(text: $text)
-        .font(.body.monospaced())
-        .frame(minHeight: 150)
-        .overlay {
-          RoundedRectangle(cornerRadius: 6)
-            .stroke(Color(nsColor: .separatorColor))
-        }
-      HStack(spacing: 8) {
-        Button(action: openSetlistFile) {
-          Label("Load .txt", systemImage: "doc.badge.plus")
-        }
-        Button(action: parse) {
-          Label("Parse Setlist", systemImage: "text.magnifyingglass")
-        }
-        .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        .help(
-          "Deterministic — reads an already-formatted setlist (ARTIST:/ALBUM: tags, “NN. Title” lines). No AI; raw notes come out as garbage."
-        )
-
-        Spacer(minLength: 12)
-
-        Button(action: openNormalizer) {
-          Label("Normalize Raw Notes…", systemImage: "wand.and.stars")
-        }
-        .buttonStyle(.borderedProminent)
-        .help(
-          "AI — turns messy raw trading notes into a structured setlist, with a preview before anything is saved."
-        )
-      }
-      // The cue the two buttons lacked: which one is the model, and when to use it.
-      Text(
-        "Pasting **raw trading notes**? Use **Normalize Raw Notes** — it runs them through AI. **Parse Setlist** only reads a setlist that’s already formatted."
-      )
-      .font(.caption)
-      .foregroundStyle(.secondary)
-    }
-  }
-}
-
-private struct DetectedSetlistButtons: View {
-  let urls: [URL]
-  let root: URL
-  let load: (URL) -> Void
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Text("Detected text files")
-        .font(.subheadline.weight(.semibold))
-      ScrollView(.horizontal) {
-        HStack(spacing: 8) {
-          ForEach(urls, id: \.self) { url in
-            Button {
-              load(url)
-            } label: {
-              Label(url.relativePath(from: root), systemImage: "text.page")
-            }
-          }
-        }
-      }
-    }
-  }
-}
-
-private struct SetlistDraftEditor: View {
-  @Binding var draft: SetlistDraft
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 16) {
-      SetlistTagsEditor(tags: $draft.tags)
-      VStack(alignment: .leading, spacing: 8) {
-        Text("Tracks")
-          .font(.subheadline.weight(.semibold))
-        if draft.tracks.isEmpty {
-          EmptyScanSectionRow(title: "No tracks parsed")
-        } else {
-          LazyVStack(alignment: .leading, spacing: 8) {
-            ForEach($draft.tracks) { $track in
-              SetlistTrackEditRow(track: $track)
-            }
-          }
-        }
-      }
-    }
-  }
-}
-
-private struct SetlistTagsEditor: View {
-  @Binding var tags: ShowTags
-
-  var body: some View {
-    Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 10) {
-      EditableTagRow(title: "Artist", text: $tags.artist.text)
-      EditableAlbumTagRow(tags: $tags)
-      EditableTagRow(title: "Album Artist", text: $tags.albumArtist.text)
-      EditableTagRow(title: "Date", text: $tags.date.text)
-      EditableTagRow(title: "Venue", text: $tags.venue.text)
-      EditableTagRow(title: "Location", text: $tags.location.text)
-    }
-  }
-}
-
-private struct EditableAlbumTagRow: View {
-  @Binding var tags: ShowTags
-  @FocusState private var isFocused: Bool
-
-  var body: some View {
-    GridRow {
-      Text("Album")
-        .foregroundStyle(.secondary)
-      TextField(text: $tags.album.text, prompt: Text("Unknown")) {
-        Text("Album")
-      }
-      .textFieldStyle(.roundedBorder)
-      .frame(maxWidth: 520)
-      .focused($isFocused)
-      .onSubmit(fillFieldsFromAlbum)
-      .onChange(of: isFocused) { _, focused in
-        if !focused {
-          fillFieldsFromAlbum()
-        }
-      }
-    }
-  }
-
-  private func fillFieldsFromAlbum() {
-    tags = tags.fillingFieldsFromAlbum()
-  }
-}
-
-private struct EditableTagRow: View {
-  let title: LocalizedStringResource
-  @Binding var text: String
-
-  var body: some View {
-    GridRow {
-      Text(title)
-        .foregroundStyle(.secondary)
-      TextField(text: $text, prompt: Text("Unknown")) {
-        Text(title)
-      }
-      .textFieldStyle(.roundedBorder)
-      .frame(maxWidth: 520)
-    }
-  }
-}
-
-private struct SetlistTrackEditRow: View {
-  @Binding var track: SetlistTrack
-
-  var body: some View {
-    TextField("Track title", text: $track.title)
-      .textFieldStyle(.roundedBorder)
-  }
-}
-
-// MARK: - Shell (M6 S1): fixed header + completion pill + pipeline strip + tab bar
-
-/// The four activity tabs the scanned-show body scrolls between. The pipeline strip's
-/// cards select these; the selection itself is view-local `@State`.
-private enum ActivityTab: String, CaseIterable, Identifiable {
-  case setlist = "Setlist"
-  case plan = "Plan"
-  case output = "Output"
-  case history = "History"
-
-  var id: Self { self }
-}
-
-private struct ShowHeader: View {
-  let root: URL
-  let sourceLabels: [SourceLabel]
-  @Binding var selectedSourceLabelID: SourceLabel.ID?
-  let openFolder: () -> Void
-  let done: () -> Void
-
-  var body: some View {
-    HStack(alignment: .firstTextBaseline) {
-      VStack(alignment: .leading, spacing: 6) {
-        Text(root.lastPathComponent)
-          .font(.title2.weight(.semibold))
-        Text(root.path(percentEncoded: false))
-          .font(.callout)
-          .foregroundStyle(.secondary)
-          .lineLimit(2)
-          .textSelection(.enabled)
-      }
-      Spacer(minLength: 24)
-      HStack(spacing: 6) {
-        Text("Source")
-          .font(.callout)
-          .foregroundStyle(.secondary)
-        Picker("Source", selection: $selectedSourceLabelID) {
-          Text("unknown").tag(SourceLabel.ID?.none)
-          ForEach(sourceLabels) { sourceLabel in
-            Text(sourceLabel.token).tag(SourceLabel.ID?.some(sourceLabel.id))
-          }
-        }
-        .labelsHidden()
-        .frame(maxWidth: 180)
-        .help("Source label for this show. Manage the vocabulary in Settings.")
-      }
-      Button(action: openFolder) {
-        Label("Open Show Folder", systemImage: "folder")
-      }
-      Button(action: done) {
-        Label("Done", systemImage: "checkmark.circle")
-      }
-      .help("Clear this show and return to the empty state.")
-    }
-  }
-}
-
-/// Terminal-state summary — only shown once every produced file resolves in the library.
-private struct CompletionPill: View {
-  let resolution: LibraryResolutionResult
-
-  var body: some View {
-    Label(
-      "Imported · resolved \(resolution.resolvedCount)/\(resolution.trackResolutions.count)",
-      systemImage: "checkmark.seal.fill"
-    )
-    .font(.callout.weight(.medium))
-    .foregroundStyle(.green)
-    .padding(.horizontal, 12)
-    .padding(.vertical, 6)
-    .background(Capsule().fill(Color.green.opacity(0.12)))
-  }
-}
-
-/// Terminal-only action to delete the derived `Working/`/`Output/` folders. Shown beside
-/// the completion pill (so it can't fire before the show resolves in Music) and swapped
-/// for a done confirmation once the folders are gone.
-private struct CleanUpFilesButton: View {
-  let didCleanUp: Bool
-  let cleanUp: () -> Void
-
-  @State private var isConfirming = false
-
-  var body: some View {
-    if didCleanUp {
-      Label("Files cleaned up", systemImage: "checkmark.circle")
-        .font(.callout)
-        .foregroundStyle(.secondary)
-    } else {
-      Button(role: .destructive) {
-        isConfirming = true
-      } label: {
-        Label("Clean Up Files", systemImage: "trash")
-      }
-      .help("Delete the Working and Output folders. The originals and imported Music tracks are kept.")
-      .confirmationDialog(
-        "Delete the Working and Output folders?",
-        isPresented: $isConfirming
-      ) {
-        Button("Delete Folders", role: .destructive, action: cleanUp)
-        Button("Cancel", role: .cancel) {}
-      } message: {
-        Text("Removes this show's Working and Output folders. The original files and the imported Music tracks are left untouched.")
-      }
-    }
-  }
-}
-
-/// Four status cards rolling up the five run states; tapping a card selects its tab.
-private struct PipelineStrip: View {
-  let stage: LiveShowModel.PipelineStage
-  @Binding var selection: ActivityTab
-
-  var body: some View {
-    HStack(spacing: 10) {
-      // Files is always reached here — we only render this strip for a scanned folder.
-      card("Files", systemImage: "waveform", tab: .setlist, reached: true)
-      card("Setlist", systemImage: "text.badge.checkmark", tab: .setlist, reached: stage >= .planned)
-      card("Plan", systemImage: "list.bullet.rectangle", tab: .plan, reached: stage >= .verified)
-      card("Music", systemImage: "music.note", tab: .output, reached: stage >= .resolved)
-    }
-  }
-
-  private func card(
-    _ title: LocalizedStringResource,
-    systemImage: String,
-    tab: ActivityTab,
-    reached: Bool
-  ) -> some View {
-    Button {
-      selection = tab
-    } label: {
-      HStack(spacing: 8) {
-        Image(systemName: reached ? "checkmark.circle.fill" : "circle")
-          .foregroundStyle(reached ? .green : .secondary)
-        Label(title, systemImage: systemImage)
-          .labelStyle(.titleOnly)
-          .font(.callout.weight(selection == tab ? .semibold : .regular))
-        Spacer(minLength: 0)
-      }
-      .padding(.horizontal, 12)
-      .padding(.vertical, 8)
-      .frame(maxWidth: .infinity)
-      .background(
-        RoundedRectangle(cornerRadius: 8)
-          .fill(selection == tab ? Color.accentColor.opacity(0.12) : Color.secondary.opacity(0.06))
-      )
-      .overlay(
-        RoundedRectangle(cornerRadius: 8)
-          .strokeBorder(selection == tab ? Color.accentColor.opacity(0.5) : .clear)
-      )
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-  }
-}
-
-private struct ActivityTabBar: View {
-  @Binding var selection: ActivityTab
-
-  var body: some View {
-    Picker("Activity", selection: $selection) {
-      ForEach(ActivityTab.allCases) { tab in
-        Text(tab.rawValue).tag(tab)
-      }
-    }
-    .pickerStyle(.segmented)
-    .labelsHidden()
-  }
-}
-
-/// The per-step run walls, relocated out of the Plan tab (M6 S2): the five `*RunStatus`
-/// views plus the file-operation preview. Renders nothing until a run has started, and
-/// collapses into a disclosure once the show is complete so the terminal state is quiet.
-private struct OutputTab: View {
-  let showPlan: ShowPlan?
-  let root: URL
-  let coverURL: URL?
-  let applyState: ApplyRunState
-  let conversionState: ConversionRunState
-  let verificationState: VerificationRunState
-  let libraryImportState: LibraryImportState
-  let libraryReadState: LibraryReadState
-  let isShowComplete: Bool
-  let revealWorkingDirectory: () -> Void
-  let revealOutputDirectory: () -> Void
-
-  /// User override for the collapse state; `nil` follows the default (expanded while
-  /// running, collapsed once the show is complete).
-  @State private var isExpandedOverride: Bool?
-
-  var body: some View {
-    if let showPlan, hasRunOutput {
-      let applyPlan = ApplyPlan(showPlan: showPlan, showRoot: root, coverURL: coverURL)
-      let conversionPlan = ConversionPlan(applyPlan: applyPlan)
-      ScanSection(
-        title: "Run Output",
-        systemImage: "waveform.badge.magnifyingglass"
-      ) {
-        DisclosureGroup(isExpanded: expansion) {
-          VStack(alignment: .leading, spacing: 12) {
-            ApplyRunStatus(state: applyState, revealWorkingDirectory: revealWorkingDirectory)
-            ConversionRunStatus(
-              state: conversionState,
-              plan: conversionPlan,
-              revealOutputDirectory: revealOutputDirectory
-            )
-            VerificationRunStatus(state: verificationState, root: root)
-            LibraryImportStatus(state: libraryImportState, root: root)
-            LibraryReadStatus(state: libraryReadState, root: root)
-            Divider()
-            ApplyOperationsPreview(applyPlan: applyPlan, root: root)
-          }
-          .padding(.top, 8)
-        } label: {
-          Label(
-            isShowComplete ? "Run details (complete)" : "Run details",
-            systemImage: isShowComplete ? "checkmark.seal" : "waveform"
-          )
-          .font(.callout.weight(.medium))
-          .foregroundStyle(isShowComplete ? .green : .primary)
-        }
-        .padding(.vertical, 8)
-      }
-    } else {
-      ContentUnavailableView {
-        Label("Run Output", systemImage: "waveform.badge.magnifyingglass")
-      } description: {
-        Text("Apply and convert a plan to produce run output.")
-      }
-    }
-  }
-
-  /// Run output exists once any of the five run states has left `.idle`.
-  private var hasRunOutput: Bool {
-    applyState != .idle
-      || conversionState != .idle
-      || verificationState != .idle
-      || libraryImportState != .idle
-      || libraryReadState != .idle
-  }
-
-  private var expansion: Binding<Bool> {
-    Binding(
-      get: { isExpandedOverride ?? !isShowComplete },
-      set: { isExpandedOverride = $0 }
-    )
-  }
-}
-
-private struct ScanErrorBanner: View {
-  let message: String
-
-  var body: some View {
-    Label(message, systemImage: "exclamationmark.triangle")
-      .foregroundStyle(.red)
-      .font(.callout)
-  }
-}
-
-private struct ScanSection<Content: View>: View {
-  let title: LocalizedStringResource
-  let systemImage: String
-  var count: Int?
-  @ViewBuilder var content: Content
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack(spacing: 8) {
-        Label(title, systemImage: systemImage)
-          .font(.headline)
-        if let count {
-          Text(count, format: .number)
-            .font(.subheadline.monospacedDigit())
-            .foregroundStyle(.secondary)
-        }
-      }
-      VStack(alignment: .leading, spacing: 0) {
-        content
-      }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .overlay(alignment: .bottom) {
-        Divider()
-      }
-    }
-  }
-}
-
-private struct ScannedAudioFileRow: View {
-  let file: ScannedAudioFile
-  let root: URL
-
-  var body: some View {
-    HStack(alignment: .firstTextBaseline, spacing: 12) {
-      Image(systemName: "music.note")
-        .foregroundStyle(.secondary)
-        .frame(width: 18)
-      VStack(alignment: .leading, spacing: 3) {
-        Text(file.url.lastPathComponent)
-          .lineLimit(1)
-        Text(file.url.relativePath(from: root))
-          .foregroundStyle(.secondary)
-          .font(.caption)
-          .lineLimit(1)
-      }
-      Spacer()
-      Text(file.format.rawValue.uppercased())
-        .font(.caption.monospaced())
-        .foregroundStyle(.secondary)
-    }
-    .padding(.vertical, 8)
-  }
-}
-
-private struct CandidateList: View {
-  let urls: [URL]
-  let root: URL
-
-  var body: some View {
-    if urls.isEmpty {
-      EmptyScanSectionRow(title: "None detected")
-    } else {
-      LazyVStack(alignment: .leading, spacing: 0) {
-        ForEach(urls, id: \.self) { url in
-          CandidateRow(url: url, root: root)
-        }
-      }
-    }
-  }
-}
-
-private struct CandidateRow: View {
-  let url: URL
-  let root: URL
-
-  var body: some View {
-    HStack(alignment: .firstTextBaseline, spacing: 12) {
-      Image(systemName: "doc")
-        .foregroundStyle(.secondary)
-        .frame(width: 18)
-      VStack(alignment: .leading, spacing: 3) {
-        Text(url.lastPathComponent)
-        Text(url.relativePath(from: root))
-          .foregroundStyle(.secondary)
-          .font(.caption)
-      }
-    }
-    .padding(.vertical, 8)
-  }
-}
-
-private struct EmptyScanSectionRow: View {
-  let title: LocalizedStringResource
-
-  var body: some View {
-    Text(title)
-      .foregroundStyle(.secondary)
-      .padding(.vertical, 8)
-  }
-}
-
-private extension URL {
-  func relativePath(from root: URL) -> String {
-    let rootPath = root.standardizedFileURL.path(percentEncoded: false)
-    let filePath = standardizedFileURL.path(percentEncoded: false)
-    guard filePath.hasPrefix(rootPath) else {
-      return lastPathComponent
-    }
-    let relativePath = filePath.dropFirst(rootPath.count)
-    return String(relativePath.hasPrefix("/") ? relativePath.dropFirst() : relativePath)
-  }
-}
-
-#Preview {
-  let _ = prepareDependencies {
-    try! $0.bootstrapDatabase()
-  }
-  LiveShowsView(model: LiveShowModel())
 }

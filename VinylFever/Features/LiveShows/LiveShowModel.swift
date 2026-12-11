@@ -16,6 +16,7 @@ final class LiveShowModel {
   @ObservationIgnored @Dependency(\.scriptClient) private var scriptClient
   @ObservationIgnored @Dependency(\.runLogClient) private var runLogClient
   @ObservationIgnored @Dependency(\.musicAppClient) private var musicAppClient
+  @ObservationIgnored @Dependency(\.liveShowExecutorClient) private var executors
   @ObservationIgnored @Dependency(\.defaultDatabase) private var database
   @ObservationIgnored @Dependency(\.uuid) private var uuid
   @ObservationIgnored @Dependency(\.setlistNormalizer) private var setlistNormalizer
@@ -28,7 +29,13 @@ final class LiveShowModel {
   var setlistOrigin: SetlistOrigin = .filenames
   var setlistDraft: SetlistDraft? {
     didSet {
+      if oldValue != setlistDraft, !isRunActive { invalidateRunForPlanChange() }
       if !isLoadingSetlistDraft { scheduleSetlistAutosave() }
+    }
+  }
+  var selectedCoverURL: URL? {
+    didSet {
+      if oldValue != selectedCoverURL, !isRunActive { invalidateRunForPlanChange() }
     }
   }
   var setlistErrorMessage: String?
@@ -48,6 +55,8 @@ final class LiveShowModel {
   var hasResolvedToolStatuses = false
   var toolStatusErrorMessage: String?
   var runLogErrorMessage: String?
+  var runGoal: RunGoal = .music
+  var importConfirmationMessage = ""
 
   @ObservationIgnored private var setlistAutosaveTask: Task<Void, Never>?
   @ObservationIgnored private var isLoadingSetlistDraft = false
@@ -70,7 +79,51 @@ final class LiveShowModel {
     if conversionState.isRunning { return .converting }
     if applyState.isRunning { return .applying }
     if case .completed = libraryImportState { return .imported }
+    if hasVerifiedFiles { return .filesReady }
     return .review
+  }
+
+  var currentShowPlan: ShowPlan? {
+    guard let scannedShowFolder, let setlistDraft else { return nil }
+    let selectedSourceLabel = selectedSourceLabelID.flatMap { id in
+      (try? database.read { db in try SourceLabel.find(id).fetchOne(db) }) ?? nil
+    }
+    let metadata = ShowMetadata(tags: setlistDraft.tags, source: selectedSourceLabel)
+    return ShowPlan(folder: scannedShowFolder, setlist: setlistDraft, metadata: metadata)
+  }
+
+  var hasVerifiedFiles: Bool {
+    guard let plan = currentShowPlan, let root = scannedShowFolder?.root else { return false }
+    let applyPlan = ApplyPlan(showPlan: plan, showRoot: root, coverURL: selectedCoverURL)
+    return hasSuccessfulApply(for: applyPlan)
+      && hasSuccessfulFileVerify(for: ConversionPlan(applyPlan: applyPlan))
+  }
+
+  var statusTitle: String {
+    switch phase {
+    case .noShow: return ""
+    case .reading: return "Reading setlist with AI…"
+    case .review:
+      let files = scannedShowFolder?.audioFiles.count ?? 0
+      let issues = currentShowPlan?.issues.filter(\.isBlocking).count ?? 0
+      let missingTools = missingRequiredTools(for: currentShowPlan).count
+      let problems = issues + missingTools
+      return problems == 0 ? "Ready · \(files) tracks" : "\(problems) problems · \(files) files"
+    case .applying: return "Building files…"
+    case .converting: return "Converting…"
+    case .verifying: return "Verifying…"
+    case .importing: return "Adding to Music…"
+    case .readingMusic: return "Checking Music…"
+    case let .stopped(step): return "Stopped at \(step.title)"
+    case .filesReady: return "Files ready · \(currentShowPlan?.tracks.count ?? 0) tracks"
+    case .imported: return "Imported · ready to check Music"
+    case .inMusicPartial:
+      let resolution = completedLibraryResolution
+      return "In Music · \(resolution?.resolvedCount ?? 0) of \(resolution?.trackResolutions.count ?? 0)"
+    case .inMusic:
+      let count = completedLibraryResolution?.trackResolutions.count ?? 0
+      return "In Music · \(count) of \(count)"
+    }
   }
 
   /// The earliest step that failed, finished unsuccessfully, or was refused Music
@@ -116,12 +169,15 @@ final class LiveShowModel {
       if let issue = plan.issues.first(where: \.isBlocking) {
         return LiveShowPrimaryAction(title: "Import to Music", enabled: false, reason: issue.message)
       }
-      guard hasRequiredApplyTools(for: plan) else {
-        return LiveShowPrimaryAction(title: "Import to Music", enabled: false, reason: "Required audio tools are missing.")
+      let missingTools = missingRequiredTools(for: plan)
+      guard missingTools.isEmpty else {
+        return LiveShowPrimaryAction(title: "Import to Music", enabled: false, reason: "Missing required tools: \(missingTools.map(\.displayName).joined(separator: ", ")).")
       }
       return LiveShowPrimaryAction(title: "Import to Music…", enabled: true)
     case .applying, .converting, .verifying, .importing, .readingMusic:
       return LiveShowPrimaryAction(title: "Import to Music", enabled: false, reason: "A step is already running.")
+    case .filesReady:
+      return LiveShowPrimaryAction(title: "Import to Music…", enabled: true)
     case .stopped:
       return LiveShowPrimaryAction(title: "Try Again", enabled: true)
     case .imported, .inMusicPartial:
@@ -131,22 +187,72 @@ final class LiveShowModel {
     }
   }
 
-  private var currentShowPlan: ShowPlan? {
-    guard let scannedShowFolder, let setlistDraft else { return nil }
-    let selectedSourceLabel = selectedSourceLabelID.flatMap { id in
-      (try? database.read { db in try SourceLabel.find(id).fetchOne(db) }) ?? nil
+  var buildFilesAction: LiveShowPrimaryAction {
+    let allowedPhase = phase == .review || phase == .filesReady
+    let blockers = currentShowPlan?.issues.filter(\.isBlocking) ?? []
+    let missingTools = missingRequiredTools(for: currentShowPlan)
+    guard allowedPhase, blockers.isEmpty, missingTools.isEmpty else {
+      let reason = blockers.first?.message
+        ?? (missingTools.isEmpty ? "Build Files Only is unavailable while a run is active." : "Missing required tools: \(missingTools.map(\.displayName).joined(separator: ", ")).")
+      return LiveShowPrimaryAction(title: "Build Files Only…", enabled: false, reason: reason)
     }
-    let metadata = ShowMetadata(tags: setlistDraft.tags, source: selectedSourceLabel)
-    return ShowPlan(folder: scannedShowFolder, setlist: setlistDraft, metadata: metadata)
+    return LiveShowPrimaryAction(title: "Build Files Only…", enabled: true)
+  }
+
+  enum RunGoal { case filesOnly, music }
+  enum StepState { case notStarted, running, succeeded, failed }
+
+  func stepState(_ step: LiveShowStep) -> StepState {
+    switch step {
+    case .build:
+      switch applyState {
+      case .idle: .notStarted
+      case .running: .running
+      case .failed: .failed
+      case let .completed(result): result.didSucceed ? .succeeded : .failed
+      }
+    case .convert:
+      switch conversionState {
+      case .idle: .notStarted
+      case .running: .running
+      case .skipped: .succeeded
+      case .failed: .failed
+      case let .completed(result): result.didSucceed ? .succeeded : .failed
+      }
+    case .verify:
+      switch verificationState {
+      case .idle: .notStarted
+      case .running: .running
+      case .failed: .failed
+      case let .completed(result): result.didVerify ? .succeeded : .failed
+      }
+    case .addToMusic:
+      switch libraryImportState {
+      case .idle: .notStarted
+      case .requestingPermission, .running: .running
+      case .failed, .permission: .failed
+      case let .completed(result): result.didSucceed ? .succeeded : .failed
+      }
+    case .confirmInMusic:
+      switch libraryReadState {
+      case .idle: .notStarted
+      case .requestingPermission, .running: .running
+      case .failed, .permission: .failed
+      case let .completed(result): result.didResolveAll ? .succeeded : .failed
+      }
+    }
   }
 
   func scanShowFolder(at url: URL) async {
     didCleanUpProducedFolders = false
+    runGoal = .music
+    importConfirmationMessage = ""
     do {
       scannedShowFolder = try fileSystemClient.scanShowFolder(root: url)
       setlistDraft = nil
       setlistOrigin = .filenames
       selectedSourceLabelID = nil
+      selectedCoverURL = scannedShowFolder?.coverCandidates.first
       setlistInput = ""
       setlistNormalizationState = .idle
       currentMetadataByFileID = [:]
@@ -160,6 +266,7 @@ final class LiveShowModel {
       await readSetlistOnOpen()
     } catch {
       scannedShowFolder = nil
+      selectedCoverURL = nil
       currentMetadataByFileID = [:]
       applyState = .idle
       conversionState = .idle
@@ -203,7 +310,7 @@ final class LiveShowModel {
   }
 
   /// Terminal state: the produced files are all resolved back in the Music library.
-  var isShowComplete: Bool { pipelineStage == .resolved }
+  var isShowComplete: Bool { phase == .inMusic }
 
   /// Whether any live-show pipeline step is mid-run. Drives the sidebar spinner so the
   /// slower steps (Import into Music, Read Music) show activity even when the user has
@@ -235,6 +342,18 @@ final class LiveShowModel {
     libraryReadState = .idle
     lastSuccessfulApplyPlan = nil
     didCleanUpProducedFolders = false
+    runGoal = .music
+  }
+
+  private func invalidateRunForPlanChange() {
+    applyState = .idle
+    conversionState = .idle
+    verificationState = .idle
+    libraryImportState = .idle
+    libraryReadState = .idle
+    lastSuccessfulApplyPlan = nil
+    didCleanUpProducedFolders = false
+    runGoal = .music
   }
 
   /// Terminal "Done": drop the scanned show so `LiveShowsView` falls back to its empty
@@ -245,6 +364,7 @@ final class LiveShowModel {
     scanErrorMessage = nil
     setlistInput = ""
     setlistDraft = nil
+    selectedCoverURL = nil
     setlistOrigin = .filenames
     setlistErrorMessage = nil
     currentMetadataByFileID = [:]
@@ -497,6 +617,16 @@ final class LiveShowModel {
     }
   }
 
+  func missingRequiredTools(for plan: ShowPlan?) -> [AudioTool] {
+    guard let plan else { return [] }
+    let applyPlan = ApplyPlan(showPlan: plan, showRoot: scannedShowFolder?.root ?? URL(fileURLWithPath: "/"), coverURL: selectedCoverURL)
+    let requiredApplyTools = applyPlan.requiredTools
+    let requiredConversionTools = ConversionPlan(applyPlan: applyPlan).requiredTools
+    let requiredTools = requiredApplyTools.union(requiredConversionTools)
+    let missingTools = requiredTools.filter { toolStatus(for: $0).resolvedPath == nil }
+    return missingTools.sorted { $0.rawValue < $1.rawValue }
+  }
+
   func hasSuccessfulApply(for applyPlan: ApplyPlan) -> Bool {
     guard case let .completed(result) = applyState, result.didSucceed else {
       return false
@@ -523,10 +653,7 @@ final class LiveShowModel {
     lastSuccessfulApplyPlan = nil
 
     do {
-      let result = try await ApplyExecutor().apply(
-        applyPlan,
-        toolPaths: AudioToolPaths(statuses: toolStatuses)
-      )
+      let result = try await executors.apply(applyPlan, AudioToolPaths(statuses: toolStatuses))
       applyState = .completed(result)
       lastSuccessfulApplyPlan = result.didSucceed ? applyPlan : nil
       runLogErrorMessage = nil
@@ -562,7 +689,7 @@ final class LiveShowModel {
     libraryReadState = .idle
     conversionState = .running(conversionPlan)
     do {
-      let result = try await ConversionExecutor().convert(conversionPlan, toolPaths: toolPaths)
+      let result = try await executors.convert(conversionPlan, toolPaths)
       conversionState = .completed(result)
       runLogErrorMessage = nil
       guard result.didSucceed else {
@@ -587,7 +714,7 @@ final class LiveShowModel {
 
     verificationState = .running(conversionPlan)
     do {
-      let result = try await VerificationExecutor().verify(conversionPlan, toolPaths: toolPaths)
+      let result = try await executors.verify(conversionPlan, toolPaths)
       verificationState = .completed(result)
       runLogErrorMessage = nil
     } catch is CancellationError {
@@ -601,6 +728,9 @@ final class LiveShowModel {
   }
 
   func hasSuccessfulFileVerify(for plan: ConversionPlan) -> Bool {
+    guard let showPlan = currentShowPlan, let root = scannedShowFolder?.root else { return false }
+    let currentApplyPlan = ApplyPlan(showPlan: showPlan, showRoot: root, coverURL: selectedCoverURL)
+    guard plan.showRoot == root, hasSuccessfulApply(for: currentApplyPlan) else { return false }
     guard case let .completed(result) = verificationState, result.didVerify else {
       return false
     }
@@ -624,8 +754,8 @@ final class LiveShowModel {
     libraryImportState = .running(plan)
     libraryReadState = .idle
     do {
-      let watchFolder = try resolvedMusicWatchFolder()
-      let result = try await LibraryImportExecutor().importToLibrary(plan, watchFolder: watchFolder)
+      let watchFolder = try executors.musicWatchFolder()
+      let result = try await executors.importToLibrary(plan, watchFolder)
       libraryImportState = .completed(result)
       runLogErrorMessage = nil
     } catch is CancellationError {
@@ -651,9 +781,7 @@ final class LiveShowModel {
 
     libraryReadState = .running(plan)
     do {
-      let libraryTracks = try await musicAppClient.readAlbumTracks(
-        MusicAlbumReadRequest(albumTitle: plan.albumTitle)
-      )
+      let libraryTracks = try await executors.readMusicLibrary(MusicAlbumReadRequest(albumTitle: plan.albumTitle))
       libraryReadState = .completed(
         MusicLibraryMatcher.resolve(plan: plan, libraryTracks: libraryTracks)
       )
@@ -664,6 +792,217 @@ final class LiveShowModel {
       libraryReadState = .failed(error.localizedDescription)
       runLogErrorMessage = error.localizedDescription
     }
+  }
+
+  func importToMusic() async {
+    runGoal = .music
+    guard let folder = scannedShowFolder, let showPlan = currentShowPlan else { return }
+    let blockers = showPlan.issues.filter(\.isBlocking)
+    guard blockers.isEmpty else { return }
+    let applyPlan = ApplyPlan(showPlan: showPlan, showRoot: folder.root, coverURL: selectedCoverURL)
+    guard hasRequiredApplyTools(for: showPlan), hasRequiredConversionTools(for: applyPlan) else {
+      runLogErrorMessage = "Required audio tools are missing."
+      return
+    }
+
+    if !hasSuccessfulApply(for: applyPlan) {
+      do {
+        try await clearPreviousRunFiles(in: folder.root)
+      } catch {
+        runLogErrorMessage = error.localizedDescription
+        return
+      }
+    }
+
+    if !hasSuccessfulApply(for: applyPlan) {
+      await applyShowPlan(showPlan, coverURL: selectedCoverURL)
+      guard hasSuccessfulApply(for: applyPlan) else { return }
+    }
+    let conversionPlan = ConversionPlan(applyPlan: applyPlan)
+    if !hasSuccessfulFileVerify(for: conversionPlan) {
+      if hasSuccessfulApply(for: applyPlan) {
+        do {
+          try await fileOperationClient.removeItem(
+            folder.root.appendingPathComponent(ConversionPlan.outputDirectoryName, isDirectory: true)
+          )
+        } catch {
+          runLogErrorMessage = error.localizedDescription
+          return
+        }
+      }
+      await convertAndVerify(applyPlan)
+      guard hasSuccessfulFileVerify(for: conversionPlan) else { return }
+    }
+    if !isSuccessfulImport {
+      await importIntoMusicLibrary(for: conversionPlan)
+      guard isSuccessfulImport else { return }
+    }
+    await readMusicLibrary(for: conversionPlan)
+  }
+
+  func buildFilesOnly() async {
+    runGoal = .filesOnly
+    guard let folder = scannedShowFolder, let showPlan = currentShowPlan else { return }
+    guard showPlan.issues.allSatisfy({ !$0.isBlocking }) else { return }
+    let applyPlan = ApplyPlan(showPlan: showPlan, showRoot: folder.root, coverURL: selectedCoverURL)
+    guard hasRequiredApplyTools(for: showPlan), hasRequiredConversionTools(for: applyPlan) else {
+      runLogErrorMessage = "Required audio tools are missing."
+      return
+    }
+    do {
+      try await clearPreviousRunFiles(in: folder.root)
+    } catch {
+      runLogErrorMessage = error.localizedDescription
+      return
+    }
+    await applyShowPlan(showPlan, coverURL: selectedCoverURL)
+    guard hasSuccessfulApply(for: applyPlan) else { return }
+    await convertAndVerify(applyPlan)
+  }
+
+  func tryAgain() async {
+    switch runGoal {
+    case .music:
+      await importToMusic()
+    case .filesOnly:
+      guard let folder = scannedShowFolder, let showPlan = currentShowPlan else { return }
+      let applyPlan = ApplyPlan(showPlan: showPlan, showRoot: folder.root, coverURL: selectedCoverURL)
+      guard showPlan.issues.allSatisfy({ !$0.isBlocking }), hasRequiredApplyTools(for: showPlan), hasRequiredConversionTools(for: applyPlan) else { return }
+      if !hasSuccessfulApply(for: applyPlan) {
+        do { try await clearPreviousRunFiles(in: folder.root) }
+        catch { runLogErrorMessage = error.localizedDescription; return }
+        await applyShowPlan(showPlan, coverURL: selectedCoverURL)
+        guard hasSuccessfulApply(for: applyPlan) else { return }
+      }
+      let conversionPlan = ConversionPlan(applyPlan: applyPlan)
+      if !hasSuccessfulFileVerify(for: conversionPlan) {
+        do {
+          try await fileOperationClient.removeItem(folder.root.appendingPathComponent(ConversionPlan.outputDirectoryName, isDirectory: true))
+        } catch { runLogErrorMessage = error.localizedDescription; return }
+        await convertAndVerify(applyPlan)
+      }
+    }
+  }
+
+  func prepareImportConfirmation() async {
+    guard let root = scannedShowFolder?.root else { importConfirmationMessage = ""; return }
+    let count = currentShowPlan?.tracks.count ?? 0
+    let warnings: String
+    if case let .readWithAI(result) = setlistOrigin {
+      warnings = result.issues.map(\.displayMessage).joined(separator: "; ")
+    } else { warnings = "" }
+    if phase == .filesReady {
+      importConfirmationMessage = "Adds the \(count) verified files in Output to Music.\(warnings.isEmpty ? "" : " Warnings: \(warnings)")"
+      return
+    }
+    let working = root.appendingPathComponent(ApplyPlan.workingDirectoryName, isDirectory: true)
+    let output = root.appendingPathComponent(ConversionPlan.outputDirectoryName, isDirectory: true)
+    let workingExists = (try? await fileOperationClient.fileExists(working)) == true
+    let workingFiles = workingExists ? ((try? await fileOperationClient.directoryFiles(working)) ?? []) : []
+    let hasReplaceableWorkingFiles = workingFiles.contains { $0.lastPathComponent != "setlist.txt" }
+    let hasOutput = (try? await fileOperationClient.fileExists(output)) == true
+    var message = "Builds \(count) files in Working, converts or copies them to Output, verifies them, and adds them to Music."
+    if hasReplaceableWorkingFiles || hasOutput {
+      message += " Existing run files will be replaced; Working/setlist.txt is kept."
+    }
+    if !warnings.isEmpty { message += " Warnings: \(warnings)" }
+    importConfirmationMessage = message
+  }
+
+  func checkMusicAgain() async {
+    guard let folder = scannedShowFolder, let showPlan = currentShowPlan else { return }
+    let applyPlan = ApplyPlan(showPlan: showPlan, showRoot: folder.root, coverURL: selectedCoverURL)
+    await readMusicLibrary(for: ConversionPlan(applyPlan: applyPlan))
+  }
+
+  func cleanUpAndClose() async {
+    await cleanUpProducedFolders()
+    if didCleanUpProducedFolders { clearScannedShow() }
+  }
+
+  func copyText(for ids: Set<SetlistTrack.ID>) -> String? {
+    guard let draft = setlistDraft, !ids.isEmpty else { return nil }
+    let width = max(2, String(draft.tracks.count).count)
+    let selected = draft.tracks.enumerated().filter { ids.contains($0.element.id) }
+    guard !selected.isEmpty else { return nil }
+    return selected.map { index, track in "\(String(format: "%0*d", width, index + 1)). \(track.title)" }.joined(separator: "\n")
+  }
+
+  private var isSuccessfulImport: Bool {
+    guard case let .completed(result) = libraryImportState else { return false }
+    return result.didSucceed
+  }
+
+  private func clearPreviousRunFiles(in root: URL) async throws {
+    let working = root.appendingPathComponent(ApplyPlan.workingDirectoryName, isDirectory: true)
+    if try await fileOperationClient.fileExists(working) {
+      for url in try await fileOperationClient.directoryFiles(working) where url.lastPathComponent != "setlist.txt" {
+        try await fileOperationClient.removeItem(url)
+      }
+    }
+    try await fileOperationClient.removeItem(root.appendingPathComponent(ConversionPlan.outputDirectoryName, isDirectory: true))
+  }
+
+  func setTrackTitle(_ title: String, id: SetlistTrack.ID) {
+    guard var draft = setlistDraft, let index = draft.tracks.firstIndex(where: { $0.id == id }) else { return }
+    draft.tracks[index].title = title
+    setlistDraft = draft
+  }
+
+  func useFilenameTitles() {
+    guard let folder = scannedShowFolder else { return }
+    setlistInput = ""
+    setlistErrorMessage = nil
+    setlistNormalizationState = .idle
+    loadSetlistDraft(filenameDraft(for: folder), origin: .filenames)
+  }
+
+  func insertTitle(at index: Int, undoManager: UndoManager? = nil) {
+    performUndoableDraftEdit(named: "Insert Title", undoManager: undoManager) { draft in
+      let boundedIndex = min(max(index, 0), draft.tracks.count)
+      draft.tracks.insert(SetlistTrack(id: uuid(), title: ""), at: boundedIndex)
+    }
+  }
+
+  func deleteTitles(ids: Set<SetlistTrack.ID>, undoManager: UndoManager? = nil) {
+    performUndoableDraftEdit(named: "Delete Title", undoManager: undoManager) { draft in
+      draft.tracks.removeAll { ids.contains($0.id) }
+    }
+  }
+
+  func moveTitles(ids: Set<SetlistTrack.ID>, by offset: Int, undoManager: UndoManager? = nil) {
+    performUndoableDraftEdit(named: "Move Title", undoManager: undoManager) { draft in
+      guard !ids.isEmpty else { return }
+      let moving = draft.tracks.filter { ids.contains($0.id) }
+      var remaining = draft.tracks.filter { !ids.contains($0.id) }
+      let firstIndex = draft.tracks.firstIndex(where: { ids.contains($0.id) }) ?? 0
+      let destination = min(max(firstIndex + offset, 0), remaining.count)
+      remaining.insert(contentsOf: moving, at: destination)
+      draft.tracks = remaining
+    }
+  }
+
+  func replaceDraft(_ draft: SetlistDraft) {
+    setlistDraft = draft
+  }
+
+  private func performUndoableDraftEdit(
+    named name: String,
+    undoManager: UndoManager?,
+    edit: (inout SetlistDraft) -> Void
+  ) {
+    guard var draft = setlistDraft else { return }
+    let before = draft
+    edit(&draft)
+    guard draft != before else { return }
+    setlistDraft = draft
+    guard let undoManager else { return }
+    let after = draft
+    undoManager.registerUndo(withTarget: self) { model in
+      model.setlistDraft = before
+      undoManager.registerUndo(withTarget: model) { redoModel in redoModel.setlistDraft = after }
+    }
+    undoManager.setActionName(name)
   }
 
   func revealWorkingDirectory() async {
@@ -972,25 +1311,6 @@ final class LiveShowModel {
     }
   }
 
-  private func resolvedMusicWatchFolder() throws -> URL {
-    let settings = (try? database.read { db in
-      try AppSetting.find(AppSetting.singletonID).fetchOne(db)
-    }) ?? nil
-    guard let url = settings?.musicWatchFolderURL else {
-      throw MusicImportSetupError.notConfigured
-    }
-    var isDirectory: ObjCBool = false
-    guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false), isDirectory: &isDirectory),
-      isDirectory.boolValue
-    else {
-      throw MusicImportSetupError.missing(url)
-    }
-    guard FileManager.default.isWritableFile(atPath: url.path(percentEncoded: false)) else {
-      throw MusicImportSetupError.notWritable(url)
-    }
-    return url
-  }
-
 }
 
 enum LiveShowPhase: Equatable {
@@ -1002,6 +1322,7 @@ enum LiveShowPhase: Equatable {
   case verifying
   case importing
   case readingMusic
+  case filesReady
   case stopped(at: LiveShowStep)
   case imported
   case inMusicPartial
@@ -1023,6 +1344,16 @@ enum LiveShowStep: Equatable {
   case verify
   case addToMusic
   case confirmInMusic
+
+  var title: String {
+    switch self {
+    case .build: "Build"
+    case .convert: "Convert"
+    case .verify: "Verify"
+    case .addToMusic: "Add to Music"
+    case .confirmInMusic: "Confirm in Music"
+    }
+  }
 }
 
 struct LiveShowPrimaryAction: Equatable {

@@ -66,6 +66,7 @@ goes in `DONE-LOG.md`.
 - **kept-in-any-playlist:** On the phone, file a song from a staged playlist into a playlist Jon made that is not Keepers or Selections (for example Power Pop); pull to refresh and confirm it shows as kept with that playlist name, then pull again and confirm the refresh is quick. ([brief](efforts/archive/kept-in-any-playlist.md))
 - **M27 S2:** Run the M27 S2 eight-step iPhone gate with AirPods and CarPlay, following the checklist in the linked milestone section. ([M27](milestones/M27-the-dj.md))
 - **M28 S1:** On the Mac, launch the Vinyl Fever build from PR #264. Open the Kenny Loggins 1982-12-12 folder → 25 files and setlist titles appear without a click; edit a title, close and reopen the show → the edited title returns from `Working/setlist.txt`. ([M28](milestones/M28-live-show-window.md))
+- **M28 S2:** On the Mac, in Kenny Loggins 1982-12-12: Open the folder → within a minute, see all 25 file/title rows and inspector Source FM, Read with AI; rename row 25 → see its warning clear; move a title down and up from the context menu, then press ⌘Z → see the original order return; close and reopen the folder → see the saved titles return without another AI read; Import to Music and confirm → watch the five steps and inspect one step detail; Clean Up & Close and confirm → Working/ and Output/ disappear while originals remain. ([M28](milestones/M28-live-show-window.md))
 
 ## Setup steps held for Jon
 
