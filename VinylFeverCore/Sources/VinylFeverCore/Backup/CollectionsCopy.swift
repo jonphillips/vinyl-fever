@@ -30,9 +30,11 @@ public enum CollectionsCopyError: Error, LocalizedError {
 /// Imports configuration from another Mac while preserving every local row.
 /// The source is staged and migrated in a temporary copy before any reads occur.
 public enum CollectionsCopy {
-  public static func preview(from sourceURL: URL, into target: any DatabaseReader) throws -> CollectionsCopyPreview {
+  public static func preview(from sourceURL: URL, into target: any DatabaseWriter) throws -> CollectionsCopyPreview {
     try withMigratedCopy(of: sourceURL) { migratedURL in
-      try target.read { db in
+      // Not `read`: a pool reader runs inside a transaction, where DETACH fails and
+      // leaves `source` attached to that connection, so the next preview can't ATTACH.
+      try target.writeWithoutTransaction { db in
         try withAttached(migratedURL, to: db) {
           CollectionsCopyPreview(available: try counts(in: db, schema: "source"), newHere: try newCounts(in: db))
         }
@@ -134,7 +136,13 @@ public enum CollectionsCopy {
 
   private static func withAttached<Value>(_ sourceURL: URL, to db: Database, _ body: () throws -> Value) throws -> Value {
     try db.execute(sql: "ATTACH DATABASE ? AS source", arguments: [sourceURL.path])
-    defer { try? db.execute(sql: "DETACH DATABASE source") }
-    return try body()
+    do {
+      let value = try body()
+      try db.execute(sql: "DETACH DATABASE source")
+      return value
+    } catch {
+      try? db.execute(sql: "DETACH DATABASE source")
+      throw error
+    }
   }
 }

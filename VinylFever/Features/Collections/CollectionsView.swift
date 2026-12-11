@@ -163,7 +163,7 @@ struct CollectionsView: View {
       Button("Cancel", role: .cancel) {}
     } message: {
       if let selectedAlbum {
-        Text(collectionDeleteMessage(selectedAlbum.name, stagedCount: model.inboxFilesByAlbumID[selectedAlbum.id]?.count ?? 0))
+        Text(collectionDeleteMessage(stagedCount: model.inboxFilesByAlbumID[selectedAlbum.id]?.count ?? 0))
       }
     }
     .sheet(item: $editingAlbum) { album in
@@ -236,9 +236,9 @@ struct CollectionsView: View {
 
 }
 
-private func collectionDeleteMessage(_ name: String, stagedCount: Int) -> String {
-  let inbox = stagedCount == 0 ? "" : " Its \(stagedCount) staged file\(stagedCount == 1 ? "" : "s") in the Inbox will be removed too."
-  return "Removes \(name) from Vinyl Fever. Songs already in Music and your original files aren't touched.\(inbox)"
+private func collectionDeleteMessage(stagedCount: Int) -> String {
+  let inbox = stagedCount == 0 ? "" : " Its \(stagedCount) staged file\(stagedCount == 1 ? " in the Inbox is" : "s in the Inbox are") removed too."
+  return "Removes this collection from Vinyl Fever. Songs already in Music and your original files aren't touched.\(inbox)"
 }
 
 @MainActor
@@ -464,7 +464,7 @@ private struct CompilationAlbumTileButton: View {
       Button("Delete", role: .destructive, action: delete)
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text(collectionDeleteMessage(album.name, stagedCount: stagedCount))
+      Text(collectionDeleteMessage(stagedCount: stagedCount))
     }
     .simultaneousGesture(
       TapGesture(count: 2)
@@ -601,7 +601,7 @@ private struct CompilationAlbumEditSheet: View {
       }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text(collectionDeleteMessage(album.name, stagedCount: model.inboxFilesByAlbumID[album.id]?.count ?? 0))
+      Text(collectionDeleteMessage(stagedCount: model.inboxFilesByAlbumID[album.id]?.count ?? 0))
     }
   }
 

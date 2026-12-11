@@ -112,6 +112,25 @@ struct CollectionsCopyTests {
     }
   }
 
+  @Test("previews can repeat on one database, before and after a copy")
+  func repeatsPreview() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: "RepeatPreview-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let sourceURL = root.appending(path: "source.sqlite")
+    do {
+      let source = try VinylFeverDatabase.open(path: sourceURL.path)
+      try source.write { db in
+        try db.execute(sql: "INSERT INTO collectionPolicies (id, name) VALUES ('policy', 'Policy')")
+      }
+    }
+    let target = try VinylFeverDatabase.open(path: root.appending(path: "target.sqlite").path)
+    #expect(try CollectionsCopy.preview(from: sourceURL, into: target).newHere.policies == 1)
+    #expect(try CollectionsCopy.preview(from: sourceURL, into: target).newHere.policies == 1)
+    #expect(try CollectionsCopy.copy(from: sourceURL, into: target).policies == 1)
+    #expect(try CollectionsCopy.preview(from: sourceURL, into: target).newHere.policies == 0)
+  }
+
   @Test("chooses each other Mac's newest correctly named backup and skips this Mac")
   func listsNewestBackups() throws {
     let root = FileManager.default.temporaryDirectory.appending(path: "OtherMacBackups-\(UUID().uuidString)")
