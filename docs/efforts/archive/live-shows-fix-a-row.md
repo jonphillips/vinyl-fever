@@ -6,7 +6,7 @@ the window can give it one or drop the file. The show is stuck at "1 problem" an
 disabled. This effort makes the missing title editable like every other title, and adds **Remove
 Song…**, which moves a row's audio file to the Trash and drops its title, so the show lines up and
 Import continues.
-**Related:** [M28 Live Show window](../milestones/archive/M28-live-show-window.md) · [Efforts index](README.md)
+**Related:** [M28 Live Show window](../../milestones/archive/M28-live-show-window.md) · [Efforts index](../README.md)
 
 Branch `effort/live-shows-fix-a-row`, from a fresh `main`. One PR. Mac only: no schema change, no
 iCloud change, no iPhone change.
@@ -68,7 +68,7 @@ the list and continue on." The folder has 25 FLAC files and the setlist has 24 t
   - A trash failure leaves the files, the draft, and the metadata unchanged, and sets the error.
   - A URL outside the show folder is refused without a trash call.
   - Remove Song is disabled while the run is active.
-- Green per [../verification.md](../verification.md). Append the gate below to `device-passes.md`.
+- Green per [../verification.md](../../verification.md). Append the gate below to `device-passes.md`.
 
 **Gate (Jon, either Mac).** Open the Kenny Loggins Austin 1982 show.
 1. Click row 25's title, type "Outro", and Return. The orange "1 problem" clears and Import to

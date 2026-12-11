@@ -1,5 +1,11 @@
 # Done log
 
+## 2026-12-11 — Live Shows: fix a row and keep going (`effort/live-shows-fix-a-row`)
+
+- **Result:** Missing file titles are editable, and Remove Song moves one selected show file to the Trash while keeping the setlist aligned.
+- **Verification:** Ran against a1d0b25 (pushed to origin/effort/live-shows-fix-a-row). Passed: xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation test -only-testing:VinylFeverTests/LiveShowModelTests. Failed: none.
+- **Owed:** live-shows-fix-a-row's device gate, in [device-passes.md](device-passes.md).
+
 ## 2026-12-11 — Copy collections from another Mac (`effort/copy-collections-from-another-mac`)
 
 - **Result:** Settings and Collections can preview and copy configuration from another Mac’s newest iCloud backup while preserving local rows. Collections can also be deleted after confirmation, draining only that collection’s staged Inbox files.
