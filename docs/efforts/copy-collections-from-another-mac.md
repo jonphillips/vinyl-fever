@@ -6,11 +6,14 @@ and Recipes were empty: they live in the Mac's own database, and nothing syncs i
 daily backup already puts a copy of its database in iCloud Drive. Settings → Backups gains
 **Copy Collections from Another Mac…**: pick a Mac's newest backup, see what's new, and copy its
 collections, policies, recipes, and artist aliases into this Mac's database, keeping everything
-already here. Collections' empty state points to it.
+already here. Collections' empty state points to it. Collections also gains **Delete
+Collection…**, which nothing offers today.
 **Related:** [M19 Backups](../milestones/archive/M19-backups.md) · [Efforts index](README.md)
 
 Branch `effort/copy-collections-from-another-mac`, from a fresh `main`. One PR. Mac only: no
-schema change, no iCloud format change, no iPhone change.
+schema change, no iCloud format change, no iPhone change. Jon added the delete on 2026-12-11,
+before dispatch: "Can we include in this next effort the ability to delete a collection in the
+UI? Not the actual songs or anything, just the drop zone."
 
 ## Why
 
@@ -70,6 +73,23 @@ existing rows never upload without a data migration. `open-questions.md` records
     copies. The sheet then shows the counts copied, and Done.
 - **Collections' empty state:** when this Mac has no compilation albums and another Mac's backup
   exists, the empty state adds a **Copy from Another Mac…** button that opens the same sheet.
+- **Delete a collection.** A collection (a `compilationAlbums` row: the drop zone, its settings,
+  and its cover) can't be removed today; the tile's context menu has only Edit….
+  - **Where:** **Delete Collection…** in the tile's context menu and at the bottom of the Edit
+    sheet (destructive role), and Edit ▸ Delete (⌫) on the selected tile through
+    `.onDeleteCommand`. All three call one `AppModel` method, and its enablement comes from the
+    model: disabled while that collection's append is building, converting, or importing.
+  - **Confirm first:** "Delete “<name>”?", with "Removes this collection from Vinyl Fever. Songs
+    already in Music and your original files aren't touched." When its Inbox holds staged files,
+    add "Its <n> staged files in the Inbox are removed too." Delete (destructive) and Cancel.
+  - **What it does:** drain that collection's Inbox through `collectionInboxClient.drain` (the
+    app's own staged copies only), then delete the row. If the drain fails, show the error and
+    keep the collection, so no orphaned Inbox is left behind. Nothing references
+    `compilationAlbums` by foreign key, so the row goes alone: its policy and recipes stay, and
+    run history is untouched. If the collection was selected or open in the Append section, the
+    selection clears and the section closes.
+  - **With the copy:** a collection deleted here comes back if another Mac's backup still has it,
+    since Copy treats its id as new. That's expected; the preview shows it in "New here".
 - **The copy is a logged run** (`runRecords`, a new kind `collectionsCopy`): the source Mac, the
   backup's date, and the counts, like other runs.
 
@@ -90,6 +110,9 @@ existing rows never upload without a data migration. `open-questions.md` records
   - A failure partway leaves the database unchanged (one transaction).
 - The sheet's model: preview counts, Copy disabled with nothing new, the stale-backup note after 7
   days, a pre-copy backup made before the write, and the result counts shown.
+- Delete tests on the model: it removes the row and drains only that collection's Inbox; its
+  policy, recipes, and run records stay; a selected or open collection clears; it's disabled
+  while that collection's append runs; and a drain failure keeps the row and reports the error.
 - Green per [../verification.md](../verification.md). Append the gate below to `device-passes.md`.
 
 **Gate (Jon, the Mac mini).** Settings → Backups → Copy Collections from Another Mac… → *Jon_MBP*
@@ -97,4 +120,6 @@ appears with its date, and the preview says nothing is new (the architect's merg
 it). Copy is disabled. Then on the laptop, open Vinyl Fever, add a test collection, and quit. The
 next day, open Vinyl Fever on the laptop so that day's backup runs. On the mini, the sheet now shows
 *Jon_MBP* with the new date and 1 new collection. Copy → it appears in Collections. Delete the test
-collection on both Macs.
+collection on both Macs: right-click its tile → Delete Collection… names it, Delete removes the
+tile, and on the laptop ⌫ on the selected tile does the same. Any songs you dropped on it are
+still in Music.
