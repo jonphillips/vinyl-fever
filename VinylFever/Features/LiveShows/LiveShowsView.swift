@@ -63,7 +63,7 @@ struct LiveShowsView: View {
           } label: {
             Label(model.primaryAction.title, systemImage: primaryActionSymbol)
           } primaryAction: { performPrimaryAction() }
-          .menuStyle(.borderlessButton)
+          .menuStyle(.button)
           .buttonStyle(.borderedProminent)
           .disabled(!model.primaryAction.enabled)
           .help(model.primaryAction.reason ?? model.primaryAction.title)
@@ -73,14 +73,13 @@ struct LiveShowsView: View {
             Label("Show Inspector", systemImage: "sidebar.right")
           }
           .toggleStyle(.button)
-          .keyboardShortcut("i", modifiers: [.command, .option])
         }
       } else {
         ToolbarItem { Button(action: openFolder) { Label("Open…", systemImage: "folder") } }
       }
       ToolbarItem(placement: .automatic) {
         Menu {
-          Button("Open…", action: openFolder).keyboardShortcut("o", modifiers: .command)
+          Button("Open…", action: openFolder)
           if let root = model.scannedShowFolder?.root {
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([root]) }
             Button("Close Show") { model.clearScannedShow() }
@@ -212,7 +211,6 @@ struct LiveShowsView: View {
         setlistSourcePicker(folder)
         Text(originDescription).foregroundStyle(.secondary)
         if case let .readWithAI(result) = model.setlistOrigin {
-          Label("Read with AI · \(result.normalized.confidence.rawValue) confidence", systemImage: "sparkles")
           ForEach(Array(result.issues.enumerated()), id: \.offset) { _, issue in Label(issue.displayMessage, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
           DisclosureGroup("Dropped lines (\(result.allDropped.count))") {
             ForEach(Array(result.allDropped.enumerated()), id: \.offset) { _, line in Text(line).font(.caption) }
@@ -220,7 +218,7 @@ struct LiveShowsView: View {
         }
         if let error = model.setlistErrorMessage { Text(error).foregroundStyle(.orange) }
         if !model.isFrontierConfigured, model.setlistErrorMessage != nil {
-          Button("Open Settings…") { NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil) }
+          SettingsLink { Text("Open Settings…") }
         }
         Button("Show Source Text…") { isShowingSource = true }
           .popover(isPresented: $isShowingSource) {

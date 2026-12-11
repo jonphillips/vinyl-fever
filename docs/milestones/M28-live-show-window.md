@@ -189,7 +189,7 @@ dispatch in `NEXT_UP.md`, and Dispatch 3's empties it.
     - `phase` and `primaryAction` for every row of the table above that S1 can reach.
     - Green per [../verification.md](../verification.md).
 
-- [ ] **S2 — The window, and one import run.**
+- [x] **S2 — The window, and one import run.**
   - **Delete** `PipelineStrip`, `ActivityTabBar`, `ActivityTab`, `OutputTab`, `ShowHeader`,
     `CompletionPill`, `AlbumTitleSection`, `SetlistInputSection`, `SetlistTextInput`,
     `DetectedSetlistButtons`, the scan list rows, `SetlistNormalizerSheet`, and the toolbar wand. No
