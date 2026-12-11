@@ -31,16 +31,59 @@ struct LiveShowModelTests {
 
   @Test
   func missingTitlePaddingLeavesIntermediateTrackFlagged() throws {
-    let fixture = try Fixture(text: "", audioNames: ["01.flac", "02.flac"])
+    let fixture = try Fixture(text: "", audioNames: ["01.flac", "02.flac", "03.flac"])
     defer { fixture.remove() }
     let model = Self.makeModel(fixture: fixture, calls: CallCounter(), hasKey: false)
     model.scannedShowFolder = fixture.folder
     model.setlistDraft = SetlistDraft(tracks: [SetlistTrack(id: UUID(), title: "First")])
 
-    model.setTitle("", forFileAt: 1)
+    model.setTitle("", forFileAt: 2)
+    #expect(model.setlistDraft?.tracks.map(\.title) == ["First"])
 
-    #expect(model.setlistDraft?.tracks.map(\.title) == ["First", ""])
+    model.setTitle("Encore", forFileAt: 2)
+    #expect(model.setlistDraft?.tracks.map(\.title) == ["First", "", "Encore"])
     #expect(model.currentShowPlan?.issues.contains(.missingTitle(trackIndex: 2)) == true)
+  }
+
+  @Test
+  func removingSongInDiscSubfolderTrashesIt() async throws {
+    let fixture = try Fixture(text: "", audioNames: ["01.flac"])
+    defer { fixture.remove() }
+    let nested = fixture.root.appendingPathComponent("Disc 2", isDirectory: true).appendingPathComponent("02.flac")
+    let nestedFile = ScannedAudioFile(id: UUID(), url: nested, format: .flac, sortKey: "Disc 2/02.flac")
+    var folder = fixture.folder
+    folder.audioFiles.append(nestedFile)
+    let trash = TrashCounter()
+    let model = Self.makeModel(fixture: fixture, calls: CallCounter(), hasKey: false, trash: trash)
+    model.scannedShowFolder = folder
+
+    await model.removeSong(fileID: nestedFile.id)
+
+    #expect(await trash.urls == [nested.standardizedFileURL])
+    #expect(model.scannedShowFolder?.audioFiles == fixture.folder.audioFiles)
+  }
+
+  @Test
+  func removingSongClearsTitleUndo() async throws {
+    let fixture = try Fixture(text: "", audioNames: ["01.flac", "02.flac", "03.flac"])
+    defer { fixture.remove() }
+    let model = Self.makeModel(fixture: fixture, calls: CallCounter(), hasKey: false)
+    model.scannedShowFolder = fixture.folder
+    model.setlistDraft = SetlistDraft(tracks: [
+      SetlistTrack(id: UUID(), title: "First"),
+      SetlistTrack(id: UUID(), title: "Second"),
+      SetlistTrack(id: UUID(), title: "Third"),
+    ])
+    let undoManager = UndoManager()
+    undoManager.groupsByEvent = false
+    undoManager.beginUndoGrouping()
+    model.insertTitle(at: 0, undoManager: undoManager)
+    undoManager.endUndoGrouping()
+    #expect(undoManager.canUndo)
+
+    await model.removeSong(fileID: fixture.folder.audioFiles[2].id, undoManager: undoManager)
+
+    #expect(!undoManager.canUndo)
   }
 
   @Test

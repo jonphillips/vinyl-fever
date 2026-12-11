@@ -1035,6 +1035,8 @@ final class LiveShowModel {
     guard var draft = setlistDraft, let folder = scannedShowFolder else { return }
     let files = folder.audioFiles.sorted { $0.sortKey.localizedStandardCompare($1.sortKey) == .orderedAscending }
     guard files.indices.contains(index) else { return }
+    // An empty edit on an untitled row (focus in, then out) must not pad the draft.
+    guard !title.isEmpty || draft.tracks.indices.contains(index) else { return }
     while draft.tracks.count <= index {
       draft.tracks.append(SetlistTrack(id: uuid(), title: ""))
     }
@@ -1047,7 +1049,7 @@ final class LiveShowModel {
     return tracks[index].title
   }
 
-  func removeSong(fileID: ScannedAudioFile.ID) async {
+  func removeSong(fileID: ScannedAudioFile.ID, undoManager: UndoManager? = nil) async {
     guard !isRunActive, var folder = scannedShowFolder else { return }
     let files = folder.audioFiles.sorted { $0.sortKey.localizedStandardCompare($1.sortKey) == .orderedAscending }
     guard let fileIndex = files.firstIndex(where: { $0.id == fileID }),
@@ -1056,7 +1058,10 @@ final class LiveShowModel {
 
     let root = folder.root.standardizedFileURL
     let target = file.url.standardizedFileURL
-    guard target.deletingLastPathComponent() == root else {
+    // The scan is recursive, so a disc subfolder is inside the show.
+    let rootPath = root.path(percentEncoded: false)
+    let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+    guard target.path(percentEncoded: false).hasPrefix(rootPrefix) else {
       fileOperationErrorMessage = "\(target.path(percentEncoded: false)) is outside the show folder; refusing to move it to the Trash."
       return
     }
@@ -1069,6 +1074,9 @@ final class LiveShowModel {
     }
 
     fileOperationErrorMessage = nil
+    // Title undo restores whole-draft snapshots; one taken before the removal would put the
+    // removed title back and shift every row below it.
+    undoManager?.removeAllActions(withTarget: self)
     folder.audioFiles.removeAll { $0.id == fileID }
     scannedShowFolder = folder
     currentMetadataByFileID.removeValue(forKey: fileID)

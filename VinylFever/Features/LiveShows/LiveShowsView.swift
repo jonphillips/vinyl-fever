@@ -125,7 +125,7 @@ struct LiveShowsView: View {
     }
     .confirmationDialog(pendingSongRemoval?.dialogTitle ?? "Remove Song?", item: $pendingSongRemoval) { confirmation in
       Button("Move to Trash", role: .destructive) {
-        Task { await model.removeSong(fileID: confirmation.fileID) }
+        Task { await model.removeSong(fileID: confirmation.fileID, undoManager: undoManager) }
       }
       Button("Cancel", role: .cancel) {}
     } message: { confirmation in
@@ -203,9 +203,9 @@ struct LiveShowsView: View {
     Button("Delete Title", systemImage: "trash", role: .destructive) { model.deleteTitles(ids: selectedTrackIDs, undoManager: undoManager) }
       .disabled(selectedTrackIDs.isEmpty)
     Divider()
-    Button("Move Title Up", systemImage: "arrow.up") { model.moveTitles(ids: selectedTrackIDs, by: -1, undoManager: undoManager) }
+    Button("Move Title Up", systemImage: "arrow.up") { moveSelectedTitles(by: -1) }
       .disabled(selectedTrackIDs.isEmpty)
-    Button("Move Title Down", systemImage: "arrow.down") { model.moveTitles(ids: selectedTrackIDs, by: 1, undoManager: undoManager) }
+    Button("Move Title Down", systemImage: "arrow.down") { moveSelectedTitles(by: 1) }
       .disabled(selectedTrackIDs.isEmpty)
     Divider()
     Button("Copy", systemImage: "doc.on.doc", action: copySelectedRows)
@@ -221,6 +221,15 @@ struct LiveShowsView: View {
       )
     }
     .disabled(model.isRunActive || selectedSongRow == nil)
+  }
+
+  /// Rows are keyed by file, so the selection follows the moved titles to their new rows.
+  private func moveSelectedTitles(by offset: Int) {
+    let moving = selectedTrackIDs
+    model.moveTitles(ids: moving, by: offset, undoManager: undoManager)
+    guard let folder = model.scannedShowFolder else { return }
+    let rows = ShowTableRow.rows(folder: folder, draft: model.setlistDraft, metadata: model.currentMetadataByFileID)
+    selectedRows = Set(rows.compactMap { row in row.track.map { moving.contains($0.id) } == true ? row.id : nil })
   }
 
   private var selectedSongRow: ShowTableRow? {
