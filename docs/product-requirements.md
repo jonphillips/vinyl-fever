@@ -128,7 +128,7 @@ and a later iPad surface share logic.
 **The Mac console is a Mac app, not a web page (Jon, 2026-12-11).** Its screens are windows
 built from tables, inspectors, toolbars, and menus, not centered pages that scroll, per
 jon-platform `docs/ios/ui-and-platforms.md` § Mac-primary apps. Live Shows is the first screen
-rebuilt this way ([M28](milestones/M28-live-show-window.md)).
+rebuilt this way ([M28](milestones/archive/M28-live-show-window.md)).
 
 Potential future iPad companion surfaces for v2 or later:
 

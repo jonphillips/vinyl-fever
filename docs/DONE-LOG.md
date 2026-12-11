@@ -1,5 +1,11 @@
 # Done log
 
+## 2026-12-11 — Live Shows: one run state, menus, drops, and Run History (`effort/live-shows-one-run-state-menus-d`)
+
+- **Result:** Live Shows now stores import progress in one plan-bound run, adds File and Show commands, recent folders, URL drops, Finder and Dock opening, and a Run History window. Title changes invalidate ready files.
+- **Verification:** Ran against 8bf7375 (NOT pushed: no upstream branch). Passed: xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation build. Failed: xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation test -only-testing:VinylFeverTests/LiveShowPipelineTests -only-testing:VinylFeverTests/LiveShowCommandsTests (exit 65). The Mac app build passed. The current-head focused test command failed because the Xcode test runner hung before establishing connection. Earlier focused suites passed 17 tests, and the complete verification list passed before final scene wiring; current-head tests remain unverified.
+- **Owed:** M28 S3, S4's device gate, in [device-passes.md](device-passes.md).
+
 ## 2026-12-11 — M28 S2 — Live Shows window and import run (`effort/live-shows-as-a-mac-window-the-t`)
 
 - **Result:** Replaced the Live Shows tab page with a Mac table and inspector, and added a resumable Import to Music run with confirmations and run details.
