@@ -80,7 +80,7 @@ public enum VinylFeverDatabase {
     if hasPendingMigrations, hasAppliedMigrations, (isLive || backupDirectory != nil) {
       let directory = backupDirectory
         ?? liveDatabaseURL.deletingLastPathComponent().appending(path: "Backups").path(percentEncoded: false)
-      try makeMigrationBackup(of: database, in: directory)
+      try makeBackup(of: database, in: directory)
     }
 
     try migrator.migrate(database)
@@ -227,7 +227,7 @@ public enum VinylFeverDatabase {
     }
   }
 
-  private static func makeMigrationBackup(of database: any DatabaseWriter, in directoryPath: String) throws {
+  public static func makeBackup(of database: any DatabaseWriter, in directoryPath: String) throws {
     let fileManager = FileManager.default
     let directory = URL(fileURLWithPath: directoryPath, isDirectory: true)
     try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)

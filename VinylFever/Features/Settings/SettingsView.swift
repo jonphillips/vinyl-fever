@@ -28,6 +28,8 @@ struct SettingsView: View {
   @State private var backupManifest: DailyBackupManifest?
   @State private var backupWarnings: [DailyBackupDatedWarning] = []
   @State private var backupFailure: DailyBackupFailure?
+  @State private var otherMacBackups: [OtherMacBackup] = []
+  @State private var collectionsCopyModel: CollectionsCopyModel?
   @Dependency(\.librarySnapshotStore) private var librarySnapshotStore
   @Dependency(\.playlistRolesStore) private var playlistRolesStore
   @Dependency(\.listeningStore) private var listeningStore
@@ -175,6 +177,8 @@ struct SettingsView: View {
               .foregroundStyle(.red)
             Text(backupFailure.message).foregroundStyle(.secondary).textSelection(.enabled)
           }
+          Button("Copy Collections from Another Mac…") { collectionsCopyModel = model.makeCollectionsCopyModel() }
+            .disabled(otherMacBackups.isEmpty || context != .live)
           Button("Show in Finder") { NSWorkspace.shared.open(backupRoot) }
         } header: {
           Text("Backups")
@@ -235,6 +239,9 @@ struct SettingsView: View {
     }
     .frame(minWidth: 620, minHeight: 420)
     .sheet(isPresented: $isShowingArtistAliases) { ArtistAliasesView() }
+    .sheet(item: $collectionsCopyModel) { copyModel in
+      CollectionsCopySheet(model: copyModel)
+    }
     .sheet(isPresented: $isShowingPlaylistRoles, onDismiss: { Task { await refreshTasteStatus() } }) {
       PlaylistRolesView(initialFilter: playlistRolesInitialFilter)
     }
@@ -281,11 +288,13 @@ struct SettingsView: View {
       backupManifest = nil
       backupWarnings = []
       backupFailure = nil
+      otherMacBackups = []
       return
     }
     backupManifest = try? DailyBackup.latestManifest(in: backupRoot)
     backupWarnings = DailyBackup.recentWarnings(in: backupRoot)
     backupFailure = DailyBackup.latestFailure(in: backupRoot)
+    otherMacBackups = model.otherMacBackups()
   }
 
   private func backupWarningText(_ dated: DailyBackupDatedWarning) -> String {

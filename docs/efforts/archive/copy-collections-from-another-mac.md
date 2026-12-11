@@ -1,6 +1,6 @@
 # Effort — Copy collections from another Mac
 
-**Status:** Ready
+**Status:** Done 2026-12-11 as #268.
 **Summary:** When Jon moved his Vinyl Fever work to the Mac mini, its Collections, Policies,
 and Recipes were empty: they live in the Mac's own database, and nothing syncs it. Each Mac's
 daily backup already puts a copy of its database in iCloud Drive. Settings → Backups gains
@@ -8,7 +8,7 @@ daily backup already puts a copy of its database in iCloud Drive. Settings → B
 collections, policies, recipes, and artist aliases into this Mac's database, keeping everything
 already here. Collections' empty state points to it. Collections also gains **Delete
 Collection…**, which nothing offers today.
-**Related:** [M19 Backups](../milestones/archive/M19-backups.md) · [Efforts index](README.md)
+**Related:** [M19 Backups](../../milestones/archive/M19-backups.md) · [Efforts index](../README.md)
 
 Branch `effort/copy-collections-from-another-mac`, from a fresh `main`. One PR. Mac only: no
 schema change, no iCloud format change, no iPhone change. Jon added the delete on 2026-12-11,
@@ -113,7 +113,7 @@ existing rows never upload without a data migration. `open-questions.md` records
 - Delete tests on the model: it removes the row and drains only that collection's Inbox; its
   policy, recipes, and run records stay; a selected or open collection clears; it's disabled
   while that collection's append runs; and a drain failure keeps the row and reports the error.
-- Green per [../verification.md](../verification.md). Append the gate below to `device-passes.md`.
+- Green per [../verification.md](../../verification.md). Append the gate below to `device-passes.md`.
 
 **Gate (Jon, the Mac mini).** Settings → Backups → Copy Collections from Another Mac… → *Jon_MBP*
 appears with its date, and the preview says nothing is new (the architect's merge already copied

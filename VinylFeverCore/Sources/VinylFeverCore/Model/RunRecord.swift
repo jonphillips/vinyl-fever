@@ -37,6 +37,7 @@ public struct RunRecord: Equatable, Identifiable, Sendable {
     case importLibrary
     case verifyLibrary
     case compilationCertify
+    case collectionsCopy
 
     public var displayName: String {
       switch self {
@@ -54,6 +55,8 @@ public struct RunRecord: Equatable, Identifiable, Sendable {
         "Verify library"
       case .compilationCertify:
         "Compilation certify"
+      case .collectionsCopy:
+        "Collections copy"
       }
     }
   }

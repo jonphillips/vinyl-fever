@@ -138,7 +138,7 @@ public enum DailyBackup {
         from: finalURL.appending(path: "VinylFever.sqlite"), input: input, day: day, compareContents: false
       )
       try pruneLocalSets(in: input.dailyRoot)
-      let cloudHostRoot = input.iCloudDatabaseBackupRoot.appending(path: safeComponent(input.host), directoryHint: .isDirectory)
+      let cloudHostRoot = input.iCloudDatabaseBackupRoot.appending(path: hostFolderName(input.host), directoryHint: .isDirectory)
       try pruneCloudCopies(in: cloudHostRoot, now: input.now, pinnedDates: pinnedDates(in: input.dailyRoot))
       try clearFailure(in: input.dailyRoot)
       return .alreadyExists(date: day)
@@ -224,7 +224,7 @@ public enum DailyBackup {
 
       try ensureCloudDatabaseCopy(from: finalURL.appending(path: "VinylFever.sqlite"), input: input, day: day)
       try pruneLocalSets(in: input.dailyRoot)
-      let cloudHostRoot = input.iCloudDatabaseBackupRoot.appending(path: safeComponent(input.host), directoryHint: .isDirectory)
+      let cloudHostRoot = input.iCloudDatabaseBackupRoot.appending(path: hostFolderName(input.host), directoryHint: .isDirectory)
       try pruneCloudCopies(in: cloudHostRoot, now: input.now, pinnedDates: pinnedDates(in: input.dailyRoot))
       try clearFailure(in: input.dailyRoot)
       return .created(date: day, bytes: files.reduce(0) { $0 + $1.bytes }, warnings: warnings)
@@ -304,6 +304,11 @@ public enum DailyBackup {
     formatter.timeZone = .current
     formatter.dateFormat = "yyyy-MM-dd"
     return formatter.string(from: date)
+  }
+
+  public static func hostFolderName(_ value: String) -> String {
+    let safe = value.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) || "-_".unicodeScalars.contains($0) ? String($0) : "_" }.joined()
+    return safe.isEmpty ? "Mac" : safe
   }
 
   private static func collectSources(_ input: DailyBackupInput) throws -> [(URL, String)] {
@@ -448,7 +453,7 @@ public enum DailyBackup {
     from source: URL, input: DailyBackupInput, day: String, compareContents: Bool = true
   ) throws {
     let destination = input.iCloudDatabaseBackupRoot
-      .appending(path: safeComponent(input.host), directoryHint: .isDirectory)
+      .appending(path: hostFolderName(input.host), directoryHint: .isDirectory)
       .appending(path: "VinylFever-\(day).sqlite")
     try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
     let manager = FileManager.default
@@ -494,8 +499,4 @@ public enum DailyBackup {
     SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
   }
 
-  private static func safeComponent(_ value: String) -> String {
-    let safe = value.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) || "-_".unicodeScalars.contains($0) ? String($0) : "_" }.joined()
-    return safe.isEmpty ? "Mac" : safe
-  }
 }

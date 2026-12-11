@@ -1,6 +1,5 @@
-# Next Up — Copy collections from another Mac
+# Next Up — nothing dispatched
 
-**Slices:** effort `copy-collections-from-another-mac`
-**Briefs:** [docs/efforts/copy-collections-from-another-mac.md](efforts/copy-collections-from-another-mac.md)
-**Done when:** per the brief
+Nothing dispatched.
+
 **Owed:** see [device-passes.md](device-passes.md)

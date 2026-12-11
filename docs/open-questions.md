@@ -9,7 +9,7 @@ plan PR moves it into a milestone or effort and sets `docs/NEXT_UP.md`.
 - **Sync the collection tables with CloudKit?** (Jon, 2026-12-11, after moving to the Mac mini
   found its Collections empty.) Not now: the data configures file work on the Mac with the music
   library, moves between Macs are rare and one-way, and
-  [Copy collections from another Mac](efforts/copy-collections-from-another-mac.md) covers them.
+  [Copy collections from another Mac](efforts/archive/copy-collections-from-another-mac.md) covers them.
   **Revisit when** Jon edits collections on two Macs as a habit, or wants collections or policies
   on the iPhone (filing a song into Power Pop Keepers from the phone, say). Then sync only
   `compilationAlbums`, `collectionPolicies`, `collectionRecipes`, `artistAliases`, and custom

@@ -1,5 +1,11 @@
 # Done log
 
+## 2026-12-11 — Copy collections from another Mac (`effort/copy-collections-from-another-mac`)
+
+- **Result:** Settings and Collections can preview and copy configuration from another Mac’s newest iCloud backup while preserving local rows. Collections can also be deleted after confirmation, draining only that collection’s staged Inbox files.
+- **Verification:** Ran against c30b66e (pushed to origin/effort/copy-collections-from-another-mac). Passed: swift test --package-path VinylFeverCore; swift test --package-path VinylFeverListening; xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation test; xcodebuild -scheme VinylFeverMobile -destination generic/platform=iOS Simulator -skipMacroValidation build; swift test --package-path VinylFeverNotes; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation test. Failed: none. Core 368 tests, Listening 57, Notes 104, macOS 145, iOS simulator 211; iOS build and Core/Listening performance suites passed. MCP smoke passed.
+- **Owed:** copy-collections-from-another-mac's device gate, in [device-passes.md](device-passes.md).
+
 ## 2026-12-11 — Live Shows: one run state, menus, drops, and Run History (`effort/live-shows-one-run-state-menus-d`)
 
 - **Result:** Live Shows now stores import progress in one plan-bound run, adds File and Show commands, recent folders, URL drops, Finder and Dock opening, and a Run History window. Title changes invalidate ready files.
