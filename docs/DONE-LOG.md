@@ -1,5 +1,11 @@
 # Done log
 
+## 2026-12-11 — M28 S2 — Live Shows window and import run (`effort/live-shows-as-a-mac-window-the-t`)
+
+- **Result:** Replaced the Live Shows tab page with a Mac table and inspector, and added a resumable Import to Music run with confirmations and run details.
+- **Verification:** Ran against 5a67d54 (pushed to origin/effort/live-shows-as-a-mac-window-the-t). Passed: swift test --package-path VinylFeverListening; swift test --package-path VinylFeverCore; xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation test; xcodebuild -scheme VinylFeverMobile -destination generic/platform=iOS Simulator -skipMacroValidation build; swift test --package-path VinylFeverNotes; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation test. Failed: none. 120 Mac app tests and 211 mobile tests passed; Listening (57), Notes (104), and Core (364) passed; opt-in Core (364) and Listening (57) performance suites passed. Music.app import and table drag reorder remain unverified.
+- **Owed:** M28 S2's device gate, in [device-passes.md](device-passes.md).
+
 ## 2026-12-11 — Live Shows own model and automatic setlist reading (`effort/live-shows-as-a-mac-window-its-o`)
 
 - **Result:** Moved Live Shows state and functions into LiveShowModel; added deterministic setlist detection, source selection, filename titles, read-on-open behavior, Working draft autosave, and phase and primary-action state.
