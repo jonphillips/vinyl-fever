@@ -4,6 +4,48 @@ import Testing
 @testable import VinylFeverCore
 
 struct CollectionsCopyTests {
+  @Test("copies every configuration row with its id into an empty database")
+  func copiesIntoEmptyDatabase() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: "EmptyCollectionsCopy-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let sourceURL = root.appending(path: "source.sqlite")
+    let policyID = UUID().uuidString
+    let recipeID = UUID().uuidString
+    let albumID = UUID().uuidString
+
+    do {
+      let source = try VinylFeverDatabase.open(path: sourceURL.path)
+      try source.write { db in
+        try db.execute(sql: "INSERT INTO collectionPolicies (id, name) VALUES (?, 'Policy')", arguments: [policyID])
+        try db.execute(sql: "INSERT INTO collectionRecipes (id, collectionPolicyID, name, pattern) VALUES (?, ?, 'Recipe', 'x')", arguments: [recipeID, policyID])
+        try db.execute(sql: "INSERT INTO compilationAlbums (id, name, album, albumArtist) VALUES (?, 'Collection', 'Album', 'Artist')", arguments: [albumID])
+        try db.execute(sql: "INSERT INTO artistAliases (variant, canonical, decision, decidedAt) VALUES ('variant', 'canonical', 'accepted', '2026-12-11T00:00:00Z')")
+        try db.execute(sql: "INSERT INTO sourceLabels (id, token, isBuiltIn) VALUES ('label-id', 'Custom label', 0)")
+      }
+    }
+    let target = try VinylFeverDatabase.open(path: root.appending(path: "target.sqlite").path)
+
+    let copied = try CollectionsCopy.copy(from: sourceURL, into: target)
+    let result = try target.read { db in
+      (
+        try String.fetchOne(db, sql: "SELECT id FROM collectionPolicies WHERE name = 'Policy'"),
+        try String.fetchOne(db, sql: "SELECT id FROM collectionRecipes WHERE name = 'Recipe'"),
+        try String.fetchOne(db, sql: "SELECT id FROM compilationAlbums WHERE name = 'Collection'"),
+        try String.fetchOne(db, sql: "SELECT variant || ':' || canonical FROM artistAliases WHERE decision = 'accepted'"),
+        try String.fetchOne(db, sql: "SELECT id FROM sourceLabels WHERE token = 'Custom label'"),
+        try String.fetchOne(db, sql: "PRAGMA foreign_key_check")
+      )
+    }
+    #expect(copied == CollectionsCopyCounts(collections: 1, policies: 1, recipes: 1, artistAliases: 1, sourceLabels: 1))
+    #expect(result.0 == policyID)
+    #expect(result.1 == recipeID)
+    #expect(result.2 == albumID)
+    #expect(result.3 == "variant:canonical")
+    #expect(result.4 == "label-id")
+    #expect(result.5 == nil)
+  }
+
   @Test("skips an accepted alias when the target already accepts its variant")
   func skipsConflictingAcceptedVariant() throws {
     let root = FileManager.default.temporaryDirectory.appending(path: "AliasCopy-\(UUID().uuidString)")
@@ -77,12 +119,14 @@ struct CollectionsCopyTests {
         try db.execute(sql: "INSERT INTO artistAliases (variant, canonical, decision, decidedAt) VALUES ('variant', 'canonical', 'accepted', '2026-12-11T00:00:00Z')")
         try db.execute(sql: "INSERT INTO sourceLabels (id, token, isBuiltIn) VALUES ('custom-label', 'Custom', 0)")
         try db.execute(sql: "INSERT INTO runRecords (id, showRootPath, kind, startedAt) VALUES ('source-run', '/source', 'apply', '2026-12-11T00:00:00Z')")
+        try db.execute(sql: "UPDATE appSettings SET musicWatchFolderPath = '/source/watch'")
       }
     }
     do {
       let target = try VinylFeverDatabase.open(path: targetURL.path)
       try target.write { db in
         try db.execute(sql: "INSERT INTO collectionPolicies (id, name, details) VALUES (?, 'Local policy', 'keep local')", arguments: [policyID])
+        try db.execute(sql: "UPDATE appSettings SET musicWatchFolderPath = '/target/watch'")
       }
 
       let preview = try CollectionsCopy.preview(from: sourceURL, into: target)
@@ -99,6 +143,7 @@ struct CollectionsCopyTests {
           try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM sourceLabels WHERE token = 'Custom'"),
           try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM sourceLabels WHERE isBuiltIn = 1"),
           try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM runRecords"),
+          try String.fetchOne(db, sql: "SELECT musicWatchFolderPath FROM appSettings"),
           try String.fetchOne(db, sql: "PRAGMA foreign_key_check")
         )
       }
@@ -108,8 +153,55 @@ struct CollectionsCopyTests {
       #expect(results.3 == 1)
       #expect(results.4 == SourceLabel.builtIns.count)
       #expect(results.5 == 0)
-      #expect(results.6 == nil)
+      #expect(results.6 == "/target/watch")
+      #expect(results.7 == nil)
     }
+  }
+
+  @Test("migrates an older backup copy without changing the original bytes")
+  func migratesTemporaryCopy() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: "OldCollectionsCopy-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let sourceURL = root.appending(path: "old.sqlite")
+    do {
+      let source = try DatabaseQueue(path: sourceURL.path)
+      var migrator = DatabaseMigrator()
+      VinylFeverDatabase.registerMigrations(in: &migrator)
+      try migrator.migrate(source, upTo: "Add Music watch folder to app settings")
+      try source.write { db in
+        try db.execute(sql: "INSERT INTO collectionPolicies (id, name) VALUES ('old-policy', 'Old policy')")
+      }
+    }
+    let originalBytes = try Data(contentsOf: sourceURL)
+    let target = try VinylFeverDatabase.open(path: root.appending(path: "target.sqlite").path)
+
+    #expect(try CollectionsCopy.preview(from: sourceURL, into: target).newHere.policies == 1)
+    #expect(try CollectionsCopy.copy(from: sourceURL, into: target).policies == 1)
+    #expect(try Data(contentsOf: sourceURL) == originalBytes)
+  }
+
+  @Test("refuses an unknown migration for both preview and copy without changing the source")
+  func refusesUnknownMigration() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: "FutureCollectionsCopy-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let sourceURL = root.appending(path: "future.sqlite")
+    do {
+      let source = try DatabaseQueue(path: sourceURL.path)
+      var migrator = DatabaseMigrator()
+      VinylFeverDatabase.registerMigrations(in: &migrator)
+      migrator.registerMigration("Future migration") { db in
+        try db.execute(sql: "CREATE TABLE futureData (value TEXT NOT NULL)")
+      }
+      try migrator.migrate(source)
+    }
+    let originalBytes = try Data(contentsOf: sourceURL)
+    let target = try VinylFeverDatabase.open(path: root.appending(path: "target.sqlite").path)
+
+    #expect(throws: CollectionsCopyError.newerBackup) { try CollectionsCopy.preview(from: sourceURL, into: target) }
+    #expect(throws: CollectionsCopyError.newerBackup) { try CollectionsCopy.copy(from: sourceURL, into: target) }
+    #expect(try Data(contentsOf: sourceURL) == originalBytes)
   }
 
   @Test("previews can repeat on one database, before and after a copy")

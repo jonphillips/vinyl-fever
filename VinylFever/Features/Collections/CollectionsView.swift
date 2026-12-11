@@ -15,7 +15,7 @@ struct CollectionsView: View {
   @State private var selectedAlbumID: CompilationAlbum.ID?
   @State private var editingAlbum: CompilationAlbum?
   @State private var otherMacBackups: [OtherMacBackup] = []
-  @State private var isShowingCollectionsCopy = false
+  @State private var collectionsCopyModel: CollectionsCopyModel?
   @State private var isConfirmingSelectedDelete = false
 
   var body: some View {
@@ -40,7 +40,7 @@ struct CollectionsView: View {
           albums: albums,
           selectedAlbumID: $selectedAlbumID,
           edit: { editingAlbum = $0 },
-          copyFromAnotherMac: otherMacBackups.isEmpty ? nil : { isShowingCollectionsCopy = true },
+          copyFromAnotherMac: otherMacBackups.isEmpty ? nil : { collectionsCopyModel = model.makeCollectionsCopyModel() },
           delete: { album in
             if model.deleteCollection(album), selectedAlbumID == album.id { selectedAlbumID = nil }
           },
@@ -169,8 +169,8 @@ struct CollectionsView: View {
     .sheet(item: $editingAlbum) { album in
       CompilationAlbumEditSheet(album: album, model: model)
     }
-    .sheet(isPresented: $isShowingCollectionsCopy) {
-      CollectionsCopySheet(model: model, backups: otherMacBackups)
+    .sheet(item: $collectionsCopyModel) { copyModel in
+      CollectionsCopySheet(model: copyModel)
     }
     .task(id: AppSetting.current(from: persistedSettings)) {
       await model.refreshToolStatuses(settings: AppSetting.current(from: persistedSettings))

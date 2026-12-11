@@ -29,8 +29,6 @@ final class AppModel {
   @ObservationIgnored
   @Dependency(\.uuid) private var uuid
   @ObservationIgnored
-  @Dependency(\.date) private var date
-  @ObservationIgnored
   @Dependency(\.setlistNormalizer) private var setlistNormalizer
   @ObservationIgnored
   @Dependency(\.apiKeyStore) private var apiKeyStore
@@ -209,29 +207,10 @@ final class AppModel {
     }
   }
 
-  func previewCollectionsCopy(from backup: OtherMacBackup) throws -> CollectionsCopyPreview {
-    try CollectionsCopy.preview(from: backup.url, into: database)
-  }
-
-  func copyCollections(from backup: OtherMacBackup) throws -> CollectionsCopyCounts {
-    let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-    let backupDirectory = support.appending(path: "VinylFever/Backups", directoryHint: .isDirectory)
-    try VinylFeverDatabase.makeBackup(of: database, in: backupDirectory.path(percentEncoded: false))
-    let startedAt = date()
-    let counts = try CollectionsCopy.copy(from: backup.url, into: database)
-    let summary = "Copied \(counts.collections) collections, \(counts.policies) policies, \(counts.recipes) recipes, \(counts.artistAliases) artist aliases, and \(counts.sourceLabels) source labels from \(backup.host) (\(backup.date))."
-    let run = RunRecord(
-      id: uuid(),
-      showRootPath: backup.url.path(percentEncoded: false),
-      kind: .collectionsCopy,
-      startedAt: startedAt,
-      finishedAt: date(),
-      command: "Copy collections from \(backup.host) backup dated \(backup.date)",
-      exitSummary: summary
-    )
-    try database.write { db in try RunRecord.upsert { run }.execute(db) }
-    runLogErrorMessage = nil
-    return counts
+  func makeCollectionsCopyModel() -> CollectionsCopyModel? {
+    let backups = otherMacBackups()
+    guard !backups.isEmpty else { return nil }
+    return CollectionsCopyModel(backups: backups)
   }
 
   func isCollectionDeleteEnabled(_ album: CompilationAlbum) -> Bool {

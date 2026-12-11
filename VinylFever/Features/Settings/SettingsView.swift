@@ -29,7 +29,7 @@ struct SettingsView: View {
   @State private var backupWarnings: [DailyBackupDatedWarning] = []
   @State private var backupFailure: DailyBackupFailure?
   @State private var otherMacBackups: [OtherMacBackup] = []
-  @State private var isShowingCollectionsCopy = false
+  @State private var collectionsCopyModel: CollectionsCopyModel?
   @Dependency(\.librarySnapshotStore) private var librarySnapshotStore
   @Dependency(\.playlistRolesStore) private var playlistRolesStore
   @Dependency(\.listeningStore) private var listeningStore
@@ -177,7 +177,7 @@ struct SettingsView: View {
               .foregroundStyle(.red)
             Text(backupFailure.message).foregroundStyle(.secondary).textSelection(.enabled)
           }
-          Button("Copy Collections from Another Mac…") { isShowingCollectionsCopy = true }
+          Button("Copy Collections from Another Mac…") { collectionsCopyModel = model.makeCollectionsCopyModel() }
             .disabled(otherMacBackups.isEmpty || context != .live)
           Button("Show in Finder") { NSWorkspace.shared.open(backupRoot) }
         } header: {
@@ -239,8 +239,8 @@ struct SettingsView: View {
     }
     .frame(minWidth: 620, minHeight: 420)
     .sheet(isPresented: $isShowingArtistAliases) { ArtistAliasesView() }
-    .sheet(isPresented: $isShowingCollectionsCopy) {
-      CollectionsCopySheet(model: model, backups: otherMacBackups)
+    .sheet(item: $collectionsCopyModel) { copyModel in
+      CollectionsCopySheet(model: copyModel)
     }
     .sheet(isPresented: $isShowingPlaylistRoles, onDismiss: { Task { await refreshTasteStatus() } }) {
       PlaylistRolesView(initialFilter: playlistRolesInitialFilter)

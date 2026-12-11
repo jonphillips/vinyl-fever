@@ -3,46 +3,39 @@ import VinylFeverCore
 
 struct CollectionsCopySheet: View {
   @Environment(\.dismiss) private var dismiss
-  @Bindable var model: AppModel
-  let backups: [OtherMacBackup]
-  @State private var selectedHost: String?
-  @State private var preview: CollectionsCopyPreview?
-  @State private var copied: CollectionsCopyCounts?
-  @State private var errorMessage: String?
-  @State private var isLoading = false
-
-  private var selectedBackup: OtherMacBackup? { backups.first { $0.host == selectedHost } }
+  @Bindable var model: CollectionsCopyModel
 
   var body: some View {
     NavigationStack {
       Form {
-        if let copied {
+        if case .copied(let counts) = model.state {
           Section("Copied") {
-            Text("Copied \(countsDescription(copied)) from \(selectedBackup?.host ?? "another Mac").")
+            Text("Copied \(model.countsDescription(counts)) from \(model.selectedBackup?.host ?? "another Mac").")
             Text("Collections, policies, recipes, aliases, and source labels already on this Mac were kept.")
               .foregroundStyle(.secondary)
           }
         } else {
           Section("Other Mac") {
-            Picker("Backup", selection: $selectedHost) {
+            Picker("Backup", selection: selectedHost) {
               Text("Choose a Mac").tag(String?.none)
-              ForEach(backups) { backup in
-                Text("\(backup.host) — \(displayDate(backup.date))")
-                  .tag(String?.some(backup.host))
+              ForEach(model.backups) { backup in
+                Text(model.backupTitle(backup)).tag(String?.some(backup.host))
               }
             }
-            .onChange(of: selectedHost) { _, _ in loadPreview() }
           }
 
-          if let selectedBackup, isStale(selectedBackup.date) {
+          if model.selectedBackup != nil, model.isStale {
             Text("This is that Mac's newest backup. If you've changed collections there since, open Vinyl Fever on that Mac first. It backs up once a day, when it launches or polls.")
               .font(.callout)
               .foregroundStyle(.secondary)
           }
 
-          if isLoading {
-            ProgressView("Checking backup…")
-          } else if let preview {
+          switch model.state {
+          case .choosing:
+            EmptyView()
+          case .loading:
+            ProgressView("Working…")
+          case let .previewed(preview):
             Section("Backup contents") {
               LabeledContent("Collections", value: "\(preview.available.collections)")
               LabeledContent("Policies", value: "\(preview.available.policies)")
@@ -51,17 +44,19 @@ struct CollectionsCopySheet: View {
               LabeledContent("Source labels", value: "\(preview.available.sourceLabels)")
             }
             Section("New here") {
-              Text(countsDescription(preview.newHere))
+              Text(model.countsDescription(preview.newHere))
               if preview.newHere.total == 0 {
                 Text("Nothing is new. Copy is disabled.").foregroundStyle(.secondary)
               }
             }
-          }
-
-          if let errorMessage {
-            Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+          case .copied:
+            EmptyView()
+          case let .failed(message):
+            Label(message, systemImage: "exclamationmark.triangle.fill")
               .foregroundStyle(.red)
               .textSelection(.enabled)
+            Button("Try Again") { Task { await model.retryPreview() } }
+              .disabled(model.selectedBackup == nil)
           }
         }
       }
@@ -69,65 +64,35 @@ struct CollectionsCopySheet: View {
       .navigationTitle("Copy Collections from Another Mac")
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button(copied == nil ? "Cancel" : "Done") { dismiss() }
+          Button(isCopied ? "Done" : "Cancel") { dismiss() }
         }
-        if copied == nil {
+        if !isCopied {
           ToolbarItem(placement: .confirmationAction) {
-            Button("Copy") { copy() }
+            Button("Copy") { Task { await model.copy() } }
               .keyboardShortcut(.defaultAction)
-              .disabled(preview?.newHere.total == 0 || preview == nil || isLoading || selectedBackup == nil)
+              .disabled(!model.isCopyEnabled)
           }
         }
       }
       .frame(minWidth: 520, minHeight: 440)
     }
-    .onAppear {
-      if selectedHost == nil { selectedHost = backups.first?.host }
-      loadPreview()
+    .task {
+      guard model.selectedBackup == nil, let backup = model.backups.first else { return }
+      await model.select(backup)
     }
   }
 
-  private func loadPreview() {
-    guard let selectedBackup else { preview = nil; return }
-    isLoading = true
-    errorMessage = nil
-    do {
-      preview = try model.previewCollectionsCopy(from: selectedBackup)
-    } catch {
-      preview = nil
-      errorMessage = error.localizedDescription
-    }
-    isLoading = false
+  private var selectedHost: Binding<String?> {
+    Binding(
+      get: { model.selectedBackup?.host },
+      set: { host in
+        Task { await model.select(model.backups.first { $0.host == host }) }
+      }
+    )
   }
 
-  private func copy() {
-    guard let selectedBackup else { return }
-    do {
-      copied = try model.copyCollections(from: selectedBackup)
-      preview = nil
-      errorMessage = nil
-    } catch {
-      errorMessage = error.localizedDescription
-    }
-  }
-
-  private func countsDescription(_ counts: CollectionsCopyCounts) -> String {
-    "\(counts.collections) collections, \(counts.policies) policies, \(counts.recipes) recipes, \(counts.artistAliases) artist aliases, \(counts.sourceLabels) source labels"
-  }
-
-  private func displayDate(_ value: String) -> String {
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.dateFormat = "yyyy-MM-dd"
-    return formatter.date(from: value)?.formatted(date: .abbreviated, time: .omitted) ?? value
-  }
-
-  private func isStale(_ value: String) -> Bool {
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.timeZone = TimeZone(secondsFromGMT: 0)
-    formatter.dateFormat = "yyyy-MM-dd"
-    guard let date = formatter.date(from: value), let days = Calendar.current.dateComponents([.day], from: date, to: .now).day else { return false }
-    return days > 7
+  private var isCopied: Bool {
+    if case .copied = model.state { return true }
+    return false
   }
 }

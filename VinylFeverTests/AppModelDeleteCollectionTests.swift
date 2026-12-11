@@ -72,6 +72,45 @@ struct AppModelDeleteCollectionTests {
     #expect(model.isCollectionDeleteEnabled(makeAlbum()))
   }
 
+  @Test("deleting the open collection clears its append state but deleting another leaves it open")
+  func clearsOnlyTheDeletedOpenAppend() async throws {
+    let database = try testDatabase()
+    let openAlbum = makeAlbum()
+    let otherAlbum = makeAlbum()
+    let untouchedAlbum = makeAlbum()
+    try await database.write { db in
+      try CompilationAlbum.upsert { openAlbum }.execute(db)
+      try CompilationAlbum.upsert { otherAlbum }.execute(db)
+      try CompilationAlbum.upsert { untouchedAlbum }.execute(db)
+    }
+    let model = withDependencies {
+      $0.defaultDatabase = database
+      $0.collectionInboxClient.drain = { _ in }
+      $0.collectionInboxClient.summary = { [] }
+    } operation: { AppModel() }
+
+    let openFolder = URL(filePath: "/tmp/open-collection")
+    model.compilationAppendAlbumID = openAlbum.id
+    model.compilationAppendFolder = openFolder
+    model.compilationApplyState = .failed("apply")
+    model.compilationConversionState = .failed("convert")
+    model.compilationImportState = .failed("import")
+    #expect(model.deleteCollection(openAlbum))
+    #expect(model.compilationAppendAlbumID == nil)
+    #expect(model.compilationAppendFolder == nil)
+    #expect(model.compilationApplyState == .idle)
+    #expect(model.compilationConversionState == .idle)
+    #expect(model.compilationImportState == .idle)
+
+    model.compilationAppendAlbumID = otherAlbum.id
+    model.compilationAppendFolder = openFolder
+    model.compilationApplyState = .failed("keep open")
+    #expect(model.deleteCollection(untouchedAlbum))
+    #expect(model.compilationAppendAlbumID == otherAlbum.id)
+    #expect(model.compilationAppendFolder == openFolder)
+    #expect(model.compilationApplyState == .failed("keep open"))
+  }
+
   private func testDatabase() throws -> any DatabaseWriter {
     try VinylFeverDatabase.open(path: FileManager.default.temporaryDirectory
       .appending(path: "DeleteCollection-\(UUID().uuidString).sqlite").path(percentEncoded: false))

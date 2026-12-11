@@ -5,6 +5,12 @@ public struct OtherMacBackup: Equatable, Identifiable, Sendable {
   public var date: String
   public var url: URL
 
+  public init(host: String, date: String, url: URL) {
+    self.host = host
+    self.date = date
+    self.url = url
+  }
+
   public var id: String { host }
 }
 

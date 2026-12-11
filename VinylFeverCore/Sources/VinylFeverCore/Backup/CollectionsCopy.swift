@@ -9,12 +9,25 @@ public struct CollectionsCopyCounts: Equatable, Sendable {
   public var artistAliases: Int = 0
   public var sourceLabels: Int = 0
 
+  public init(collections: Int = 0, policies: Int = 0, recipes: Int = 0, artistAliases: Int = 0, sourceLabels: Int = 0) {
+    self.collections = collections
+    self.policies = policies
+    self.recipes = recipes
+    self.artistAliases = artistAliases
+    self.sourceLabels = sourceLabels
+  }
+
   public var total: Int { collections + policies + recipes + artistAliases + sourceLabels }
 }
 
 public struct CollectionsCopyPreview: Equatable, Sendable {
   public var available: CollectionsCopyCounts
   public var newHere: CollectionsCopyCounts
+
+  public init(available: CollectionsCopyCounts, newHere: CollectionsCopyCounts) {
+    self.available = available
+    self.newHere = newHere
+  }
 }
 
 public enum CollectionsCopyError: Error, LocalizedError {
