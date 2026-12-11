@@ -139,11 +139,7 @@ struct CollectionsView: View {
       model.compilationAppendFolder = nil
       model.compilationAppendAlbumID = nil
     }
-    .onChange(of: albums.map(\.id)) { _, albumIDs in
-      if let selectedAlbumID, !albumIDs.contains(selectedAlbumID) {
-        selectedAlbumID = nil
-      }
-    }
+    .onChange(of: albums.map(\.id)) { _, albumIDs in clearSelectionIfDeleted(albumIDs: albumIDs) }
     .toolbar {
       ToolbarItem {
         Button(action: openSeedFolder) {
@@ -231,6 +227,11 @@ struct CollectionsView: View {
     panel.canCreateDirectories = false
     panel.prompt = prompt
     return panel.runModal() == .OK ? panel.url : nil
+  }
+
+  private func clearSelectionIfDeleted(albumIDs: [CompilationAlbum.ID]) {
+    guard let selectedAlbumID, !albumIDs.contains(selectedAlbumID) else { return }
+    selectedAlbumID = nil
   }
 
 }
