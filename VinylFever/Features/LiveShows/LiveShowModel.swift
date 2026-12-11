@@ -25,8 +25,11 @@ final class LiveShowModel {
   var scannedShowFolder: ScannedShowFolder?
   var scanErrorMessage: String?
   var setlistInput = ""
+  var setlistOrigin: SetlistOrigin = .filenames
   var setlistDraft: SetlistDraft? {
-    didSet { scheduleSetlistAutosave() }
+    didSet {
+      if !isLoadingSetlistDraft { scheduleSetlistAutosave() }
+    }
   }
   var setlistErrorMessage: String?
   var setlistNormalizationState: SetlistNormalizationRunState = .idle
@@ -47,6 +50,7 @@ final class LiveShowModel {
   var runLogErrorMessage: String?
 
   @ObservationIgnored private var setlistAutosaveTask: Task<Void, Never>?
+  @ObservationIgnored private var isLoadingSetlistDraft = false
 
   /// The one-second delay is the M28 S1 autosave debounce from the accepted brief.
   private static let setlistAutosaveDebounce = Duration.seconds(1)
@@ -141,6 +145,7 @@ final class LiveShowModel {
     do {
       scannedShowFolder = try fileSystemClient.scanShowFolder(root: url)
       setlistDraft = nil
+      setlistOrigin = .filenames
       selectedSourceLabelID = nil
       setlistInput = ""
       setlistNormalizationState = .idle
@@ -240,6 +245,7 @@ final class LiveShowModel {
     scanErrorMessage = nil
     setlistInput = ""
     setlistDraft = nil
+    setlistOrigin = .filenames
     setlistErrorMessage = nil
     currentMetadataByFileID = [:]
     resetPlanRun()
@@ -249,6 +255,9 @@ final class LiveShowModel {
     do {
       setlistInput = try loadTextFile(at: url)
       await applySetlistInput()
+      if SetlistText.isFormatted(setlistInput), let setlistDraft {
+        loadSetlistDraft(setlistDraft, origin: .formatted(url))
+      }
       setlistErrorMessage = nil
     } catch {
       setlistErrorMessage = error.localizedDescription
@@ -300,7 +309,8 @@ final class LiveShowModel {
     case let .parse(candidate):
       if SetlistText.isFormatted(candidate.text) {
         setlistInput = candidate.text
-        setlistDraft = SetlistParser().parse(candidate.text)
+        let origin: SetlistOrigin = candidate.url == workingURL ? .savedReview : .formatted(candidate.url)
+        loadSetlistDraft(SetlistParser().parse(candidate.text), origin: origin)
         syncSelectedSourceLabel(to: setlistDraft?.tags.source ?? .unknown)
         setlistErrorMessage = nil
       } else {
@@ -310,7 +320,7 @@ final class LiveShowModel {
       await normalizeOrFallback(candidate, for: folder)
     case .filenames:
       setlistInput = ""
-      setlistDraft = filenameDraft(for: folder)
+      loadSetlistDraft(filenameDraft(for: folder), origin: .filenames)
       setlistErrorMessage = nil
     }
   }
@@ -318,7 +328,7 @@ final class LiveShowModel {
   private func normalizeOrFallback(_ candidate: SetlistSourceCandidate, for folder: ScannedShowFolder) async {
     setlistInput = candidate.text
     guard isFrontierConfigured else {
-      setlistDraft = filenameDraft(for: folder)
+      loadSetlistDraft(filenameDraft(for: folder), origin: .filenames)
       setlistErrorMessage = "Raw notes need a saved Claude key. Filenames remain the titles until one is available."
       return
     }
@@ -327,7 +337,7 @@ final class LiveShowModel {
       let result = try await setlistNormalizer.normalize(candidate.text)
       guard scannedShowFolder?.root == folder.root else { return }
       setlistNormalizationState = .completed(result)
-      setlistDraft = result.draft
+      loadSetlistDraft(result.draft, origin: .readWithAI(result))
       syncSelectedSourceLabel(to: result.draft.tags.source)
       setlistErrorMessage = nil
     } catch is CancellationError {
@@ -336,7 +346,7 @@ final class LiveShowModel {
       guard scannedShowFolder?.root == folder.root else { return }
       setlistNormalizationState = .failed(error.localizedDescription)
       setlistErrorMessage = error.localizedDescription
-      setlistDraft = filenameDraft(for: folder)
+      loadSetlistDraft(filenameDraft(for: folder), origin: .filenames)
     }
   }
 
@@ -346,6 +356,17 @@ final class LiveShowModel {
         SetlistTrack(id: uuid(), title: pair.0)
       }
     )
+  }
+
+  private func loadSetlistDraft(_ draft: SetlistDraft, origin: SetlistOrigin) {
+    setlistAutosaveTask?.cancel()
+    setlistOrigin = origin
+    isLoadingSetlistDraft = true
+    setlistDraft = draft
+    isLoadingSetlistDraft = false
+    if origin != .filenames {
+      scheduleSetlistAutosave()
+    }
   }
 
   private func applySelectedSourceLabel() {
@@ -375,7 +396,7 @@ final class LiveShowModel {
         let working = folder.root.appendingPathComponent(ApplyPlan.workingDirectoryName, isDirectory: true)
         try await fileOperationClient.createDirectory(working)
         try await fileOperationClient.writeData(
-          Data(SetlistText.render(draft).utf8),
+          Data(SetlistText.render(draft, numbered: true).utf8),
           working.appendingPathComponent("setlist.txt")
         )
       } catch is CancellationError {
@@ -413,7 +434,7 @@ final class LiveShowModel {
     do {
       let result = try await setlistNormalizer.normalize(rawInput)
       setlistNormalizationState = .completed(result)
-      setlistDraft = result.draft
+      loadSetlistDraft(result.draft, origin: .readWithAI(result))
       syncSelectedSourceLabel(to: result.draft.tags.source)
       setlistErrorMessage = nil
     } catch is CancellationError {
@@ -986,6 +1007,13 @@ enum LiveShowPhase: Equatable {
   case imported
   case inMusicPartial
   case inMusic
+}
+
+enum SetlistOrigin: Equatable {
+  case savedReview
+  case formatted(URL)
+  case readWithAI(SetlistNormalizationResult)
+  case filenames
 }
 
 /// The five steps of an import, in order. `phase` names the one a run stopped at.

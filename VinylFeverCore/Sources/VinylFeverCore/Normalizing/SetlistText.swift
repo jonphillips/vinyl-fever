@@ -55,9 +55,9 @@ public enum SetlistText {
     return "\(date): \(location) - \(venue) (\(sourceToken(tags.source)))"
   }
 
-  /// The full `setlist.txt`: tags block, one blank line, then the plain stacked track
-  /// titles (no numbers, no notes, no headers — the format keeps the list bare).
-  public static func render(_ draft: SetlistDraft) -> String {
+  /// The full `setlist.txt`: tags block, one blank line, then track titles. The canonical
+  /// output is plain stacked titles; `numbered` preserves blank rows in Working drafts.
+  public static func render(_ draft: SetlistDraft, numbered: Bool = false) -> String {
     let tags = draft.tags
     var lines = [
       "ARTIST: \(draft.tags.artist.text)",
@@ -68,9 +68,18 @@ public enum SetlistText {
       "LOCATION: \(value(tags.location.text, unknown: "Unknown Location"))",
       "",
     ]
-    lines += draft.tracks
-      .map { $0.title.trimmingCharacters(in: .whitespacesAndNewlines) }
-      .filter { !$0.isEmpty }
+    if numbered {
+      let width = max(2, String(draft.tracks.count).count)
+      lines += draft.tracks.enumerated().map { index, track in
+        let title = track.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let number = String(format: "%0*d", width, index + 1)
+        return title.isEmpty ? "\(number)." : "\(number). \(title)"
+      }
+    } else {
+      lines += draft.tracks
+        .map { $0.title.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .filter { !$0.isEmpty }
+    }
     return lines.joined(separator: "\n") + "\n"
   }
 

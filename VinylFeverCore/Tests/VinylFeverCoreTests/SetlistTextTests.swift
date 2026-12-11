@@ -135,4 +135,20 @@ struct SetlistTextTests {
     #expect(parsedMetadata.sortAlbum == originalMetadata.sortAlbum)
     #expect(parsed.tags.source == .value("FM"))
   }
+
+  @Test
+  func numberedWorkingSetlistRoundTripsEveryTrackTitle() {
+    let titles = ["Intro", "", "Encore", "Set 2", "Medley: A / B", "05 Song"]
+    let draft = SetlistDraft(
+      tracks: titles.enumerated().map { index, title in
+        SetlistTrack(id: UUID(index + 1), title: title)
+      }
+    )
+
+    let rendered = SetlistText.render(draft, numbered: true)
+    let parsed = SetlistParser().parse(rendered)
+
+    #expect(SetlistText.isFormatted(rendered))
+    #expect(parsed.tracks.map(\.title) == titles)
+  }
 }
