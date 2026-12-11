@@ -6,6 +6,15 @@ plan PR moves it into a milestone or effort and sets `docs/NEXT_UP.md`.
 
 ## Candidates & parked work
 
+- **Sync the collection tables with CloudKit?** (Jon, 2026-12-11, after moving to the Mac mini
+  found its Collections empty.) Not now: the data configures file work on the Mac with the music
+  library, moves between Macs are rare and one-way, and
+  [Copy collections from another Mac](efforts/copy-collections-from-another-mac.md) covers them.
+  **Revisit when** Jon edits collections on two Macs as a habit, or wants collections or policies
+  on the iPhone (filing a song into Power Pop Keepers from the phone, say). Then sync only
+  `compilationAlbums`, `collectionPolicies`, `collectionRecipes`, `artistAliases`, and custom
+  source labels; `appSettings` and run history stay on each Mac. The existing rows need the house
+  sync laws' data migration to upload (`persistence-and-sync.md`).
 - **A visible "recent activity" view** (Jon, 2026-12-06). Codex staged "Between Stations" from
   chat. Auto-create made it in Apple Music six seconds later (`p.KmYDFmvl8P`) and moved the
   playlist file to `PlaylistInbox/Processed/`. Jon then went looking for it on the Mac's staged
