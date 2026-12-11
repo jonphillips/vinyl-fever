@@ -14,6 +14,9 @@ struct CollectionsView: View {
   private var persistedSettings: [AppSetting]
   @State private var selectedAlbumID: CompilationAlbum.ID?
   @State private var editingAlbum: CompilationAlbum?
+  @State private var otherMacBackups: [OtherMacBackup] = []
+  @State private var isShowingCollectionsCopy = false
+  @State private var isConfirmingSelectedDelete = false
 
   var body: some View {
     let selectedAlbum = albums.first { $0.id == selectedAlbumID }
@@ -37,6 +40,12 @@ struct CollectionsView: View {
           albums: albums,
           selectedAlbumID: $selectedAlbumID,
           edit: { editingAlbum = $0 },
+          copyFromAnotherMac: otherMacBackups.isEmpty ? nil : { isShowingCollectionsCopy = true },
+          delete: { album in
+            if model.deleteCollection(album), selectedAlbumID == album.id { selectedAlbumID = nil }
+          },
+          deleteEnabled: model.isCollectionDeleteEnabled,
+          stagedCount: { model.inboxFilesByAlbumID[$0.id]?.count ?? 0 },
           onDropAudio: { album, urls in
             stageDroppedFiles(onto: album, urls: urls)
           }
@@ -130,6 +139,11 @@ struct CollectionsView: View {
       model.compilationAppendFolder = nil
       model.compilationAppendAlbumID = nil
     }
+    .onChange(of: albums.map(\.id)) { _, albumIDs in
+      if let selectedAlbumID, !albumIDs.contains(selectedAlbumID) {
+        selectedAlbumID = nil
+      }
+    }
     .toolbar {
       ToolbarItem {
         Button(action: openSeedFolder) {
@@ -137,14 +151,37 @@ struct CollectionsView: View {
         }
       }
     }
+    .onDeleteCommand {
+      guard let selectedAlbum, model.isCollectionDeleteEnabled(selectedAlbum) else { return }
+      isConfirmingSelectedDelete = true
+    }
+    .confirmationDialog(
+      selectedAlbum.map { "Delete “\($0.name)”?" } ?? "Delete collection?",
+      isPresented: $isConfirmingSelectedDelete
+    ) {
+      if let selectedAlbum {
+        Button("Delete", role: .destructive) {
+          if model.deleteCollection(selectedAlbum) { selectedAlbumID = nil }
+        }
+      }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      if let selectedAlbum {
+        Text(collectionDeleteMessage(selectedAlbum.name, stagedCount: model.inboxFilesByAlbumID[selectedAlbum.id]?.count ?? 0))
+      }
+    }
     .sheet(item: $editingAlbum) { album in
       CompilationAlbumEditSheet(album: album, model: model)
+    }
+    .sheet(isPresented: $isShowingCollectionsCopy) {
+      CollectionsCopySheet(model: model, backups: otherMacBackups)
     }
     .task(id: AppSetting.current(from: persistedSettings)) {
       await model.refreshToolStatuses(settings: AppSetting.current(from: persistedSettings))
     }
     .task {
       model.refreshInboxSummary()
+      otherMacBackups = model.otherMacBackups()
     }
   }
 
@@ -196,6 +233,11 @@ struct CollectionsView: View {
     return panel.runModal() == .OK ? panel.url : nil
   }
 
+}
+
+private func collectionDeleteMessage(_ name: String, stagedCount: Int) -> String {
+  let inbox = stagedCount == 0 ? "" : " Its \(stagedCount) staged file\(stagedCount == 1 ? "" : "s") in the Inbox will be removed too."
+  return "Removes \(name) from Vinyl Fever. Songs already in Music and your original files aren't touched.\(inbox)"
 }
 
 @MainActor
@@ -353,6 +395,10 @@ private struct CollectionRegistrySection: View {
   let albums: [CompilationAlbum]
   @Binding var selectedAlbumID: CompilationAlbum.ID?
   let edit: (CompilationAlbum) -> Void
+  let copyFromAnotherMac: (() -> Void)?
+  let delete: (CompilationAlbum) -> Void
+  let deleteEnabled: (CompilationAlbum) -> Bool
+  let stagedCount: (CompilationAlbum) -> Int
   let onDropAudio: (CompilationAlbum, [URL]) -> Void
 
   private let columns = Array(repeating: GridItem(.flexible(), spacing: 16), count: 3)
@@ -360,7 +406,12 @@ private struct CollectionRegistrySection: View {
   var body: some View {
     CollectionSection(title: "Registry", systemImage: "rectangle.stack", count: albums.count) {
       if albums.isEmpty {
-        EmptyCollectionRow(title: "No compilation albums registered")
+        VStack(alignment: .leading, spacing: 10) {
+          EmptyCollectionRow(title: "No compilation albums registered")
+          if let copyFromAnotherMac {
+            Button("Copy from Another Mac…", action: copyFromAnotherMac)
+          }
+        }
       } else {
         LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
           ForEach(albums) { album in
@@ -372,6 +423,9 @@ private struct CollectionRegistrySection: View {
                 selectedAlbumID = selectedAlbumID == album.id ? nil : album.id
               },
               edit: { edit(album) },
+              delete: { delete(album) },
+              deleteEnabled: deleteEnabled(album),
+              stagedCount: stagedCount(album),
               onDropAudio: { urls in onDropAudio(album, urls) }
             )
           }
@@ -388,8 +442,12 @@ private struct CompilationAlbumTileButton: View {
   let isSelected: Bool
   let toggleSelect: () -> Void
   let edit: () -> Void
+  let delete: () -> Void
+  let deleteEnabled: Bool
+  let stagedCount: Int
   let onDropAudio: ([URL]) -> Void
   @State private var isDropTargeted = false
+  @State private var isConfirmingDelete = false
 
   var body: some View {
     Button(action: toggleSelect) {
@@ -398,6 +456,14 @@ private struct CompilationAlbumTileButton: View {
     .buttonStyle(.plain)
     .contextMenu {
       Button("Edit…", action: edit)
+      Button("Delete Collection…", role: .destructive) { isConfirmingDelete = true }
+        .disabled(!deleteEnabled)
+    }
+    .confirmationDialog("Delete “\(album.name)”?", isPresented: $isConfirmingDelete) {
+      Button("Delete", role: .destructive, action: delete)
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text(collectionDeleteMessage(album.name, stagedCount: stagedCount))
     }
     .simultaneousGesture(
       TapGesture(count: 2)
@@ -430,6 +496,7 @@ private struct CompilationAlbumEditSheet: View {
   @State private var groupingTokens: String
   @State private var coverData: Data?
   @State private var coverErrorMessage: String?
+  @State private var isConfirmingDelete = false
 
   init(album: CompilationAlbum, model: AppModel) {
     self.album = album
@@ -509,6 +576,11 @@ private struct CompilationAlbumEditSheet: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: 440, alignment: .leading)
         }
+
+        Section {
+          Button("Delete Collection…", role: .destructive) { isConfirmingDelete = true }
+            .disabled(!model.isCollectionDeleteEnabled(album))
+        }
       }
       .navigationTitle("Edit Compilation Album")
       .toolbar {
@@ -522,6 +594,14 @@ private struct CompilationAlbumEditSheet: View {
       }
     }
     .frame(minWidth: 600, minHeight: 480)
+    .confirmationDialog("Delete “\(album.name)”?", isPresented: $isConfirmingDelete) {
+      Button("Delete", role: .destructive) {
+        if model.deleteCollection(album) { dismiss() }
+      }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text(collectionDeleteMessage(album.name, stagedCount: model.inboxFilesByAlbumID[album.id]?.count ?? 0))
+    }
   }
 
   @ViewBuilder

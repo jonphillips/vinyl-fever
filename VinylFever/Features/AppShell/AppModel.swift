@@ -5,6 +5,7 @@ import LLMClientKit
 import Observation
 import SQLiteData
 import VinylFeverCore
+import VinylFeverListening
 
 @MainActor
 @Observable
@@ -27,6 +28,8 @@ final class AppModel {
   @Dependency(\.defaultDatabase) private var database
   @ObservationIgnored
   @Dependency(\.uuid) private var uuid
+  @ObservationIgnored
+  @Dependency(\.date) private var date
   @ObservationIgnored
   @Dependency(\.setlistNormalizer) private var setlistNormalizer
   @ObservationIgnored
@@ -65,6 +68,10 @@ final class AppModel {
   var compilationAppendComments = ""
   @ObservationIgnored
   private var compilationAppendRebuildTask: Task<Void, Never>?
+  @ObservationIgnored
+  private var compilationAppendBuildID: Int?
+  @ObservationIgnored
+  private var compilationAppendBuildGeneration = 0
   var compilationAppendFiles: [ScannedAudioFile] = []
   var compilationAppendMetadataByFileID: [ScannedAudioFile.ID: AudioMetadataLoadState] = [:]
   /// All recipe proposals are retained for the append preview. Issue-flagged
@@ -189,6 +196,71 @@ final class AppModel {
       sourceLabelErrorMessage = nil
     } catch {
       sourceLabelErrorMessage = error.localizedDescription
+    }
+  }
+
+  func otherMacBackups() -> [OtherMacBackup] {
+    do {
+      let root = VinylFeverListeningPaths.iCloudRoot.appending(path: "Backups", directoryHint: .isDirectory)
+      return try OtherMacBackups.list(iCloudBackupRoot: root, thisHost: ListeningStore.liveHostName())
+    } catch {
+      runLogErrorMessage = error.localizedDescription
+      return []
+    }
+  }
+
+  func previewCollectionsCopy(from backup: OtherMacBackup) throws -> CollectionsCopyPreview {
+    try CollectionsCopy.preview(from: backup.url, into: database)
+  }
+
+  func copyCollections(from backup: OtherMacBackup) throws -> CollectionsCopyCounts {
+    let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    let backupDirectory = support.appending(path: "VinylFever/Backups", directoryHint: .isDirectory)
+    try VinylFeverDatabase.makeBackup(of: database, in: backupDirectory.path(percentEncoded: false))
+    let startedAt = date()
+    let counts = try CollectionsCopy.copy(from: backup.url, into: database)
+    let summary = "Copied \(counts.collections) collections, \(counts.policies) policies, \(counts.recipes) recipes, \(counts.artistAliases) artist aliases, and \(counts.sourceLabels) source labels from \(backup.host) (\(backup.date))."
+    let run = RunRecord(
+      id: uuid(),
+      showRootPath: backup.url.path(percentEncoded: false),
+      kind: .collectionsCopy,
+      startedAt: startedAt,
+      finishedAt: date(),
+      command: "Copy collections from \(backup.host) backup dated \(backup.date)",
+      exitSummary: summary
+    )
+    try database.write { db in try RunRecord.upsert { run }.execute(db) }
+    runLogErrorMessage = nil
+    return counts
+  }
+
+  func isCollectionDeleteEnabled(_ album: CompilationAlbum) -> Bool {
+    guard compilationAppendAlbumID == album.id else { return true }
+    return compilationAppendRebuildTask == nil
+      && compilationAppendBuildID == nil
+      && !compilationApplyState.isRunning
+      && !compilationConversionState.isRunning
+      && !compilationImportState.isRunning
+  }
+
+  @discardableResult
+  func deleteCollection(_ album: CompilationAlbum) -> Bool {
+    guard isCollectionDeleteEnabled(album) else { return false }
+    do {
+      try collectionInboxClient.drain(album.id)
+      try database.write { db in try CompilationAlbum.find(album.id).delete().execute(db) }
+      if compilationAppendAlbumID == album.id {
+        resetCompilationAppendPreview()
+        compilationApplyState = .idle
+        compilationConversionState = .idle
+        compilationImportState = .idle
+      }
+      refreshInboxSummary()
+      runLogErrorMessage = nil
+      return true
+    } catch {
+      runLogErrorMessage = error.localizedDescription
+      return false
     }
   }
 
@@ -514,6 +586,12 @@ final class AppModel {
   }
 
   func buildCompilationAppendPlan(entry: CompilationAlbum, sourceFolder: URL) async {
+    compilationAppendBuildGeneration += 1
+    let buildID = compilationAppendBuildGeneration
+    compilationAppendBuildID = buildID
+    defer {
+      if compilationAppendBuildID == buildID { compilationAppendBuildID = nil }
+    }
     let isNewAppend = compilationAppendAlbumID != entry.id || compilationAppendFolder != sourceFolder
     if isNewAppend {
       clearCompilationAppendScratch(
