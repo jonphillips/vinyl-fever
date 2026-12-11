@@ -12,6 +12,8 @@ public struct FileOperationClient: Sendable {
   /// Best-effort delete. Removing a URL that does not exist is a no-op, not an error,
   /// so failure-path cleanup can call it unconditionally.
   public var removeItem: @Sendable (_ url: URL) async throws -> Void
+  /// Move a file or folder to the user's Trash.
+  public var trashItem: @Sendable (_ url: URL) async throws -> Void
   public var writeData: @Sendable (_ data: Data, _ destination: URL) async throws -> Void
   public var reveal: @Sendable (_ url: URL) async throws -> Void
 }
