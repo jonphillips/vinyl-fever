@@ -22,7 +22,7 @@ struct LiveShowModelTests {
     #expect(model.setlistDraft?.tracks.map { $0.title } == ["Song"])
     #expect(await calls.count == 0)
     #expect(model.phase == LiveShowPhase.review)
-    #expect(model.primaryAction.title == "Import to Music")
+    #expect(model.primaryAction.title == "Import to Music…")
     #expect(model.primaryAction.enabled == false)
   }
 
@@ -86,7 +86,7 @@ struct LiveShowModelTests {
     model.setlistDraft = nil
     model.setlistNormalizationState = .running
     #expect(model.phase == .reading)
-    #expect(model.primaryAction.title == "Import to Music")
+    #expect(model.primaryAction.title == "Import to Music…")
     #expect(!model.primaryAction.enabled)
     #expect(model.primaryAction.reason == "Reading the setlist.")
   }
@@ -230,18 +230,19 @@ struct LiveShowModelTests {
     let model = Self.makeModel(fixture: fixture, calls: CallCounter(), hasKey: false)
     model.scannedShowFolder = fixture.folder
 
-    model.libraryImportState = .permission(.denied)
+    let plan = Self.applyPlan(for: fixture.folder)
+    model.importRun = .stopped(.addToMusic, "denied", plan, .none)
     #expect(model.phase == .stopped(at: .addToMusic))
-    model.verificationState = .failed("bad")
+    model.importRun = .stopped(.verify, "bad", plan, .none)
     #expect(model.phase == .stopped(at: .verify))
-    model.conversionState = .failed("bad")
+    model.importRun = .stopped(.convert, "bad", plan, .none)
     #expect(model.phase == .stopped(at: .convert))
-    model.applyState = .failed("bad")
+    model.importRun = .stopped(.build, "bad", plan, .none)
     #expect(model.phase == .stopped(at: .build))
-    #expect(model.primaryAction == LiveShowPrimaryAction(title: "Try Again", enabled: true))
+    #expect(model.primaryAction == LiveShowPrimaryAction(title: "Try Again", enabled: true, command: .tryAgain))
 
     model.resetPlanRun()
-    model.libraryReadState = .failed("Music didn't answer")
+    model.importRun = .stopped(.confirmInMusic, "Music didn't answer", plan, .none)
     #expect(model.phase == .stopped(at: .confirmInMusic))
   }
 
@@ -254,13 +255,35 @@ struct LiveShowModelTests {
     #expect(model.primaryAction == LiveShowPrimaryAction(title: "Open…", enabled: true))
 
     model.scannedShowFolder = fixture.folder
-    model.libraryReadState = .completed(Self.resolvedResolution())
+    model.importRun = .inMusic(
+      Self.applyPlan(for: fixture.folder),
+      Self.successfulApply(root: fixture.root),
+      Self.successfulConversion(root: fixture.root),
+      Self.successfulVerification(root: fixture.root),
+      Self.successfulImport(root: fixture.root),
+      Self.resolvedResolution()
+    )
     #expect(model.phase == .inMusic)
-    #expect(model.primaryAction == LiveShowPrimaryAction(title: "Clean Up & Close…", enabled: true))
+    #expect(model.primaryAction == LiveShowPrimaryAction(title: "Clean Up & Close…", enabled: true, command: .cleanUpAndClose))
 
     model.setlistDraft = SetlistDraft(tracks: [SetlistTrack(id: UUID(), title: "Song")])
     model.setlistNormalizationState = .running
     #expect(model.phase == .reading)
+  }
+
+  @Test
+  func recentShowFoldersFilterThroughTheDependencyAndPruneWhenRecording() async throws {
+    let fixture = try Fixture(text: "")
+    defer { fixture.remove() }
+    let model = Self.makeModel(fixture: fixture, calls: CallCounter(), hasKey: false, isDirectory: { $0.standardizedFileURL == fixture.root.standardizedFileURL })
+    defer { model.clearRecentShowFolders() }
+    let missing = fixture.root.appendingPathComponent("Missing", isDirectory: true)
+    model.$recentShowFolderPaths.withLock { $0 = [missing.path] }
+
+    #expect(model.recentShowFolders.isEmpty)
+    await Self.scan(model, at: fixture.root)
+    #expect(model.recentShowFolderPaths == [fixture.root.path])
+    #expect(model.recentShowFolders == [fixture.root])
   }
 
   private static func resolvedResolution() -> LibraryResolutionResult {
@@ -280,17 +303,42 @@ struct LiveShowModelTests {
     )
   }
 
+  private static func applyPlan(for folder: ScannedShowFolder) -> ApplyPlan {
+    ApplyPlan(showPlan: ShowPlan(folder: folder, setlist: SetlistDraft(tracks: []), metadata: ShowMetadata(tags: ShowTags())), showRoot: folder.root)
+  }
+
+  private static func successfulApply(root: URL) -> ApplyResult {
+    ApplyResult(run: RunRecord(id: UUID(), showRootPath: root.path, kind: .apply, startedAt: Date(), finishedAt: Date(), command: "test"), appliedTracks: [], exitSummary: "Built")
+  }
+
+  private static func successfulConversion(root: URL) -> ConversionResult {
+    ConversionResult(run: RunRecord(id: UUID(), showRootPath: root.path, kind: .convert, startedAt: Date(), finishedAt: Date(), command: "test"), convertedTracks: [], exitSummary: "Converted")
+  }
+
+  private static func successfulVerification(root: URL) -> VerificationResult {
+    VerificationResult(run: RunRecord(id: UUID(), showRootPath: root.path, kind: .verify, startedAt: Date(), finishedAt: Date(), command: "test"), expectedFileCount: 0, actualFileCount: 0, files: [], exitSummary: "Verified")
+  }
+
+  private static func successfulImport(root: URL) -> ImportResult {
+    ImportResult(run: RunRecord(id: UUID(), showRootPath: root.path, kind: .importLibrary, startedAt: Date(), finishedAt: Date(), command: "test"), tracks: [ImportedTrack(id: UUID(), sourceURL: root.appendingPathComponent("Song.flac"), libraryRef: nil, status: .imported)], exitSummary: "Imported")
+  }
+
   private static func makeModel(
     fixture: Fixture,
     calls: CallCounter,
     hasKey: Bool,
     clock: TestClock<Duration> = TestClock(),
     writes: WriteCounter = WriteCounter(),
-    normalizerFails: Bool = false
+    normalizerFails: Bool = false,
+    isDirectory: @escaping @Sendable (URL) -> Bool = { url in
+      var isDirectory: ObjCBool = false
+      return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
+    }
   ) -> LiveShowModel {
     let result = normalizationResult()
     let id = UUID()
     return withDependencies {
+      $0.fileSystemClient.isDirectory = isDirectory
       $0.fileSystemClient.scanShowFolder = { _ in fixture.folder }
       $0.fileOperationClient.fileExists = { url in FileManager.default.fileExists(atPath: url.path) }
       $0.fileOperationClient.createDirectory = { url in

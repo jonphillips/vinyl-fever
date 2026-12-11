@@ -58,8 +58,10 @@ struct LiveShowPipelineTests {
     #expect(model.phase == .filesReady)
     #expect(model.primaryAction.title == "Import to Music…")
     #expect(await recorder.events == ["apply", "convert", "convert", "verify"])
-    #expect(model.libraryImportState == .idle)
-    #expect(model.libraryReadState == .idle)
+    if case .filesReady = model.importRun {
+    } else {
+      Issue.record("Files-only retry should leave only verified files ready")
+    }
   }
 
   @Test
@@ -77,7 +79,7 @@ struct LiveShowPipelineTests {
       guard let track = model.setlistDraft?.tracks.first else { Issue.record("Expected a track"); return }
       model.setTrackTitle("Edited title", id: track.id)
       #expect(model.phase == .review)
-      #expect(model.applyState == .idle)
+      #expect(model.importRun == .idle)
       await model.importToMusic()
     }
     #expect(await recorder.events == ["apply", "convert", "verify", "apply", "convert", "verify", "import", "read"])
@@ -179,9 +181,10 @@ struct LiveShowPipelineTests {
     defer { fixture.remove() }
     let model = makeModel(fixture: fixture)
     #expect(model.buildFilesAction.enabled)
-    model.libraryReadState = .failed("read failed")
+    let plan = makeApplyPlan(fixture)
+    model.importRun = .stopped(.confirmInMusic, "read failed", plan, .none)
     #expect(!model.buildFilesAction.enabled)
-    model.libraryReadState = .idle
+    model.resetPlanRun()
     let recorder = PipelineRecorder()
     await withDependencies({ $0.liveShowExecutorClient = executors(recorder: recorder) }) {
       await model.buildFilesOnly()
@@ -195,9 +198,16 @@ struct LiveShowPipelineTests {
     let fixture = try Fixture()
     defer { fixture.remove() }
     let model = makeModel(fixture: fixture)
-    model.libraryReadState = .completed(LibraryResolutionResult(albumTitle: "Album", libraryTracks: [], trackResolutions: []))
+    seedVerifiedFiles(model, fixture: fixture)
+    model.importRun = .inMusic(
+      makeApplyPlan(fixture), successfulApply(root: fixture.root), successfulConversion(root: fixture.root),
+      successfulVerification(root: fixture.root), importResult(root: fixture.root),
+      LibraryResolutionResult(albumTitle: "Album", libraryTracks: [], trackResolutions: [
+        LibraryTrackResolution(id: UUID(), producedFile: fixture.root.appendingPathComponent("Song.m4a"), expectedAlbum: "Album", expectedTitle: "Song", expectedTrackNumber: 1, libraryRef: nil),
+      ])
+    )
     #expect(model.phase == .inMusicPartial)
-    #expect(model.primaryAction == LiveShowPrimaryAction(title: "Check Music Again", enabled: true))
+    #expect(model.primaryAction == LiveShowPrimaryAction(title: "Check Music Again", enabled: true, command: .checkMusicAgain))
   }
 
   @Test
@@ -205,8 +215,7 @@ struct LiveShowPipelineTests {
     let fixture = try Fixture()
     defer { fixture.remove() }
     let model = makeModel(fixture: fixture)
-    model.applyState = .completed(ApplyResult(run: runRecord(root: fixture.root, kind: .apply), appliedTracks: [], exitSummary: "Built"))
-    model.conversionState = .failed("convert failed")
+    model.importRun = .stopped(.convert, "convert failed", makeApplyPlan(fixture), .applied(successfulApply(root: fixture.root)))
     #expect(model.stepState(.build) == .succeeded)
     #expect(model.stepState(.convert) == .failed)
     #expect(model.stepState(.verify) == .notStarted)
@@ -227,6 +236,104 @@ struct LiveShowPipelineTests {
       await model.checkMusicAgain()
     }
     #expect(await recorder.events == ["apply", "convert", "verify", "read"])
+  }
+
+  @Test
+  func openingAnotherFolderWhileApplyIsSuspendedLeavesTheActiveRunUntouched() async throws {
+    let first = try Fixture()
+    let second = try Fixture()
+    defer { first.remove(); second.remove() }
+    let latch = ApplyLatch()
+    let model = makeModel(fixture: first)
+    var client = executors(recorder: PipelineRecorder())
+    client.apply = { plan, _ in
+      await latch.pause()
+      return ApplyResult(run: self.runRecord(root: plan.showRoot, kind: .apply), appliedTracks: [], exitSummary: "Built")
+    }
+
+    await withDependencies({ $0.liveShowExecutorClient = client }) {
+      let task = Task { await model.applyShowPlan(model.currentShowPlan!, coverURL: nil) }
+      await latch.waitUntilStarted()
+      await model.scanShowFolder(at: second.root)
+      #expect(model.scannedShowFolder?.root == first.root)
+      if case let .running(step, plan, _) = model.importRun {
+        #expect(step == .build)
+        #expect(plan.showRoot == first.root)
+      } else {
+        Issue.record("The original apply run should remain active")
+      }
+      await latch.release()
+      await task.value
+    }
+  }
+
+  @Test
+  func commandEnablementAndPrimaryMenuAgreementFollowThePhaseTable() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let model = makeModel(fixture: fixture)
+    let plan = makeApplyPlan(fixture)
+    let apply = successfulApply(root: fixture.root)
+    let conversion = successfulConversion(root: fixture.root)
+    let verification = successfulVerification(root: fixture.root)
+    let importResult = ImportResult(run: runRecord(root: fixture.root, kind: .importLibrary), tracks: [ImportedTrack(id: UUID(), sourceURL: fixture.root.appendingPathComponent("Song.flac"), libraryRef: nil, status: .imported)], exitSummary: "Imported")
+    let resolved = LibraryResolutionResult(albumTitle: "Album", libraryTracks: [ImportedTrackRef(id: "track")], trackResolutions: [LibraryTrackResolution(id: UUID(), producedFile: fixture.root.appendingPathComponent("Song.m4a"), expectedAlbum: "Album", expectedTitle: "Song", expectedTrackNumber: 1, libraryRef: ImportedTrackRef(id: "track"))])
+    let partial = LibraryResolutionResult(albumTitle: "Album", libraryTracks: [], trackResolutions: [LibraryTrackResolution(id: UUID(), producedFile: fixture.root.appendingPathComponent("Song.m4a"), expectedAlbum: "Album", expectedTitle: "Song", expectedTrackNumber: 1, libraryRef: nil)])
+
+    model.scannedShowFolder = nil
+    #expect(model.phase == .noShow)
+    for command in [
+      LiveShowCommand.importToMusic, .buildFilesOnly, .tryAgain, .checkMusicAgain,
+      .readSetlistAgain, .useFilenamesAsTitles, .showInFinder, .cleanUpAndClose, .closeShow,
+    ] {
+      #expect(!model.isEnabled(command))
+    }
+    model.scannedShowFolder = fixture.folder
+    model.setlistNormalizationState = .running
+    #expect(model.phase == .reading)
+    #expect(!model.isEnabled(.importToMusic))
+    #expect(!model.isEnabled(.buildFilesOnly))
+    model.setlistNormalizationState = .idle
+
+    let phases: [(LiveShowPhase, ImportRun)] = [
+      (.review, .idle),
+      (.applying, .running(.build, plan, .none)),
+      (.converting, .running(.convert, plan, .applied(apply))),
+      (.verifying, .running(.verify, plan, .converted(apply, conversion))),
+      (.importing, .running(.addToMusic, plan, .verified(apply, conversion, verification))),
+      (.readingMusic, .running(.confirmInMusic, plan, .imported(apply, conversion, verification, importResult))),
+      (.stopped(at: .convert), .stopped(.convert, "failed", plan, .applied(apply))),
+      (.filesReady, .filesReady(plan, apply, conversion, verification)),
+      (.imported, .inMusic(plan, apply, conversion, verification, importResult, nil)),
+      (.inMusicPartial, .inMusic(plan, apply, conversion, verification, importResult, partial)),
+      (.inMusic, .inMusic(plan, apply, conversion, verification, importResult, resolved)),
+    ]
+
+    for (phase, run) in phases {
+      model.importRun = run
+      #expect(model.phase == phase)
+      if let command = model.primaryAction.command {
+        #expect(model.isEnabled(command) == model.primaryAction.enabled)
+      }
+      if phase == .applying || phase == .converting || phase == .verifying || phase == .importing || phase == .readingMusic {
+        #expect(!model.isEnabled(.importToMusic))
+        #expect(!model.isEnabled(.buildFilesOnly))
+        #expect(!model.isEnabled(.closeShow))
+      }
+    }
+  }
+
+  @Test
+  func menuCommandsOpenTheirModelDestinationsWithoutTheView() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let model = makeModel(fixture: fixture)
+    await model.perform(.importToMusic)
+    #expect(model.destination == .import)
+    model.destination = nil
+    model.importRun = .inMusic(makeApplyPlan(fixture), successfulApply(root: fixture.root), successfulConversion(root: fixture.root), successfulVerification(root: fixture.root), importResult(root: fixture.root), LibraryResolutionResult(albumTitle: "Album", libraryTracks: [ImportedTrackRef(id: "track")], trackResolutions: [LibraryTrackResolution(id: UUID(), producedFile: fixture.root.appendingPathComponent("Song.m4a"), expectedAlbum: "Album", expectedTitle: "Song", expectedTrackNumber: 1, libraryRef: ImportedTrackRef(id: "track"))]))
+    await model.perform(.cleanUpAndClose)
+    #expect(model.destination == .cleanUp)
   }
 
   @Test
@@ -272,7 +379,8 @@ struct LiveShowPipelineTests {
     try Data().write(to: working.appendingPathComponent("made.flac"))
     try Data().write(to: output.appendingPathComponent("made.m4a"))
     let model = makeModel(fixture: fixture)
-    model.libraryReadState = .completed(LibraryResolutionResult(
+    seedVerifiedFiles(model, fixture: fixture)
+    model.importRun = .inMusic(makeApplyPlan(fixture), successfulApply(root: fixture.root), successfulConversion(root: fixture.root), successfulVerification(root: fixture.root), importResult(root: fixture.root), LibraryResolutionResult(
       albumTitle: "Album",
       libraryTracks: [ImportedTrackRef(id: "music-track")],
       trackResolutions: [LibraryTrackResolution(
@@ -330,6 +438,39 @@ struct LiveShowPipelineTests {
   nonisolated private func runRecord(root: URL, kind: RunRecord.Kind) -> RunRecord {
     RunRecord(id: UUID(), showRootPath: root.path, kind: kind, startedAt: Date(), finishedAt: Date(), command: "test")
   }
+
+  private func makeApplyPlan(_ fixture: Fixture) -> ApplyPlan {
+    ApplyPlan(showPlan: modelPlan(fixture), showRoot: fixture.root)
+  }
+
+  private func modelPlan(_ fixture: Fixture) -> ShowPlan {
+    ShowPlan(folder: fixture.folder, setlist: SetlistDraft(tags: ShowTags(artist: .value("Artist"), album: .value("Album")), tracks: [SetlistTrack(id: fixture.folder.audioFiles[0].id, title: "Song")]), metadata: ShowMetadata(tags: ShowTags(artist: .value("Artist"), album: .value("Album"))))
+  }
+
+  private func successfulApply(root: URL) -> ApplyResult {
+    ApplyResult(run: runRecord(root: root, kind: .apply), appliedTracks: [], exitSummary: "Built")
+  }
+
+  private func successfulConversion(root: URL) -> ConversionResult {
+    ConversionResult(run: runRecord(root: root, kind: .convert), convertedTracks: [], exitSummary: "Converted")
+  }
+
+  private func successfulVerification(root: URL) -> VerificationResult {
+    VerificationResult(run: runRecord(root: root, kind: .verify), expectedFileCount: 0, actualFileCount: 0, files: [], exitSummary: "Verified")
+  }
+
+  private func importResult(root: URL) -> ImportResult {
+    ImportResult(
+      run: runRecord(root: root, kind: .importLibrary),
+      tracks: [ImportedTrack(id: UUID(), sourceURL: root.appendingPathComponent("Song.flac"), libraryRef: ImportedTrackRef(id: "track"), status: .imported)],
+      exitSummary: "Imported"
+    )
+  }
+
+  private func seedVerifiedFiles(_ model: LiveShowModel, fixture: Fixture) {
+    let plan = makeApplyPlan(fixture)
+    model.importRun = .filesReady(plan, successfulApply(root: fixture.root), successfulConversion(root: fixture.root), successfulVerification(root: fixture.root))
+  }
 }
 
 private enum PipelineFailure: Error { case convert }
@@ -349,6 +490,29 @@ private actor PipelineRecorder {
       return true
     }
     return false
+  }
+}
+
+private actor ApplyLatch {
+  private var started = false
+  private var startWaiter: CheckedContinuation<Void, Never>?
+  private var releaseWaiter: CheckedContinuation<Void, Never>?
+
+  func pause() async {
+    started = true
+    startWaiter?.resume()
+    startWaiter = nil
+    await withCheckedContinuation { releaseWaiter = $0 }
+  }
+
+  func waitUntilStarted() async {
+    if started { return }
+    await withCheckedContinuation { startWaiter = $0 }
+  }
+
+  func release() {
+    releaseWaiter?.resume()
+    releaseWaiter = nil
   }
 }
 

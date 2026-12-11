@@ -16,6 +16,10 @@ enum RecentShowFolders {
     }
   }
 
+  static func pruned(_ paths: [String], isDirectory: (URL) -> Bool) -> [String] {
+    paths.filter { isDirectory(URL(fileURLWithPath: $0, isDirectory: true)) }
+  }
+
   static func clear() -> [String] {
     []
   }
