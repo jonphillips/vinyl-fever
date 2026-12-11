@@ -93,6 +93,43 @@ struct LiveShowPipelineTests {
   }
 
   @Test
+  func importClearsTheEarlierRunBeforeApplyAndKeepsTheSavedReview() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let working = fixture.root.appendingPathComponent("Working", isDirectory: true)
+    let output = fixture.root.appendingPathComponent("Output", isDirectory: true)
+    try FileManager.default.createDirectory(at: working, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    let savedReview = working.appendingPathComponent("setlist.txt")
+    let oldWorkingFile = working.appendingPathComponent("old.flac")
+    let oldOutputFile = output.appendingPathComponent("old.m4a")
+    try Data("saved".utf8).write(to: savedReview)
+    try Data("old".utf8).write(to: oldWorkingFile)
+    try Data("old".utf8).write(to: oldOutputFile)
+    let model = makeModel(fixture: fixture)
+    let recorder = PipelineRecorder()
+    var client = executors(recorder: recorder)
+    let recordedApply = client.apply
+    client.apply = { plan, paths in
+      let sawOldFiles = FileManager.default.fileExists(atPath: oldWorkingFile.path)
+        || FileManager.default.fileExists(atPath: oldOutputFile.path)
+      let keptReview = FileManager.default.fileExists(atPath: savedReview.path)
+      await recorder.record("before apply: old files \(sawOldFiles ? "present" : "gone"), review \(keptReview ? "kept" : "gone")")
+      return try await recordedApply(plan, paths)
+    }
+    await withDependencies({ dependencies in
+      dependencies.liveShowExecutorClient = client
+      dependencies.musicAppClient.requestAutomationPermission = { .authorized }
+    }) {
+      await model.importToMusic()
+    }
+    #expect(await recorder.events == [
+      "before apply: old files gone, review kept", "apply", "convert", "verify", "import", "read",
+    ])
+    #expect(FileManager.default.fileExists(atPath: savedReview.path))
+  }
+
+  @Test
   func copyTextUsesDraftOrderAndPadsTrackNumbers() throws {
     let fixture = try Fixture()
     defer { fixture.remove() }
