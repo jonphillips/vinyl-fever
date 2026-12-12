@@ -1,5 +1,30 @@
 # Done log
 
+## 2026-12-12 — Device-pass triage (`plan/device-pass-triage`)
+
+- **Result:** `device-passes.md` applies jon-platform's 2026-12-12 triage. Gates owed went from 47 to 11, and the run
+  sheet went from nine sittings to five (the Macs, the iPhone and the chat, a walk, a drive, away from home).
+  - **Kept:** the two-Mac listening check, M20 S1/S2 (trimmed to the locked-phone and CarPlay writes), M27 S2
+    (trimmed to steps 7–8, CarPlay and AirPods; S3 is planned from it), phone-says-offline, testflight-for-the-phone,
+    copy-collections-from-another-mac, Install Vinyl Fever over SSH, review-keeps-from-phone (the phone keep),
+    finish-new-music-week, M24 S5's Mac half, and one *Live Shows on the Mac* pass.
+  - **Replaced:**
+    - M21 S1–S4, M22 S1–S3, and M24 S1/S2: the shelf and player as they were.
+    - catchup-starts-from-one-song, catchup-remembers-where-you-left-off, phone-remembers-shelf,
+      kept-in-any-playlist, and M26 S1–S3: the same screens have run since.
+    - M28 S1, M28 S2, M28 S3/S4, album-title-fills-show-fields, and live-shows-fix-a-row's own line: folded into
+      *Live Shows on the Mac*.
+  - **Lapsed into daily use (feel):** M22 S4, chat-writeups-on-phone, bad-tracks-and-slow-music, the
+    weekly-with-the-dj "effort" line, M25 S4, and M25 S6.
+  - **Moved to *Read from the files* (the architect):** M17 S2, M18 S2, M25 S5, evicted-icloud-writes,
+    shared-icloud-folder Dispatch 1, M24 S3/S4, review-keeps-from-phone's unprompted-notes half, and Listening
+    settings' Poll now.
+  - **Moved to held:** M25 S2 (it waits on the Messages Apple ID), and M17 S3 and M18 S8 (they wait on the chat).
+    Deleted the held "Stop Music Feedback writing empty lines": no line since 2026-10-29.
+  - **Kept beyond the triage's list:** the two-Mac listening check and finish-new-music-week. Each needs two devices
+    or a background run, and the triage didn't name them.
+- **Verification:** read against `main` at b2c3ed4; the gate count under *Device gates owed* is 11.
+
 ## 2026-12-11 — Live Shows: fix a row and keep going (`effort/live-shows-fix-a-row`)
 
 - **Result:** Missing file titles are editable, and Remove Song moves one selected show file to the Trash while keeping the setlist aligned.
