@@ -1,5 +1,11 @@
 # Done log
 
+## 2026-12-13 — The phone re-reads the playlists that count as kept (`effort/the-phone-re-reads-the-playlists`)
+
+- **Result:** Kept playlists now support caller-selected fresh reads, and the phone refresh gestures re-read tracks that Apple Music modification dates miss.
+- **Verification:** Ran against a21f0c1 (pushed to origin/effort/the-phone-re-reads-the-playlists). Passed: swift test --package-path VinylFeverListening; swift test --package-path VinylFeverCore; xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation test; xcodebuild -scheme VinylFeverMobile -destination generic/platform=iOS Simulator -skipMacroValidation build; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation test; swift test --package-path VinylFeverNotes; xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -only-testing:VinylFeverMobileTests/KeepLibraryTrackCacheTests -only-testing:VinylFeverMobileTests/PlaylistProgressModelTests -only-testing:VinylFeverMobileTests/PlaylistCatchupModelTests -skipMacroValidation . Failed: none. Passed package and app tests: Listening 57, Notes 104, Core 372, macOS 160, iOS 212, focused mobile 24; both opt-in performance suites passed.
+- **Owed:** The iPhone and Mac gate, in [device-passes.md](device-passes.md).
+
 ## 2026-12-12 — Device-pass triage (`plan/device-pass-triage`)
 
 - **Result:** `device-passes.md` applies jon-platform's 2026-12-12 triage. Gates owed went from 47 to 11, and the run
