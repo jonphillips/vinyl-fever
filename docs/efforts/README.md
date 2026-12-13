@@ -5,3 +5,5 @@ Scoped briefs for off-arc work (defects, spin-offs, standalone fixes) that isn't
 
 This index lists live briefs only. Finished, retired, and parked briefs are in
 [archive/](archive/) (ADR-0005 D10); `DONE-LOG.md` records what shipped.
+
+- [chat-source-links](chat-source-links.md): the chat's source URLs become tappable site names on the phone and stop being read aloud.
