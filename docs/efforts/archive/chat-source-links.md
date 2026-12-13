@@ -5,7 +5,7 @@
 from. The phone shows that URL as dead text, and the DJ and "Why this song?" read it aloud. The phone
 now finds `http(s)` URLs in the chat's text and shows each as a tappable site name. Spoken text leaves
 them out, and staging stops counting them toward the 300-character cap.
-**Related:** [Efforts index](README.md)
+**Related:** [Efforts index](../README.md)
 
 Branch `effort/chat-source-links`, from a fresh `main`. One PR. No schema change, no iCloud change,
 no MCP schema change, nothing new on the Mac screen.
@@ -79,7 +79,7 @@ old entries would still have inline URLs. So: deterministic detection, no new fi
   - A `why` with 320 characters of prose and a URL is stored as 300 characters of prose, a space,
     and the whole URL, and reports `truncated`.
   - A weekly `note` with 280 characters of prose and a 60-character URL is accepted.
-- Green per [../verification.md](../verification.md). Append the gate below to `device-passes.md`.
+- Green per [../verification.md](../../verification.md). Append the gate below to `device-passes.md`.
 
 **Gate (Jon, phone).**
 1. Open a New Music Weekly whose chat extras cite a source. The site name under the extra's
