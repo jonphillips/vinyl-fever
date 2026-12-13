@@ -1,5 +1,11 @@
 # Done log
 
+## 2026-12-13 — The chat's sources are links (`effort/chat-source-links`)
+
+- **Result:** Inline HTTP(S) sources in recommendation text now show as tappable site names on iPhone and are omitted from spoken commentary. New Music Weekly counts prose toward the cap and preserves URLs when truncating.
+- **Verification:** Ran against b09ee33 (pushed to origin/effort/chat-source-links). Passed: xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation test; xcodebuild -scheme VinylFeverMobile -destination generic/platform=iOS Simulator -skipMacroValidation build; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation test; swift test --package-path VinylFeverCore; swift test --package-path VinylFeverNotes; swift test --package-path VinylFeverListening. Failed: none. Green: 57 Listening, 112 Notes, 373 Core, 160 Mac, and 212 iPhone simulator tests; iPhone simulator build; installed MCP smoke.
+- **Owed:** chat-source-links's device gate, in [device-passes.md](device-passes.md).
+
 ## 2026-12-13 — The phone re-reads the playlists that count as kept (`effort/the-phone-re-reads-the-playlists`)
 
 - **Result:** Kept playlists now support caller-selected fresh reads, and the phone refresh gestures re-read tracks that Apple Music modification dates miss.

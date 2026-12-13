@@ -888,8 +888,8 @@ private actor LibraryMCPContext {
     let notesByKey = Dictionary(weeklyNotes.map {
       (TasteIntelligence.songKey(artist: $0.artist, title: $0.title, identity: identity), $0.note)
     }, uniquingKeysWith: { first, _ in first })
-    guard weeklyNotes.allSatisfy({ $0.note.count <= 300 && weekByKey[TasteIntelligence.songKey(artist: $0.artist, title: $0.title, identity: identity)] != nil }) else {
-      throw ArgumentError.invalidShape("notes must be at most 300 characters and name songs from this week's New Music")
+    guard weeklyNotes.allSatisfy({ RecommendationText.proseCount($0.note) <= 300 && weekByKey[TasteIntelligence.songKey(artist: $0.artist, title: $0.title, identity: identity)] != nil }) else {
+      throw ArgumentError.invalidShape("notes must be at most 300 characters, not counting links, and name songs from this week's New Music")
     }
     let weekKeys = Set(weekByKey.keys)
     let extrasByKey = payload.extras.map { TasteIntelligence.songKey(artist: $0.artist, title: $0.title, identity: identity) }
@@ -969,10 +969,13 @@ private actor LibraryMCPContext {
         }
         return RecommendationLike(artist: like.artist, title: like.title, from: like.from, found: found)
       }
-      if (extra.like?.count ?? 0) > 3 || extra.why.count > 300 { truncated = true }
+      let why = RecommendationText.proseCount(extra.why) > 300
+        ? RecommendationText.truncatingProse(extra.why, to: 300)
+        : extra.why
+      if (extra.like?.count ?? 0) > 3 || RecommendationText.proseCount(extra.why) > 300 { truncated = true }
       return RecommendationTrack(artist: extra.artist, title: extra.title, year: extra.year,
         familiar: evaluated.familiar, reasons: evaluated.reasons, artistKnown: evaluated.artistKnown,
-        why: String(extra.why.prefix(300)), like: likes,
+        why: why, like: likes,
         source: "chat")
     }
     let batch = RecommendationBatch(kind: "new-music-weekly", recordedAt: recordedAt, host: hostName(),

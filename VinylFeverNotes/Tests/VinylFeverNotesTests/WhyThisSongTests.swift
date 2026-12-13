@@ -69,6 +69,15 @@ struct WhyThisSongTests {
     #expect(spoken == "Starry Eyes by The Records was one of the chat's New Music picks on October 30, without a reason.")
   }
 
+  @Test func spokenReasonOmitsItsSourceURL() {
+    let url = "https://example.com/review"
+    let batch = musicBatch(picked: true, why: "A bright hook. \(url)")
+    let spoken = WhyThisSong.spokenText(for: song,
+      answer: .withReason(batch: batch, track: batch.tracks[0]), now: date(100),
+      calendar: utcCalendar, timeZone: utc)
+    #expect(spoken == "Starry Eyes by The Records was one of the chat's New Music picks on October 30, 2026. A bright hook.")
+  }
+
   @Test func stagedReasonBeatsNewMusicUnpickedAndUnreadableDoesNotHideNotPicked() {
     let unpicked = musicBatch(picked: false, why: nil)
     let staged = batch("Prior picks", day: 10, why: "An older staged recommendation.")

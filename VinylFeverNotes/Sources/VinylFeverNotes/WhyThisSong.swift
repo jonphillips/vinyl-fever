@@ -54,13 +54,16 @@ public enum WhyThisSong {
       } else {
         intro = "\(song.title) by \(song.artist) was in \(playlistPhrase(batch)), staged \(date)."
       }
-      var text = "\(intro) \(nonempty(track.why) ?? "")"
+      var spokenParts = [intro]
+      if let why = nonempty(track.why).map(RecommendationText.spoken), !why.isEmpty {
+        spokenParts.append(why)
+      }
       let likes = Array((track.like ?? []).prefix(3))
       if !likes.isEmpty {
         let names = likes.map { "\($0.title) by \($0.artist)" }
-        text += " The chat compared it with \(joined(names))."
+        spokenParts.append("The chat compared it with \(joined(names)).")
       }
-      return text
+      return spokenParts.joined(separator: " ")
     case let .stagedWithoutReason(batch, _):
       let date = RecommendationDatePhrase.format(batch.recordedAt, relativeTo: now, calendar: calendar, timeZone: timeZone)
       if batch.kind == "new-music-picks" {

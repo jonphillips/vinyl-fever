@@ -1456,7 +1456,7 @@ private struct PlaylistSongView: View {
             .font(.caption.weight(.medium)).foregroundStyle(.secondary)
         }
         if weeklyPresentation != nil, let note = song.note {
-          Text(note).font(.body).foregroundStyle(.secondary)
+          Text(RecommendationText.attributed(note)).font(.body).foregroundStyle(.secondary).tint(.accentColor)
             .fixedSize(horizontal: false, vertical: true)
         }
         if let tag = song.tag {
@@ -1491,7 +1491,8 @@ private struct PlaylistSongView: View {
 
         if !song.familiarity.isEmpty { Text(song.familiarity).font(.subheadline.weight(.medium)) }
         if let paragraph = song.paragraph {
-          Text(paragraph).fixedSize(horizontal: false, vertical: true)
+          Text(RecommendationText.attributed(paragraph)).tint(.accentColor)
+            .fixedSize(horizontal: false, vertical: true)
         }
         ForEach(Array(notesModel.notes(for: song).enumerated()), id: \.offset) { _, note in
           VStack(alignment: .leading, spacing: 3) {
