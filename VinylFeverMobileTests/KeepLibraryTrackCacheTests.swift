@@ -19,7 +19,7 @@ struct KeepLibraryTrackCacheTests {
   @Test func unchangedPlaylistIsReusedAndChangedPlaylistIsReadAgain() async throws {
     let reads = PlaylistPageReaderProbe()
     let clock = TestClock(Date(timeIntervalSince1970: 1_800_000_000))
-    let cache = KeepLibraryTrackCache(now: { clock.now }) { id in try await reads.read(id) }
+    let cache = KeepLibraryTrackCache(now: { clock.now }) { id in await reads.read(id) }
     let modified = Date(timeIntervalSince1970: 1_800_000_000)
     let playlist = KeepLibraryPlaylist(id: "power-pop", name: "Power Pop", isJonsOwn: true,
       lastModifiedDate: modified)
@@ -45,7 +45,7 @@ struct KeepLibraryTrackCacheTests {
       [KeepLibraryTrack(title: "Song A", artist: "Artist"), KeepLibraryTrack(title: "Song B", artist: "Artist")],
     ])
     let clock = TestClock(Date(timeIntervalSince1970: 1_800_000_000))
-    let cache = KeepLibraryTrackCache(now: { clock.now }) { id in try await reads.read(id) }
+    let cache = KeepLibraryTrackCache(now: { clock.now }) { id in await reads.read(id) }
     let playlist = KeepLibraryPlaylist(id: "selections", name: "Selections", isJonsOwn: true,
       lastModifiedDate: Date(timeIntervalSince1970: 1_800_000_000))
 
@@ -53,16 +53,17 @@ struct KeepLibraryTrackCacheTests {
     clock.advance(by: 60)
     let fresh = try await cache.keptTrackKeys([playlist], read: .fresh)
 
-    #expect(Set(first.keys) == [ListeningTrackKey.make(artist: "Artist", title: "Song A")])
-    #expect(Set(fresh.keys) == [ListeningTrackKey.make(artist: "Artist", title: "Song A"),
-      ListeningTrackKey.make(artist: "Artist", title: "Song B")])
+    let songA = ListeningTrackKey.make(artist: "Artist", title: "Song A")
+    let songB = ListeningTrackKey.make(artist: "Artist", title: "Song B")
+    #expect(first == [songA: ["Selections"]])
+    #expect(fresh == [songA: ["Selections"], songB: ["Selections"]])
     #expect(await reads.count == 2)
   }
 
   @Test func playlistWithoutModificationDateIsAlwaysRead() async throws {
     let reads = PlaylistPageReaderProbe()
     let cache = KeepLibraryTrackCache(now: { Date(timeIntervalSince1970: 1_800_000_000) }) { id in
-      try await reads.read(id)
+      await reads.read(id)
     }
     let playlist = KeepLibraryPlaylist(id: "power-pop", name: "Power Pop", isJonsOwn: true)
 
