@@ -49,7 +49,8 @@ final class PlaylistProgressModel {
   private var index: PlaylistProgressIndex?
   private var didLoadCache = false
 
-  func refresh(_ playlists: [PlaylistShelfPlaylist], libraryPlaylists suppliedLibrary: [KeepLibraryPlaylist]? = nil) async {
+  func refresh(_ playlists: [PlaylistShelfPlaylist], libraryPlaylists suppliedLibrary: [KeepLibraryPlaylist]? = nil,
+    read: KeptTrackRead = .reuseRecent) async {
     loadCacheIfNeeded()
     self.playlists = playlists
     hasUnreadableListeningLog = false
@@ -77,7 +78,7 @@ final class PlaylistProgressModel {
       }
       let keptTrackNamesByKey: [String: Set<String>]
       do {
-        keptTrackNamesByKey = try await keepClient.keptTrackKeys(keptPlaylists)
+        keptTrackNamesByKey = try await keepClient.keptTrackKeys(keptPlaylists, read)
       } catch let error as KeepLibraryTracksReadError {
         let name = keptPlaylists.first(where: { $0.id == error.playlistID })?.name ?? "your playlists"
         throw PlaylistProgressReadError.playlist(name: name, underlying: error.underlying)

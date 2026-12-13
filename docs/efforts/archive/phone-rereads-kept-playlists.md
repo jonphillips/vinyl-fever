@@ -5,7 +5,7 @@
 when Apple Music's `lastModifiedDate` changes. Songs added on the Mac don't always change that date,
 so a song filed in a Selections playlist never counts as kept until the app is quit. Pull-to-refresh
 now always re-reads, and an automatic refresh reuses a saved read only while it's under 10 minutes old.
-**Related:** [kept-in-any-playlist in DONE-LOG](../DONE-LOG.md) · [Efforts index](README.md)
+**Related:** [kept-in-any-playlist in DONE-LOG](../../DONE-LOG.md) · [Efforts index](../README.md)
 
 Branch `effort/phone-rereads-kept-playlists`, from a fresh `main`. One PR. iPhone only: no schema
 change, no iCloud change, no Mac change.
@@ -67,7 +67,7 @@ But This*, the chat's extras, which Jon kept later.
 - `PlaylistProgressModel` and `PlaylistCatchupModel` tests: a stubbed `keptTrackKeys` records the mode
   it was called with. Default `refresh` passes `.reuseRecent`, and `refresh(…, read: .fresh)` passes
   `.fresh`.
-- Green per [../verification.md](../verification.md). Append the gate below to `device-passes.md`.
+- Green per [../verification.md](../../verification.md). Append the gate below to `device-passes.md`.
 
 **Gate (Jon, phone and Mac).** Don't quit Vinyl Fever on the phone at any point.
 1. Open a finished New Music Weekly on the phone and note its "you kept" line.

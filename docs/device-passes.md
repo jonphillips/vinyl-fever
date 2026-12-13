@@ -42,6 +42,7 @@ daily use, and checks a file can answer moved to *Read from the files*, below.
   titles, row 25 takes a title, Remove Song… trashes it, Import runs to In Music, and Clean Up & Close removes
   `Working/` and `Output/` ([brief](efforts/archive/live-shows-fix-a-row.md),
   [M28](milestones/archive/M28-live-show-window.md)). Run sheet 1.4.
+- **phone-rereads-kept-playlists:** TestFlight, Mac then iPhone. Do not quit Vinyl Fever on the iPhone. Open a finished New Music Weekly and note its “you kept” line → note the current count; add one not-yet-kept song from that weekly to its year’s Selections playlist on the Mac → the song appears in Music on iPhone; pull to refresh the weekly playlist on iPhone → the green segment and “you kept” count each increase by one. ([brief](efforts/archive/phone-rereads-kept-playlists.md))
 
 ## Read from the files (the architect)
 

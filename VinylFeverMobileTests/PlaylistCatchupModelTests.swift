@@ -35,7 +35,7 @@ struct PlaylistCatchupModelTests {
       dependencies.date.now = Date(timeIntervalSince1970: 1_800_000_000)
       dependencies.keepLibraryClient.isAuthorized = { true }
       dependencies.keepLibraryClient.libraryPlaylists = { [] }
-      dependencies.keepLibraryClient.keptTrackKeys = { _ in [:] }
+      dependencies.keepLibraryClient.keptTrackKeys = { _, _ in [:] }
       dependencies.keepLibraryClient.readRoles = { nil }
       dependencies.playlistListeningLogClient.read = { _, _ in [] }
       dependencies.playlistCatchupFolderClient.read = {
@@ -94,7 +94,7 @@ struct PlaylistCatchupModelTests {
       dependencies.date.now = Date(timeIntervalSince1970: 1_800_000_000)
       dependencies.keepLibraryClient.isAuthorized = { true }
       dependencies.keepLibraryClient.libraryPlaylists = { [] }
-      dependencies.keepLibraryClient.keptTrackKeys = { _ in [:] }
+      dependencies.keepLibraryClient.keptTrackKeys = { _, _ in [:] }
       dependencies.keepLibraryClient.readRoles = { nil }
       dependencies.playlistListeningLogClient.read = { _, _ in [] }
       dependencies.playlistCatchupFolderClient.read = { try await gate.read() }
@@ -117,6 +117,7 @@ struct PlaylistCatchupModelTests {
   func refreshDropsTrackKeptInCuratedPlaylist() async {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     let candidate = snapshotSong("candidate", "Candidate")
+    let readModes = CatchupKeptTrackReadProbe()
     let model = withDependencies({ dependencies in
       dependencies.date.now = now
       dependencies.keepLibraryClient.isAuthorized = { true }
@@ -128,7 +129,8 @@ struct PlaylistCatchupModelTests {
           PlaylistRoleEntry(persistentID: "curated", name: "Power Pop", role: .curated),
         ])
       }
-      dependencies.keepLibraryClient.keptTrackKeys = { playlists in
+      dependencies.keepLibraryClient.keptTrackKeys = { playlists, read in
+        await readModes.record(read)
         guard playlists.map(\.name) == ["Power Pop"] else { return [:] }
         return [ListeningTrackKey.make(artist: candidate.artist, title: candidate.title): ["Power Pop"]]
       }
@@ -140,9 +142,11 @@ struct PlaylistCatchupModelTests {
     }) { PlaylistCatchupModel() }
 
     await model.refresh()
+    await model.refresh(read: .fresh)
 
     #expect(model.isAvailable)
     #expect(model.songs.isEmpty)
+    #expect(await readModes.values == [.reuseRecent, .fresh])
   }
 
   @Test @MainActor
@@ -258,7 +262,7 @@ struct PlaylistCatchupModelTests {
       dependencies.date.now = Date(timeIntervalSince1970: 1_800_000_000)
       dependencies.keepLibraryClient.isAuthorized = { true }
       dependencies.keepLibraryClient.libraryPlaylists = { [] }
-      dependencies.keepLibraryClient.keptTrackKeys = { _ in [:] }
+      dependencies.keepLibraryClient.keptTrackKeys = { _, _ in [:] }
       dependencies.keepLibraryClient.readRoles = { nil }
       dependencies.playlistListeningLogClient.read = { _, _ in [] }
       dependencies.playlistCatchupFolderClient.read = {
@@ -333,4 +337,9 @@ private final class MutableNetworkStatus: @unchecked Sendable {
     self.online = online
     lock.unlock()
   }
+}
+
+private actor CatchupKeptTrackReadProbe {
+  private(set) var values: [KeptTrackRead] = []
+  func record(_ value: KeptTrackRead) { values.append(value) }
 }
