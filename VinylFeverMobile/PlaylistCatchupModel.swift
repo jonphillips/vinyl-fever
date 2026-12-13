@@ -137,7 +137,7 @@ final class PlaylistCatchupModel {
     }
   }
 
-  func refresh(currentWeeklyTrackKeys: Set<String> = []) async {
+  func refresh(currentWeeklyTrackKeys: Set<String> = [], read: KeptTrackRead = .reuseRecent) async {
     isLoading = true
     defer { isLoading = false }
     guard keepClient.isAuthorized() else {
@@ -159,7 +159,7 @@ final class PlaylistCatchupModel {
         KeptPlaylistRule.counts(role: playlist.role(in: library, roles: roles),
           isJonsOwn: playlist.isJonsOwn, name: playlist.name, vinylFeverNames: folderRead.vinylFeverNames)
       }
-      let keeperTrackKeys = Set(try await keepClient.keptTrackKeys(keptPlaylists).keys)
+      let keeperTrackKeys = Set(try await keepClient.keptTrackKeys(keptPlaylists, read).keys)
       let plays = try await listeningClient.read(Self.earliestListeningDate, now)
       let heardKeys = Set(plays.map { ListeningTextNormalizer.trackKey(artist: $0.item.artist, title: $0.item.title) })
       songs = PlaylistCatchup.make(snapshots: folderRead.snapshots, heardTrackKeys: heardKeys,

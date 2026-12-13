@@ -79,6 +79,13 @@ private struct PlaylistHomeView: View {
     return model.playlists.first { $0.id == id }
   }
 
+  private func refreshPlaylistDetail(read: KeptTrackRead) async {
+    await model.refresh()
+    await notesModel.refresh()
+    await progressModel.refresh(model.playlists, libraryPlaylists: model.libraryPlaylists, read: read)
+    await reviewsModel.refresh()
+  }
+
   var body: some View {
     NavigationSplitView {
       List(selection: $model.selection) {
@@ -154,8 +161,8 @@ private struct PlaylistHomeView: View {
       .navigationTitle("Playlists")
       .refreshable {
         await model.refresh()
-        await catchupModel.refresh(currentWeeklyTrackKeys: model.weeklyTrackKeys)
-        await progressModel.refresh(model.playlists, libraryPlaylists: model.libraryPlaylists)
+        await catchupModel.refresh(currentWeeklyTrackKeys: model.weeklyTrackKeys, read: .fresh)
+        await progressModel.refresh(model.playlists, libraryPlaylists: model.libraryPlaylists, read: .fresh)
         await reviewsModel.refresh()
       }
       .toolbar {
@@ -188,12 +195,8 @@ private struct PlaylistHomeView: View {
             playbackModel: playbackModel, connectivityModel: connectivityModel,
             keepModel: keepModel, notesModel: notesModel,
             progressModel: progressModel, reviewsModel: reviewsModel, createModel: createModel,
-            creationStatusText: model.creationStatusText(for: playlist), defaultDJEnabled: djEnabled) {
-            await model.refresh()
-            await notesModel.refresh()
-            await progressModel.refresh(model.playlists, libraryPlaylists: model.libraryPlaylists)
-            await reviewsModel.refresh()
-          }
+            creationStatusText: model.creationStatusText(for: playlist), defaultDJEnabled: djEnabled,
+            refresh: refreshPlaylistDetail)
         } else if model.requiresFolderAccess {
           ContentUnavailableView {
             Label("Grant folder access in Setup", systemImage: "folder.badge.questionmark")
@@ -437,7 +440,7 @@ private struct PlaylistCatchupDetailView: View {
       }
       .padding()
     }
-    .refreshable { await model.refresh() }
+    .refreshable { await model.refresh(read: .fresh) }
     .task {
       await playbackModel.prepareCatchup(model.displayedSongs,
         unplayedIDs: Set(model.unplayedSongs.map(\.id)))
@@ -617,7 +620,7 @@ private struct PlaylistDetailView: View {
   @Bindable var createModel: PlaylistCreateModel
   let creationStatusText: String?
   let defaultDJEnabled: Bool
-  let refresh: () async -> Void
+  let refresh: (KeptTrackRead) async -> Void
 
   private var isNotInMusicYet: Bool { creationStatusText != nil }
 
@@ -838,12 +841,12 @@ private struct PlaylistDetailView: View {
       .frame(maxWidth: .infinity, alignment: .leading)
     }
     .refreshable {
-      await refresh()
+      await refresh(.fresh)
       createModel.clearMessages(for: playlist.id)
     }
     .sheet(item: $createModel.destination, onDismiss: {
       Task {
-        await refresh()
+        await refresh(.reuseRecent)
         await playbackModel.refreshMatchedPlaylist(playlist)
       }
     }) { _ in

@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import VinylFeverNotes
 @testable import VinylFeverMobile
 
 struct KeepLibraryTrackCacheTests {
@@ -17,25 +18,52 @@ struct KeepLibraryTrackCacheTests {
 
   @Test func unchangedPlaylistIsReusedAndChangedPlaylistIsReadAgain() async throws {
     let reads = PlaylistPageReaderProbe()
-    let cache = KeepLibraryTrackCache { id in try await reads.read(id) }
+    let clock = TestClock(Date(timeIntervalSince1970: 1_800_000_000))
+    let cache = KeepLibraryTrackCache(now: { clock.now }) { id in try await reads.read(id) }
     let modified = Date(timeIntervalSince1970: 1_800_000_000)
     let playlist = KeepLibraryPlaylist(id: "power-pop", name: "Power Pop", isJonsOwn: true,
       lastModifiedDate: modified)
 
     let first = try await cache.keptTrackKeys([playlist])
+    clock.advance(by: 9 * 60)
     let second = try await cache.keptTrackKeys([playlist])
+    clock.advance(by: 2 * 60)
+    let stale = try await cache.keptTrackKeys([playlist])
     let changed = KeepLibraryPlaylist(id: playlist.id, name: playlist.name, isJonsOwn: true,
       lastModifiedDate: modified.addingTimeInterval(1))
     let third = try await cache.keptTrackKeys([changed])
 
     #expect(first == second)
-    #expect(second == third)
+    #expect(stale == second)
+    #expect(third == second)
+    #expect(await reads.count == 3)
+  }
+
+  @Test func freshReadReplacesCachedTracksEvenWithUnchangedModificationDate() async throws {
+    let reads = PlaylistPageReaderProbe(responses: [
+      [KeepLibraryTrack(title: "Song A", artist: "Artist")],
+      [KeepLibraryTrack(title: "Song A", artist: "Artist"), KeepLibraryTrack(title: "Song B", artist: "Artist")],
+    ])
+    let clock = TestClock(Date(timeIntervalSince1970: 1_800_000_000))
+    let cache = KeepLibraryTrackCache(now: { clock.now }) { id in try await reads.read(id) }
+    let playlist = KeepLibraryPlaylist(id: "selections", name: "Selections", isJonsOwn: true,
+      lastModifiedDate: Date(timeIntervalSince1970: 1_800_000_000))
+
+    let first = try await cache.keptTrackKeys([playlist])
+    clock.advance(by: 60)
+    let fresh = try await cache.keptTrackKeys([playlist], read: .fresh)
+
+    #expect(Set(first.keys) == [ListeningTrackKey.make(artist: "Artist", title: "Song A")])
+    #expect(Set(fresh.keys) == [ListeningTrackKey.make(artist: "Artist", title: "Song A"),
+      ListeningTrackKey.make(artist: "Artist", title: "Song B")])
     #expect(await reads.count == 2)
   }
 
   @Test func playlistWithoutModificationDateIsAlwaysRead() async throws {
     let reads = PlaylistPageReaderProbe()
-    let cache = KeepLibraryTrackCache { id in try await reads.read(id) }
+    let cache = KeepLibraryTrackCache(now: { Date(timeIntervalSince1970: 1_800_000_000) }) { id in
+      try await reads.read(id)
+    }
     let playlist = KeepLibraryPlaylist(id: "power-pop", name: "Power Pop", isJonsOwn: true)
 
     _ = try await cache.keptTrackKeys([playlist])
@@ -47,9 +75,34 @@ struct KeepLibraryTrackCacheTests {
 
 private actor PlaylistPageReaderProbe {
   private(set) var count = 0
+  private var responses: [[KeepLibraryTrack]]
+
+  init(responses: [[KeepLibraryTrack]] = []) {
+    self.responses = responses
+  }
 
   func read(_ playlistID: String) -> [KeepLibraryTrack] {
     count += 1
+    if !responses.isEmpty { return responses.removeFirst() }
     return [KeepLibraryTrack(title: "Song", artist: playlistID)]
+  }
+}
+
+private final class TestClock: @unchecked Sendable {
+  private let lock = NSLock()
+  private var date: Date
+
+  init(_ date: Date) { self.date = date }
+
+  var now: Date {
+    lock.lock()
+    defer { lock.unlock() }
+    return date
+  }
+
+  func advance(by interval: TimeInterval) {
+    lock.lock()
+    defer { lock.unlock() }
+    date = date.addingTimeInterval(interval)
   }
 }

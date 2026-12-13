@@ -30,6 +30,11 @@ struct KeepLibraryTracksReadError: Error {
   var underlying: Error
 }
 
+enum KeptTrackRead: Equatable, Sendable {
+  case reuseRecent
+  case fresh
+}
+
 @DependencyClient
 struct KeepLibraryClient {
   var isAuthorized: @MainActor @Sendable () -> Bool = { false }
@@ -37,7 +42,7 @@ struct KeepLibraryClient {
   var libraryPlaylists: @Sendable () async throws -> [KeepLibraryPlaylist]
   var editablePlaylists: @Sendable () async throws -> [KeepLibraryPlaylist]
   var tracks: @Sendable (String) async throws -> [KeepLibraryTrack]
-  var keptTrackKeys: @Sendable ([KeepLibraryPlaylist]) async throws -> [String: Set<String>]
+  var keptTrackKeys: @Sendable ([KeepLibraryPlaylist], KeptTrackRead) async throws -> [String: Set<String>]
   var append: @Sendable (String, PlaylistSongReference) async throws -> Void
 }
 
@@ -47,7 +52,7 @@ extension KeepLibraryClient: TestDependencyKey {
 
 private enum KeepLibraryClientKey: DependencyKey {
   static let liveValue: KeepLibraryClient = {
-    let trackCache = KeepLibraryTrackCache { playlistID in
+    let trackCache = KeepLibraryTrackCache(now: { Date() }) { playlistID in
       try await Self.readTracks(playlistID)
     }
     return KeepLibraryClient(
@@ -84,7 +89,7 @@ private enum KeepLibraryClientKey: DependencyKey {
       return playlists
     },
     tracks: { playlistID in try await Self.readTracks(playlistID) },
-    keptTrackKeys: { playlists in try await trackCache.keptTrackKeys(playlists) },
+    keptTrackKeys: { playlists, read in try await trackCache.keptTrackKeys(playlists, read: read) },
     append: { playlistID, song in
       let body = try AppleMusicPlaylistRequestEncoder.appendBody(songs: [song])
       _ = try await Self.request(path: "/v1/me/library/playlists/\(playlistID)/tracks", method: "POST", body: body)
@@ -301,22 +306,31 @@ enum KeepLibraryPages {
 }
 
 actor KeepLibraryTrackCache {
+  // Date metadata can miss Mac-side additions, so cached playlist reads are trusted for at most 10 minutes.
+  static let maxAge: TimeInterval = 10 * 60
+
   private struct Entry {
     var lastModifiedDate: Date?
+    var readAt: Date
     var tracks: [KeepLibraryTrack]
   }
 
+  private let now: @Sendable () -> Date
   private let readTracks: @Sendable (String) async throws -> [KeepLibraryTrack]
   private var entries: [String: Entry] = [:]
 
-  init(readTracks: @escaping @Sendable (String) async throws -> [KeepLibraryTrack]) {
+  init(now: @escaping @Sendable () -> Date, readTracks: @escaping @Sendable (String) async throws -> [KeepLibraryTrack]) {
+    self.now = now
     self.readTracks = readTracks
   }
 
-  func keptTrackKeys(_ playlists: [KeepLibraryPlaylist]) async throws -> [String: Set<String>] {
+  func keptTrackKeys(_ playlists: [KeepLibraryPlaylist], read: KeptTrackRead = .reuseRecent) async throws -> [String: Set<String>] {
+    let currentTime = now()
     let changed = playlists.filter { playlist in
-      guard let modified = playlist.lastModifiedDate,
-        let entry = entries[playlist.id], entry.lastModifiedDate == modified else { return true }
+      guard read == .reuseRecent,
+        let modified = playlist.lastModifiedDate,
+        let entry = entries[playlist.id], entry.lastModifiedDate == modified,
+        currentTime.timeIntervalSince(entry.readAt) <= Self.maxAge else { return true }
       return false
     }
     let reader = readTracks
@@ -344,7 +358,7 @@ actor KeepLibraryTrackCache {
       return values
     }
     for (playlist, tracks) in updates {
-      entries[playlist.id] = Entry(lastModifiedDate: playlist.lastModifiedDate, tracks: tracks)
+      entries[playlist.id] = Entry(lastModifiedDate: playlist.lastModifiedDate, readAt: now(), tracks: tracks)
     }
 
     var result: [String: Set<String>] = [:]
