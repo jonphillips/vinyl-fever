@@ -1259,6 +1259,57 @@ struct LibraryMCPServerTests {
     #expect((refreshed["catchupPool"] as? [[String: Any]])?.isEmpty == true)
   }
 
+  @Test("New Music Weekly counts prose while retaining complete source links")
+  func newMusicWeeklyProseLimitIgnoresLinks() async throws {
+    let root = temporaryDirectory()
+    let tasteRoot = root.appending(path: "Taste Intelligence", directoryHint: .isDirectory)
+    let exposure = tasteRoot.appending(path: "exposure", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: exposure, withIntermediateDirectories: true)
+    let weekDate = ISO8601DateFormatter().date(from: "2026-11-27T00:00:00Z")!
+    let now = ISO8601DateFormatter().date(from: "2026-11-28T10:00:00Z")!
+    let week = NewMusicWeek(lastModifiedDate: weekDate, fetchedAt: now, host: "Mini", tracks: [
+      NewMusicTrack(catalogID: "apple-1", title: "Apple Song", artist: "Apple Artist", releaseDate: "2026-11-20"),
+    ])
+    try NewMusicExposureCodec.encode(week).write(to: exposure.appending(path: "mini.jsonl"))
+    let (server, _) = try makeServer(snapshot: LibrarySnapshot(generatedAt: now, tracks: []), inbox: root.appending(path: "inbox"),
+      tasteRootURL: tasteRoot, now: { now })
+    let url = "https://example.com/" + String(repeating: "a", count: 40)
+    let note = String(repeating: "n", count: 280) + " " + url
+    let why = String(repeating: "w", count: 290) + " " + url
+    let acceptedArgs = try canonicalJSON([
+      "picks": [["artist": "Apple Artist", "title": "Apple Song"]],
+      "notes": [["artist": "Apple Artist", "title": "Apple Song", "note": note]],
+      "extras": [["artist": "Extra Artist", "title": "Extra Song", "year": 2026, "why": why]],
+    ] as [String: Any])
+    let accepted = try #require(await resultJSON(server, id: 220, name: "stage_new_music_weekly", arguments: acceptedArgs) as? [String: Any])
+    #expect(accepted["truncated"] as? Bool == false)
+    let recommendations = tasteRoot.appending(path: "recommendations", directoryHint: .isDirectory)
+    let acceptedFiles = try FileManager.default.contentsOfDirectory(at: recommendations, includingPropertiesForKeys: nil)
+    let acceptedBatch = try #require(RecommendationLedgerCodec.readFiles(try acceptedFiles.map { try Data(contentsOf: $0) }).batches.first)
+    #expect(acceptedBatch.tracks.first(where: { $0.source == "chat" })?.why == why)
+    #expect(acceptedBatch.tracks.first(where: { $0.source == "apple-new-music" })?.note == note)
+
+    let longRoot = temporaryDirectory()
+    let longTasteRoot = longRoot.appending(path: "Taste Intelligence", directoryHint: .isDirectory)
+    let longExposure = longTasteRoot.appending(path: "exposure", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: longExposure, withIntermediateDirectories: true)
+    try NewMusicExposureCodec.encode(week).write(to: longExposure.appending(path: "mini.jsonl"))
+    let (longServer, _) = try makeServer(snapshot: LibrarySnapshot(generatedAt: now, tracks: []), inbox: longRoot.appending(path: "inbox"),
+      tasteRootURL: longTasteRoot, now: { now })
+    let longWhy = String(repeating: "w", count: 320) + " " + url
+    let longArgs = try canonicalJSON([
+      "picks": [["artist": "Apple Artist", "title": "Apple Song"]],
+      "extras": [["artist": "Extra Artist", "title": "Extra Song", "year": 2026, "why": longWhy]],
+    ] as [String: Any])
+    let truncated = try #require(await resultJSON(longServer, id: 221, name: "stage_new_music_weekly", arguments: longArgs) as? [String: Any])
+    #expect(truncated["truncated"] as? Bool == true)
+    let longRecommendations = longTasteRoot.appending(path: "recommendations", directoryHint: .isDirectory)
+    let longFiles = try FileManager.default.contentsOfDirectory(at: longRecommendations, includingPropertiesForKeys: nil)
+    let longBatch = try #require(RecommendationLedgerCodec.readFiles(try longFiles.map { try Data(contentsOf: $0) }).batches.first)
+    #expect(longBatch.tracks.first(where: { $0.source == "chat" })?.why
+      == String(repeating: "w", count: 300) + " " + url)
+  }
+
   @Test("a failed weekly ledger append does not duplicate its staged inbox item on retry")
   func failedWeeklyLedgerAppendDoesNotRestage() async throws {
     let root = temporaryDirectory()

@@ -30,7 +30,9 @@ public enum DJCommentary {
     let note = isWeekly ? song.note?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
     let paragraph = song.paragraph?.trimmingCharacters(in: .whitespacesAndNewlines)
     let parts = [note, paragraph].compactMap { value in
-      value.flatMap { $0.isEmpty ? nil : $0 }
+      value.map(RecommendationText.spoken)
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .flatMap { $0.isEmpty ? nil : $0 }
     }
     guard !parts.isEmpty else { return nil }
     return parts.joined(separator: " ")
