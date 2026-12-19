@@ -2,9 +2,17 @@
 
 ## Installing Vinyl Fever
 
-[`install-vinyl-fever`](install-vinyl-fever) builds, verifies, and installs the Mac app. Use
-`--yes` to confirm quitting a running app from a non-interactive terminal or SSH session; without
-it, the installer asks on an interactive terminal.
+[`install-vinyl-fever`](install-vinyl-fever) runs jon-platform's shared Mac installer using
+[`mac-app.conf`](mac-app.conf). It builds in Debug by default; use `--configuration Release` to
+build Release or `-n` to print the plan. Use `--yes` to confirm quitting a running app from a
+non-interactive terminal or SSH session; without it, the installer asks on an interactive terminal.
+
+[`mac-app-hook`](mac-app-hook) restarts the tunnel when loaded, waits for readiness, checks the
+installed MCP helper and reports listening coverage and running helpers. A failed check rolls the
+app back; the hook then restarts the tunnel against the restored app. After installing, refresh the
+Vinyl Fever tools in ChatGPT or Codex, or start a new thread.
+Run [`test-mac-app-hook`](test-mac-app-hook) to check the hook with simulated tunnel and helper
+commands.
 
 These Python and shell tools are the current music-library workflow engines and
 serve as **evidence**, not as the product interface. The plan (see
