@@ -4,7 +4,7 @@
 iCloud folder: every artist Jon plays, with all the names Vinyl Fever groups under it, library plays, and the years
 it's in Jon's Selections or Replay. Bright Lights, on the same mini, reads it to say "Jon played 214× · Big Thief" on
 a show's listing. Deterministic, no model, no MCP change, nothing new on screen.
-**Related:** [Efforts index](README.md) · bright-lights ADR-0022 (the reader and why)
+**Related:** [Efforts index](../README.md) · bright-lights ADR-0022 (the reader and why)
 
 Branch `effort/artist-plays-export`, from a fresh `main`. Queued after install-mac-app Dispatch 2, the current `NEXT_UP.md`. One PR. No schema change, no MCP schema change, no
 iPhone change. Every fixture is invented: the repo is public.

@@ -1,6 +1,5 @@
-# Next Up — The artists Jon plays, as a file for Bright Lights
+# Next Up — nothing dispatched
 
-**Slices:** effort `artist-plays-export`
-**Briefs:** [docs/efforts/artist-plays-export.md](efforts/artist-plays-export.md)
-**Done when:** per the brief
+Nothing dispatched.
+
 **Owed:** see [device-passes.md](device-passes.md)
