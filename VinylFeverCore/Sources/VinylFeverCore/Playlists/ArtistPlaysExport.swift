@@ -54,8 +54,10 @@ public enum ArtistPlaysExport {
     }
 
     var aliasNames: [String: Set<String>] = [:]
-    for variant in aliases.keys {
-      aliasNames[identity.key(variant), default: []].insert(variant)
+    for (variant, canonical) in aliases {
+      for name in [variant, canonical] {
+        aliasNames[identity.key(name), default: []].insert(name)
+      }
     }
     let artists = groups.compactMap { key, tracks -> ArtistPlaysDocument.Artist? in
       guard !key.isEmpty else { return nil }

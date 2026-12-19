@@ -20,7 +20,7 @@ struct ArtistPlaysExportTests {
       snapshot: snapshot, aliases: ["old example": "example band", "unused spelling": "example band"],
       roles: roles, generatedAt: date)
     expectNoDifference(document.artists.map(\.names), [
-      ["Example Band", "Old Example", "The Example Band", "old example", "unused spelling"]
+      ["Example Band", "Old Example", "The Example Band", "example band", "old example", "unused spelling"]
     ])
     #expect(document.artists.first?.plays == 15)
   }

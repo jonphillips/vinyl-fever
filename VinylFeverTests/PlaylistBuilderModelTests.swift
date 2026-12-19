@@ -790,7 +790,7 @@ struct PlaylistBuilderModelTests {
     } operation: { PlaylistBuilderModel() }
     await model.refreshLibrarySnapshot()
     let document = await writes.artistDocument
-    #expect(document?.artists.first?.names == ["Old Example", "old example"])
+    #expect(document?.artists.first?.names == ["Old Example", "example band", "old example"])
     #expect(document?.artists.first?.selectionsYears == [2024])
     #expect(await writes.snapshot == snapshot)
     #expect(model.librarySnapshotError == nil)
