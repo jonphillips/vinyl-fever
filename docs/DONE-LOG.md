@@ -1,5 +1,11 @@
 # Done log
 
+## 2026-12-19 — The artists Jon plays, as a file for Bright Lights (`effort/artist-plays-export`)
+
+- **Result:** Library refresh now writes grouped artist plays and Selections and Replay years to the Bright Lights export. A failed export leaves the snapshot refresh intact.
+- **Verification:** Ran against 806b219 (pushed to origin/effort/artist-plays-export). Passed: swift test --package-path VinylFeverListening; swift test --package-path VinylFeverCore; xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation test; xcodebuild -scheme VinylFeverMobile -destination generic/platform=iOS Simulator -skipMacroValidation build; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation test; swift test --package-path VinylFeverNotes. Failed: none. Swift package suites passed with 57 listening, 112 notes, and 377 core tests. macOS passed 162 tests, iOS simulator passed 212 tests and built successfully. Both opt-in performance suites passed.
+- **Owed:** artist-plays-export's device gate, in [device-passes.md](device-passes.md).
+
 ## 2026-12-18 — Shared Mac installer for Vinyl Fever (`effort/effort-install-mac-app-dispatch`)
 
 - **Result:** Adopted the shared Mac installer with Vinyl Fever configuration and a tunnel and MCP verification hook. Removed the local process helpers and updated setup instructions.
