@@ -761,6 +761,62 @@ struct PlaylistBuilderModelTests {
     #expect(model.librarySnapshotError == nil)
   }
 
+  @Test("snapshot refresh exports artist plays with accepted aliases and playlist roles")
+  func snapshotRefreshExportsArtistPlays() async throws {
+    let database = try testDatabase()
+    try await database.write { db in
+      try ArtistAlias.decide(variant: "Old Example", canonical: "Example Band", accepted: true, in: db)
+    }
+    let date = Date(timeIntervalSince1970: 1_797_604_800)
+    let snapshot = LibrarySnapshot(generatedAt: date, tracks: [
+      .init(persistentID: "one", name: "One", artist: "Old Example", playCount: 4),
+    ], playlists: [
+      .init(persistentID: "selection", name: "2024: Jon's Selections", kind: .user, members: ["one"]),
+    ])
+    let roles = PlaylistRoles(updatedAt: date, playlists: [
+      .init(persistentID: "selection", name: "2024: Jon's Selections", role: .keepers),
+    ])
+    let writes = SnapshotRefreshWrites()
+    let model = withDependencies {
+      $0.defaultDatabase = database
+      $0.musicAppClient.requestAutomationPermission = { .authorized }
+      $0.musicAppClient.readLibrarySnapshot = { snapshot }
+      $0.librarySnapshotStore = LibrarySnapshotStore(
+        read: { nil }, write: { await writes.captureSnapshot($0) }, readAliases: { [:] },
+        writeAliases: { await writes.aliases($0) }, repairAliasesMirror: {}, modifiedAt: { nil })
+      $0.playlistRolesStore.read = { roles }
+      $0.artistPlaysExportStore.write = { await writes.artistPlays($0) }
+    } operation: { PlaylistBuilderModel() }
+    await model.refreshLibrarySnapshot()
+    let document = await writes.artistDocument
+    #expect(document?.artists.first?.names == ["Old Example", "old example"])
+    #expect(document?.artists.first?.selectionsYears == [2024])
+    #expect(await writes.snapshot == snapshot)
+    #expect(model.librarySnapshotError == nil)
+  }
+
+  @Test("snapshot refresh completes when the artist file cannot be written")
+  func snapshotRefreshSurvivesArtistExportFailure() async throws {
+    let database = try testDatabase()
+    let writes = SnapshotRefreshWrites()
+    let snapshot = LibrarySnapshot(generatedAt: .now, tracks: [])
+    let model = withDependencies {
+      $0.defaultDatabase = database
+      $0.musicAppClient.requestAutomationPermission = { .authorized }
+      $0.musicAppClient.readLibrarySnapshot = { snapshot }
+      $0.librarySnapshotStore = LibrarySnapshotStore(
+        read: { nil }, write: { await writes.captureSnapshot($0) }, readAliases: { [:] },
+        writeAliases: { _ in }, repairAliasesMirror: {}, modifiedAt: { nil })
+      $0.artistPlaysExportStore.write = { _ in
+        throw NSError(domain: "artist export", code: 1, userInfo: [NSLocalizedDescriptionKey: "File unavailable"])
+      }
+    } operation: { PlaylistBuilderModel() }
+    await model.refreshLibrarySnapshot()
+    #expect(await writes.snapshot == snapshot)
+    #expect(model.librarySnapshot == snapshot)
+    #expect(model.librarySnapshotError == "Library refreshed, but the artist file could not be written: File unavailable")
+  }
+
   @Test("snapshot refresh completes when the alias export cannot be written")
   func snapshotRefreshSurvivesAliasExportFailure() async throws {
     let database = try testDatabase()
@@ -1854,6 +1910,8 @@ private actor PlaylistCreateCapture {
 private actor SnapshotRefreshWrites {
   private(set) var aliasMap: [String: String] = [:]
   private(set) var snapshot: LibrarySnapshot?
+  private(set) var artistDocument: ArtistPlaysDocument?
+  func artistPlays(_ value: ArtistPlaysDocument) { artistDocument = value }
   func aliases(_ value: [String: String]) { aliasMap = value }
   func captureSnapshot(_ value: LibrarySnapshot) { snapshot = value }
 }

@@ -67,6 +67,7 @@ final class PlaylistBuilderModel {
   @ObservationIgnored @Dependency(\.defaultDatabase) private var database
   @ObservationIgnored @Dependency(\.playlistInboxClient) private var playlistInbox
   @ObservationIgnored @Dependency(\.playlistCreationClient) private var playlistCreations
+  @ObservationIgnored @Dependency(\.artistPlaysExportStore) private var artistPlaysExportStore
   @ObservationIgnored @Dependency(\.playlistRolesStore) private var playlistRoles
   @ObservationIgnored @Dependency(\.date.now) private var now
   @ObservationIgnored private var pendingSnapshotRefresh: Task<Void, Never>?
@@ -352,6 +353,17 @@ final class PlaylistBuilderModel {
         try await ArtistAliasExporter.export(database: database, store: snapshotStore)
       } catch {
         librarySnapshotError = "Library refreshed, but artist aliases could not be exported: \(error.localizedDescription)"
+      }
+      do {
+        let aliases = try await database.read { db in
+          ArtistAlias.acceptedMap(try ArtistAlias.all.fetchAll(db))
+        }
+        let roles = try await playlistRoles.read() ?? PlaylistRoles(updatedAt: snapshot.generatedAt, playlists: [])
+        let document = ArtistPlaysExport.make(
+          snapshot: snapshot, aliases: aliases, roles: roles, generatedAt: snapshot.generatedAt)
+        try await artistPlaysExportStore.write(document)
+      } catch {
+        librarySnapshotError = "Library refreshed, but the artist file could not be written: \(error.localizedDescription)"
       }
       try await snapshotStore.write(snapshot)
       librarySnapshot = snapshot

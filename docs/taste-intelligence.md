@@ -136,7 +136,7 @@ Music.app ──snapshot v2 (laptop)──▶ tracks + every playlist's members 
      Exposure/    weekly New Music contents, saved by the mini via API  (append-only)
      Feedback/    VF Note shortcut + chat notes: Jon's reasons, verbatim (append-only)
      playlist-roles.json  (Jon-authored)
-     Exports/artist-plays.json  (derived, for Bright Lights: bright-lights ADR-0022)
+     Exports/artist-plays.json (derived, for Bright Lights)
                 ▼
    vf-mcp ──▶ chat (ChatGPT, Claude Code, Codex): evidence in, candidates out
                 ▼
