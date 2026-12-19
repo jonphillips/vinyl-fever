@@ -779,6 +779,7 @@ struct PlaylistBuilderModelTests {
     let writes = SnapshotRefreshWrites()
     let model = withDependencies {
       $0.defaultDatabase = database
+      $0.date.now = snapshot.generatedAt
       $0.musicAppClient.requestAutomationPermission = { .authorized }
       $0.musicAppClient.readLibrarySnapshot = { snapshot }
       $0.librarySnapshotStore = LibrarySnapshotStore(
@@ -802,6 +803,7 @@ struct PlaylistBuilderModelTests {
     let snapshot = LibrarySnapshot(generatedAt: .now, tracks: [])
     let model = withDependencies {
       $0.defaultDatabase = database
+      $0.date.now = snapshot.generatedAt
       $0.musicAppClient.requestAutomationPermission = { .authorized }
       $0.musicAppClient.readLibrarySnapshot = { snapshot }
       $0.librarySnapshotStore = LibrarySnapshotStore(
