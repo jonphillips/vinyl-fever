@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "$0")/.." && pwd)"
+fixture="$(mktemp -d)"
+trap 'rm -rf "$fixture"' EXIT
+mkdir -p "$fixture/bin" "$fixture/home/.config/mcp-tunnel"
+printf '12345\n' > "$fixture/home/.config/mcp-tunnel/vinyl-fever.health-port"
+export STUB_LOG="$fixture/calls" HOME="$fixture/home" PATH="$fixture/bin:$PATH"
+export INSTALLED_APP="$fixture/VinylFever.app" EXPECTED_BUILD=abc123 SWAPPED_AT=123 CONFIGURATION=Debug
+
+cat > "$fixture/bin/launchctl" <<'EOF'
+#!/usr/bin/env bash
+echo "launchctl $*" >> "$STUB_LOG"
+[[ "$1" != print || "${STUB_AGENT_LOADED:-1}" == 1 ]]
+EOF
+cat > "$fixture/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+echo "curl $*" >> "$STUB_LOG"
+EOF
+cat > "$fixture/bin/python3" <<'EOF'
+#!/usr/bin/env bash
+echo "python3 $*" >> "$STUB_LOG"
+case "$2" in
+  */mcp-smoke)
+    [[ "${STUB_FAIL_SMOKE:-0}" != 1 ]] || exit 1
+    echo "recent_listening: 0.1s — fixture coverage"
+    ;;
+  */vf-mcp-processes.py) echo "fixture helpers" ;;
+  *) exit 1 ;;
+esac
+EOF
+cat > "$fixture/bin/mcp-tunnel" <<'EOF'
+#!/usr/bin/env bash
+echo "mcp-tunnel $*" >> "$STUB_LOG"
+echo "fixture status"
+EOF
+chmod +x "$fixture/bin/"*
+
+fail() { echo "mac-app-hook check failed at line $1" >&2; exit 1; }
+hook="$repo_root/scripts/mac-app-hook"
+output="$("$hook" after-swap)"
+grep -Fq "tunnel: ready" <<< "$output" || fail "$LINENO"
+grep -Fq "fixture coverage" <<< "$output" || fail "$LINENO"
+grep -Fq "refresh the Vinyl Fever tools" <<< "$output" || fail "$LINENO"
+grep -Fq "launchctl kickstart -k" "$STUB_LOG" || fail "$LINENO"
+grep -Fq "curl --fail --silent http://127.0.0.1:12345/readyz" "$STUB_LOG" || fail "$LINENO"
+grep -Fq "Contents/Helpers/vf-mcp --expected-build abc123" "$STUB_LOG" || fail "$LINENO"
+grep -Fq "vf-mcp-processes.py --helper" "$STUB_LOG" || fail "$LINENO"
+grep -Fq "mcp-tunnel status vinyl-fever" "$STUB_LOG" || fail "$LINENO"
+
+: > "$STUB_LOG"
+if STUB_FAIL_SMOKE=1 "$hook" after-swap > "$fixture/output" 2>&1; then fail "$LINENO"; fi
+if grep -Fq "vf-mcp-processes.py" "$STUB_LOG"; then fail "$LINENO"; fi
+"$hook" after-rollback > "$fixture/output"
+grep -Fq "tunnel: restarted against restored app" "$fixture/output" || fail "$LINENO"
+
+: > "$STUB_LOG"
+output="$(STUB_AGENT_LOADED=0 "$hook" after-swap)"
+grep -Fq "agent not loaded" <<< "$output" || fail "$LINENO"
+if grep -Fq "launchctl kickstart" "$STUB_LOG"; then fail "$LINENO"; fi
+rm "$HOME/.config/mcp-tunnel/vinyl-fever.health-port"
+if "$hook" after-swap > "$fixture/output" 2>&1; then fail "$LINENO"; fi
+grep -Fq "health port is missing" "$fixture/output" || fail "$LINENO"
+echo "mac-app-hook checks: passed"

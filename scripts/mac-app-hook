@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "$0")/.." && pwd)"
+platform_root="$repo_root/../jon-platform"
+tunnel_label="com.jonphillips.mcp-tunnel.vinyl-fever"
+agent="gui/$(id -u)/$tunnel_label"
+
+: "${INSTALLED_APP:?missing installed app}"
+: "${EXPECTED_BUILD:?missing expected build}"
+: "${SWAPPED_AT:?missing swap time}"
+: "${CONFIGURATION:?missing configuration}"
+
+case "${1:-}" in
+  after-rollback)
+    if launchctl print "$agent" >/dev/null 2>&1; then
+      if launchctl kickstart -k "$agent"; then
+        echo "tunnel: restarted against restored app"
+      else
+        echo "warning: could not restart tunnel against restored app" >&2
+        exit 1
+      fi
+    else
+      echo "tunnel: agent not loaded; restart skipped"
+    fi
+    exit 0
+    ;;
+  after-swap) ;;
+  *) echo "Usage: scripts/mac-app-hook after-swap|after-rollback" >&2; exit 2 ;;
+esac
+
+if launchctl print "$agent" >/dev/null 2>&1; then
+  launchctl kickstart -k "$agent"
+  port_file="$HOME/.config/mcp-tunnel/vinyl-fever.health-port"
+  [[ -r "$port_file" ]] || { echo "error: tunnel agent is loaded but its health port is missing" >&2; exit 1; }
+  health_port="$(<"$port_file")"
+  ready=false
+  for _ in {1..60}; do
+    if curl --fail --silent "http://127.0.0.1:$health_port/readyz" >/dev/null; then ready=true; break; fi
+    sleep 1
+  done
+  $ready || { echo "error: tunnel did not become ready at /readyz" >&2; exit 1; }
+  echo "tunnel: ready"
+else
+  echo "tunnel: agent not loaded; restart skipped"
+fi
+
+helper="$INSTALLED_APP/Contents/Helpers/vf-mcp"
+smoke_report="$(python3 -I "$repo_root/scripts/mcp-smoke" "$helper" --expected-build "$EXPECTED_BUILD")"
+printf '%s\n' "$smoke_report"
+if ! helper_report="$(python3 -I "$repo_root/scripts/vf-mcp-processes.py" --helper "$helper" --swapped-at "$SWAPPED_AT" --listing-only)"; then
+  helper_report="warning: could not list running vf-mcp helpers"
+fi
+recent_summary="$(printf '%s\n' "$smoke_report" | awk -F ' — ' '/^recent_listening:/ {print $2}')"
+[[ -n "$recent_summary" ]] || recent_summary="passed; coverage unavailable"
+status_summary="not configured"
+if command -v mcp-tunnel >/dev/null 2>&1; then
+  status_summary="$(mcp-tunnel status vinyl-fever 2>&1)" || status_summary="unavailable: $status_summary"
+elif [[ -x "$platform_root/scripts/mcp-tunnel" ]]; then
+  status_summary="$("$platform_root/scripts/mcp-tunnel" status vinyl-fever 2>&1)" || status_summary="unavailable: $status_summary"
+fi
+smoke_summary="passed"
+if printf '%s\n' "$smoke_report" | grep -q "no library snapshot on this Mac yet"; then
+  smoke_summary="passed — no library snapshot yet: open Vinyl Fever, then Playlists"
+fi
+printf '%-24s %s\n' "MCP smoke" "$smoke_summary"
+printf '%-24s %s\n' "Listening coverage" "$recent_summary"
+printf '%-24s %s\n' "mcp-tunnel status" "$(printf '%s' "$status_summary" | tr '\n' ';' | sed 's/; *$//')"
+printf '%s\n' "$helper_report"
+printf '%s\n' "In ChatGPT and Codex, refresh the Vinyl Fever tools or start a new thread. Open threads keep the old tool list."
