@@ -1,5 +1,11 @@
 # Done log
 
+## 2026-12-18 — Shared Mac installer for Vinyl Fever (`effort/effort-install-mac-app-dispatch`)
+
+- **Result:** Adopted the shared Mac installer with Vinyl Fever configuration and a tunnel and MCP verification hook. Removed the local process helpers and updated setup instructions.
+- **Verification:** Ran against a35922d (pushed to origin/effort/effort-install-mac-app-dispatch). Passed: xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation test; swift test --package-path VinylFeverCore; swift test --package-path VinylFeverListening; swift test --package-path VinylFeverNotes; xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation test; xcodebuild -scheme VinylFeverMobile -destination generic/platform=iOS Simulator -skipMacroValidation build; scripts/test-mac-app-hook. Failed: none. Mac tests passed: 160. The shared installer plan and simulated hook checks passed.
+- **Owed:** This slice's device gate, in [device-passes.md](device-passes.md).
+
 ## 2026-12-13 — The chat's sources are links (`effort/chat-source-links`)
 
 - **Result:** Inline HTTP(S) sources in recommendation text now show as tappable site names on iPhone and are omitted from spoken commentary. New Music Weekly counts prose toward the cap and preserves URLs when truncating.

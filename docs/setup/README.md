@@ -93,8 +93,11 @@ must be a Mac where Vinyl Fever runs and has built a snapshot.
    security unlock-keychain ~/Library/Keychains/login.keychain-db
    ```
 
-   The installer verifies and replaces `/Applications/VinylFever.app`, then reopens it after
-   success or rollback. The tunnel profile, Login Items, and MCP client configs use that path.
+   The shared installer verifies and replaces `/Applications/VinylFever.app`. The Vinyl Fever
+   hook restarts the tunnel and checks the MCP helper; a failure restores the previous app and
+   restarts the tunnel against it. If the installer quit the app, it reopens it after success or
+   rollback. The tunnel profile, Login Items, and MCP client configs use that path. After installing,
+   refresh the Vinyl Fever tools in ChatGPT or Codex, or start a new thread.
 8. For the legacy scripts only, run the Python setup in [scripts/README.md](../../scripts/README.md).
 
 **First launch.** Open Vinyl Fever and:
