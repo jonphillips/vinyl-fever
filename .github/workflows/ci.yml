@@ -18,4 +18,5 @@ jobs:
     with:
       package-path: VinylFeverCore
       platform-relative-root: "../.."
+      test-runner: jon-mini
     secrets: inherit
