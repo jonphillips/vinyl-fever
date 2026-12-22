@@ -777,6 +777,8 @@ struct PlaylistBuilderModelTests {
       .init(persistentID: "selection", name: "2024: Jon's Selections", role: .keepers),
     ])
     let writes = SnapshotRefreshWrites()
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
     let model = withDependencies {
       $0.defaultDatabase = database
       $0.date.now = snapshot.generatedAt
@@ -786,12 +788,16 @@ struct PlaylistBuilderModelTests {
         read: { nil }, write: { await writes.captureSnapshot($0) }, readAliases: { [:] },
         writeAliases: { await writes.aliases($0) }, repairAliasesMirror: {}, modifiedAt: { nil })
       $0.playlistRolesStore.read = { roles }
-      $0.artistPlaysExportStore.write = { await writes.artistPlays($0) }
+      $0.artistPlaysExportStore.write = { try ArtistPlaysFile.write($0, root: root) }
     } operation: { PlaylistBuilderModel() }
     await model.refreshLibrarySnapshot()
-    let document = await writes.artistDocument
-    #expect(document?.artists.first?.names == ["Old Example", "example band", "old example"])
-    #expect(document?.artists.first?.selectionsYears == [2024])
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    let document = try decoder.decode(ArtistPlaysDocument.self,
+      from: Data(contentsOf: root.appending(path: "Exports/artist-plays.json")))
+    #expect(document.generatedAt == snapshot.generatedAt)
+    #expect(document.artists.first?.names == ["Old Example", "example band", "old example"])
+    #expect(document.artists.first?.selectionsYears == [2024])
     #expect(await writes.snapshot == snapshot)
     #expect(model.librarySnapshotError == nil)
   }
