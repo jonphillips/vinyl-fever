@@ -14,38 +14,35 @@ Triaged on 2026-12-12 (jon-platform `docs/reviews/2026-12-12-device-pass-triage.
 two devices, a locked phone, the car, an unattended Mac, or time stay here. Layout and feel checks lapsed into
 daily use, and checks a file can answer moved to *Read from the files*, below.
 
-- **Listening settings: the two-Mac check.** With Settings open on the laptop, a takeover on the other Mac
+- **Listening settings: the two-Mac check.** (risk) With Settings open on the laptop, a takeover on the other Mac
   shows there at once ([listening-settings-refresh](efforts/archive/listening-settings-refresh.md)). Run sheet 1.3.
-- **M20 S1, M20 S2:** the locked-phone and CarPlay writes only: a Music Feedback note and Why This Song with
+- **M20 S1, M20 S2:** (risk) the locked-phone and CarPlay writes only: a Music Feedback note and Why This Song with
   the phone locked (step 5 of each), and a Music Feedback note through CarPlay, S0's unprobed write
   ([M20](milestones/M20-music-feedback-intent.md)). Run sheet 3.2 and 4.2.
-- **M27 S2:** steps 7 and 8 only, CarPlay and AirPods: the DJ's voice through the car with *Its own* and
+- **M27 S2:** (risk) steps 7 and 8 only, CarPlay and AirPods: the DJ's voice through the car with *Its own* and
   *With the music*, and three songs announced with the phone locked, with no stall. S3 is planned from this
   gate ([M27](milestones/M27-the-dj.md)). Run sheet 3.1 and 4.1.
-- **phone-says-offline:** Catchup in Airplane Mode shows one grey Offline line, Play All explains, and
+- **phone-says-offline:** (risk) Catchup in Airplane Mode shows one grey Offline line, Play All explains, and
   reconnecting clears it ([brief](efforts/archive/phone-says-offline.md)). Run sheet 2.1.
-- **testflight-for-the-phone:** away from home, the Shortcut puts a new build in TestFlight
+- **testflight-for-the-phone:** (risk) away from home, the Shortcut puts a new build in TestFlight
   ([brief](efforts/archive/testflight-for-the-phone.md)). Run sheet 5.1.
-- **copy-collections-from-another-mac:** the two-Mac copy and Delete Collection
+- **copy-collections-from-another-mac:** (risk) the two-Mac copy and Delete Collection
   ([brief](efforts/archive/copy-collections-from-another-mac.md)). Run sheet 1.5.
-- **Install Vinyl Fever over SSH:** with nobody at the mini, `scripts/install-vinyl-fever --yes` over SSH
-  quits, installs, passes the MCP smoke check, and reopens with no prompt ([brief](efforts/archive/install-over-ssh.md)).
-  Run sheet 1.1.
-- **review-keeps-from-phone:** a keep made on the phone, with Done listening, counts in the review without
+- **review-keeps-from-phone:** (risk) a keep made on the phone, with Done listening, counts in the review without
   opening the Mac; *Pop with Bite*'s reaction is found by `taste_notes` ([brief](efforts/archive/review-keeps-from-phone.md)).
   Run sheet 2.3.
-- **finish-new-music-week:** finishing a week in chat updates the snapshot with nobody at the Mac, and a phone
+- **finish-new-music-week:** (risk) finishing a week in chat updates the snapshot with nobody at the Mac, and a phone
   keep counts in the review ([brief](efforts/archive/finish-new-music-week.md)). Run sheet 2.2.
-- **M24 S5:** the Mac half: the Playlists view says *Brooklyn After Dark* was created on the iPhone, and
+- **M24 S5:** (risk) the Mac half: the Playlists view says *Brooklyn After Dark* was created on the iPhone, and
   deleting it in Music moves it to Archived ([M24](milestones/archive/M24-phone-finishes-playlists.md)). Run sheet 2.4.
-- **Live Shows on the Mac:** one pass for M28 and live-shows-fix-a-row: the Kenny Loggins show opens with its
+- **Live Shows on the Mac:** (risk) one pass for M28 and live-shows-fix-a-row: the Kenny Loggins show opens with its
   titles, row 25 takes a title, Remove Song… trashes it, Import runs to In Music, and Clean Up & Close removes
   `Working/` and `Output/` ([brief](efforts/archive/live-shows-fix-a-row.md),
   [M28](milestones/archive/M28-live-show-window.md)). Run sheet 1.4.
-- **phone-rereads-kept-playlists:** TestFlight, Mac then iPhone. Do not quit Vinyl Fever on the iPhone. Open a finished New Music Weekly and note its “you kept” line → note the current count; add one not-yet-kept song from that weekly to its year’s Selections playlist on the Mac → the song appears in Music on iPhone; pull to refresh the weekly playlist on iPhone → the green segment and “you kept” count each increase by one. ([brief](efforts/archive/phone-rereads-kept-playlists.md))
-- **chat-source-links:** On the iPhone in the current TestFlight build, open a New Music Weekly whose chat extras cite a source → the site name appears tinted under the extra's why. Tap the site name → the article opens in Safari. Play that extra with the DJ on → the DJ speaks the why without the URL. ([brief](efforts/archive/chat-source-links.md))
-- **Install Mac App Dispatch 2:** From the laptop, SSH to the mini with Vinyl Fever open and nobody at its screen. In `~/code/vinyl-fever` on `main`, run `scripts/install-vinyl-fever --yes` → no screen prompt; Vinyl Fever quits, installs, passes MCP smoke, and reopens. ([brief](../../jon-platform/docs/efforts/archive/install-mac-app.md#dispatch-2--vinyl-fever-adopts-it))
-- **artist-plays-export:** Phillips-Mini, after installing this build. Refresh the library in Vinyl Fever → Finder shows iCloud Drive / jon-platform / Vinyl Fever / Exports / artist-plays.json with today’s generatedAt and a frequently played artist near the top with their Selections years. ([brief](efforts/archive/artist-plays-export.md))
+- **phone-rereads-kept-playlists:** (risk) TestFlight, Mac then iPhone. Do not quit Vinyl Fever on the iPhone. Open a finished New Music Weekly and note its “you kept” line → note the current count; add one not-yet-kept song from that weekly to its year’s Selections playlist on the Mac → the song appears in Music on iPhone; pull to refresh the weekly playlist on iPhone → the green segment and “you kept” count each increase by one. ([brief](efforts/archive/phone-rereads-kept-playlists.md))
+- **chat-source-links:** (feel) On the iPhone in the current TestFlight build, open a New Music Weekly whose chat extras cite a source → the site name appears tinted under the extra's why. Tap the site name → the article opens in Safari. Play that extra with the DJ on → the DJ speaks the why without the URL. ([brief](efforts/archive/chat-source-links.md))
+- **Install Mac App Dispatch 2:** (risk) From the laptop, SSH to the mini with Vinyl Fever open and nobody at its screen. In `~/code/vinyl-fever` on `main`, run `scripts/install-vinyl-fever --yes` → no screen prompt; Vinyl Fever quits, installs, passes MCP smoke, and reopens. ([brief](../../jon-platform/docs/efforts/archive/install-mac-app.md#dispatch-2--vinyl-fever-adopts-it))
+- **artist-plays-export:** (risk) Phillips-Mini, after installing this build. Refresh the library in Vinyl Fever → Finder shows iCloud Drive / jon-platform / Vinyl Fever / Exports / artist-plays.json with today’s generatedAt and a frequently played artist near the top with their Selections years. ([brief](efforts/archive/artist-plays-export.md))
 
 ## Read from the files (the architect)
 
@@ -99,7 +96,7 @@ note. Steps are written as paragraphs, not a list, so `jon-todo` counts only the
 
 **1.1** From the laptop, SSH to the mini, with Vinyl Fever open there and nobody at its screen. In
 `~/code/vinyl-fever` on `main`: `scripts/install-vinyl-fever --yes` → no prompt on the mini's screen; the app quits
-normally, installs, passes the MCP smoke check, and reopens. *(Install Vinyl Fever over SSH)*
+normally, installs, passes the MCP smoke check, and reopens. *(Install Mac App Dispatch 2)*
 
 **1.2** On the laptop, install from `main` the same way. *(needed by 1.3–1.5)*
 

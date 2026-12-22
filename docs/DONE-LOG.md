@@ -1,5 +1,11 @@
 # Done log
 
+## 2026-12-22 — Device gates marked, and one duplicate removed (plan PR `plan/gates-to-tests`)
+
+- **Result:** Every owed gate now carries `(risk)` or `(feel)`. **Install Vinyl Fever over SSH** is removed: **Install
+  Mac App Dispatch 2** runs the same check and replaced it when it landed, and run sheet 1.1 now names it.
+  `gates-to-tests` is queued to move the testable steps into tests.
+
 ## 2026-12-21 — Verify in tiers (`effort/verify-in-tiers`)
 
 - **Result:** Added compile-everything and change-selected verification, with a full nightly tier and Bash fixtures; companion to jon-platform #369.
