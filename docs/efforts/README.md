@@ -8,6 +8,4 @@ This index lists live briefs only. Finished, retired, and parked briefs are in
 
 ## Live
 
-- [gates-to-tests.md](gates-to-tests.md) — **Ready** · Owed device passes become tests where no device is
-  needed (jon-platform § Device gates, Keeping the list short).
 

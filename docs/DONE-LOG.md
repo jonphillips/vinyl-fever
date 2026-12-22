@@ -1,5 +1,10 @@
 # Done log
 
+## 2026-12-22 — Local device-gate claims become tests (`effort/gates-to-tests`)
+
+- **Result:** Shortened copy-collections-from-another-mac (CollectionsCopyTests, CollectionsCopyModelTests, AppModelDeleteCollectionTests), review-keeps-from-phone (LibraryMCPServerTests), M24 S5 (PlaylistBuilderModelTests, PlaylistShelfModelTests), and chat-source-links (RecommendationTextTests, DJCommentaryTests). The offline, Live Shows, weekly refresh, and artist export gates remain intact where their full claims lack coverage.
+- **Verification:** Ran against 693bd00 (NOT pushed: origin/effort/gates-to-tests is at 95c21ef). Passed: xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation -onlyUsePackageVersionsFromResolvedFile test; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation -onlyUsePackageVersionsFromResolvedFile test; swift test --package-path VinylFeverCore; scripts/check-drift.sh; xcodebuild -scheme VF Listening Poller -destination platform=macOS -skipMacroValidation -onlyUsePackageVersionsFromResolvedFile CODE_SIGNING_ALLOWED=NO build; xcodebuild -scheme VinylFeverMobile -destination generic/platform=iOS Simulator -skipMacroValidation -onlyUsePackageVersionsFromResolvedFile build-for-testing; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation -onlyUsePackageVersionsFromResolvedFile build-for-testing. Failed: none.
+
 ## 2026-12-22 — Device gates marked, and one duplicate removed (plan PR `plan/gates-to-tests`)
 
 - **Result:** Every owed gate now carries `(risk)` or `(feel)`. **Install Vinyl Fever over SSH** is removed: **Install
