@@ -8,5 +8,3 @@ This index lists live briefs only. Finished, retired, and parked briefs are in
 
 ## Live
 
-- [verify-in-tiers.md](verify-in-tiers.md) — **Ready** · A new `check-drift.sh` compiles every target, `scripts/verify`
-  adds only the tests the diff touched, and `--full` runs everything for jon-platform's nightly run.

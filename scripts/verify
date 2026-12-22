@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+full=0
+list=0
+base=""
+for arg in "$@"; do
+  case "$arg" in
+    --full) full=1 ;;
+    --list) list=1 ;;
+    -*) echo "verify: unknown option $arg" >&2; exit 1 ;;
+    *) if [[ -n "$base" ]]; then echo 'verify: too many bases' >&2; exit 1; fi; base="$arg" ;;
+  esac
+done
+commands=('scripts/check-drift.sh')
+changed=''
+if [[ "$full" == 0 ]]; then
+  base="${base:-$(git merge-base HEAD origin/main)}"
+  paths="$(mktemp)"
+  trap 'rm -f "$paths"' EXIT
+  git diff --no-renames --name-only -z "$base" > "$paths"
+  git ls-files --others --exclude-standard -z >> "$paths"
+  changed="$(tr '\0' '\n' < "$paths")"
+fi
+matches() { [[ "$full" == 1 ]] || grep -Eq "$1" <<< "$changed"; }
+if matches '^VinylFeverNotes/'; then commands+=('swift test --package-path VinylFeverNotes'); fi
+if matches '^VinylFever(Notes|Listening)/'; then commands+=('swift test --package-path VinylFeverListening'); fi
+if matches '^VinylFever(Notes|AppleMusic)/'; then commands+=('swift test --package-path VinylFeverAppleMusic'); fi
+if matches '^VinylFever(Notes|Listening|AppleMusic|Core)/'; then commands+=('swift test --package-path VinylFeverCore'); fi
+if matches '^(VinylFever/|VinylFeverTests/|VinylFever[^/]+/Sources/|project\.yml$)'; then
+  commands+=('xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation -onlyUsePackageVersionsFromResolvedFile test')
+fi
+if matches '^(VinylFeverMobile/|VinylFeverMobileTests/|VinylFever[^/]+/Sources/|project\.yml$)'; then
+  commands+=('xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation -onlyUsePackageVersionsFromResolvedFile test')
+fi
+if matches '^(VinylFeverCore/Sources/VinylFeverCore/Playlists/LibraryIndex\.swift|VinylFeverNotes/Sources/VinylFeverNotes/(ArtistIdentity|ListeningLog|ListeningLogCodec|PlaylistProgress)\.swift|VinylFeverMobile/PlaylistListeningLogReader\.swift)$'; then
+  commands+=('scripts/perf-tests')
+fi
+if [[ "$list" == 1 ]]; then printf '%s\n' "${commands[@]}"; exit 0; fi
+quiet_run="${JON_PLATFORM:-$HOME/code/jon-platform}/scripts/quiet-run"
+for command in "${commands[@]}"; do
+  case "$command" in
+    'xcodebuild -scheme VinylFeverMobile '*) "$quiet_run" xcodebuild -scheme VinylFeverMobile -destination 'platform=iOS Simulator,name=iPhone 18 Pro' -skipMacroValidation -onlyUsePackageVersionsFromResolvedFile test ;;
+    *) read -r -a args <<< "$command"; "$quiet_run" "${args[@]}" ;;
+  esac
+done
