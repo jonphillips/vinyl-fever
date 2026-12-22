@@ -37,6 +37,10 @@ rm VinylFeverAppleMusic/Sources/example.swift
 echo source > VinylFeverMobile/example.swift
 expected="$(printf '%s\n' "$drift" "$ios")"; check --list
 rm VinylFeverMobile/example.swift
+mkdir -p VinylFeverNotes/Sources/VinylFeverNotes
+echo source > VinylFeverNotes/Sources/VinylFeverNotes/PlaylistProgress.swift
+expected="$(printf '%s\n' "$drift" "$notes" "$listening" "$apple" "$core" "$mac" "$ios" "$perf")"; check --list
+rm VinylFeverNotes/Sources/VinylFeverNotes/PlaylistProgress.swift
 echo source > VinylFeverCore/Sources/VinylFeverCore/Playlists/LibraryIndex.swift
 expected="$(printf '%s\n' "$drift" "$core" "$mac" "$ios" "$perf")"; check --list
 expected="$(printf '%s\n' "$drift" "$notes" "$listening" "$apple" "$core" "$mac" "$ios" "$perf")"

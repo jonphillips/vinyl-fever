@@ -2,5 +2,6 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 quiet_run="${JON_PLATFORM:-$HOME/code/jon-platform}/scripts/quiet-run"
+VF_PERF_TESTS=1 "$quiet_run" swift test --package-path VinylFeverNotes
 VF_PERF_TESTS=1 "$quiet_run" swift test --package-path VinylFeverCore
 VF_PERF_TESTS=1 "$quiet_run" swift test --package-path VinylFeverListening

@@ -33,7 +33,7 @@ fi
 if matches '^(VinylFeverMobile/|VinylFeverMobileTests/|VinylFever[^/]+/Sources/|project\.yml$)'; then
   commands+=('xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation -onlyUsePackageVersionsFromResolvedFile test')
 fi
-if matches '^(VinylFeverCore/Sources/VinylFeverCore/Playlists/LibraryIndex\.swift|VinylFeverNotes/Sources/VinylFeverNotes/(ArtistIdentity|ListeningLog|ListeningLogCodec)\.swift|VinylFeverMobile/PlaylistListeningLogReader\.swift)$'; then
+if matches '^(VinylFeverCore/Sources/VinylFeverCore/Playlists/LibraryIndex\.swift|VinylFeverNotes/Sources/VinylFeverNotes/(ArtistIdentity|ListeningLog|ListeningLogCodec|PlaylistProgress)\.swift|VinylFeverMobile/PlaylistListeningLogReader\.swift)$'; then
   commands+=('scripts/perf-tests')
 fi
 if [[ "$list" == 1 ]]; then printf '%s\n' "${commands[@]}"; exit 0; fi
