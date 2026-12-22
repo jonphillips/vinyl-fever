@@ -31,6 +31,7 @@ struct CollectionsCopyModelTests {
 
     #expect(model.selectedBackup?.host == "Other_Mac")
     #expect(model.selectedBackup?.date == "2026-12-11")
+    #expect(model.backupTitle(backup) == "Other_Mac — \(Self.date("2026-12-11").formatted(date: .abbreviated, time: .omitted))")
     #expect(model.state == .previewed(Self.preview(newHere: .init())))
     #expect(!model.isCopyEnabled)
   }

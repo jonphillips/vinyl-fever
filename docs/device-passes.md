@@ -35,9 +35,10 @@ daily use, and checks a file can answer moved to *Read from the files*, below.
   titles, row 25 takes a title, Remove Song… trashes it, Import runs to In Music, and Clean Up & Close removes
   `Working/` and `Output/` ([brief](efforts/archive/live-shows-fix-a-row.md),
   [M28](milestones/archive/M28-live-show-window.md)). Run sheet 1.4.
-- **phone-rereads-kept-playlists:** (risk) TestFlight, the Mac then the iPhone. Without quitting Vinyl Fever on the iPhone, add a not-yet-kept song from a finished New Music Weekly to its year's Selections playlist on the Mac → once the song is in Music on the iPhone, pull to refresh that weekly → “you kept” goes up by one. ([brief](efforts/archive/phone-rereads-kept-playlists.md))
+- **phone-rereads-kept-playlists:** (risk) TestFlight, Mac then iPhone. Do not quit Vinyl Fever on the iPhone. Open a finished New Music Weekly and note its “you kept” line → note the current count; add one not-yet-kept song from that weekly to its year’s Selections playlist on the Mac → the song appears in Music on iPhone; pull to refresh the weekly playlist on iPhone → the green segment and “you kept” count each increase by one. ([brief](efforts/archive/phone-rereads-kept-playlists.md))
 - **chat-source-links:** (feel) TestFlight, iPhone. Open a New Music Weekly whose chat extras cite a source → the site name reads well, tinted under the extra's why → tap it → the article opens in Safari. ([brief](efforts/archive/chat-source-links.md))
 - **Install Mac App Dispatch 2:** (risk) From the laptop, SSH to the mini with Vinyl Fever open and nobody at its screen. In `~/code/vinyl-fever` on `main`, run `scripts/install-vinyl-fever --yes` → no screen prompt; Vinyl Fever quits, installs, passes MCP smoke, and reopens. ([brief](../../jon-platform/docs/efforts/archive/install-mac-app.md#dispatch-2--vinyl-fever-adopts-it))
+- **artist-plays-export:** (risk) Phillips-Mini, after installing this build. Refresh the library in Vinyl Fever → Finder shows iCloud Drive / jon-platform / Vinyl Fever / Exports / artist-plays.json with today’s generatedAt and a frequently played artist near the top with their Selections years. ([brief](efforts/archive/artist-plays-export.md))
 
 ## Read from the files (the architect)
 
@@ -62,8 +63,6 @@ any, is named.
   word for word in `notes-chat-<host>.jsonl`. Jon makes the statements whenever he next talks taste
   ([brief](efforts/archive/review-keeps-from-phone.md)).
 - **Listening settings, Poll now:** the poller's run log shows the polling Mac's hourly runs and no gap.
-
-- **artist-plays-export:** iCloud Drive / jon-platform / Vinyl Fever / Exports / artist-plays.json on Phillips-Mini has a generatedAt after this line landed, and a frequently played artist near the top lists their Selections years. Jon's part, only if the file is older: Refresh the library in Vinyl Fever on the mini once. ([brief](efforts/archive/artist-plays-export.md))
 
 ## Setup steps held for Jon
 

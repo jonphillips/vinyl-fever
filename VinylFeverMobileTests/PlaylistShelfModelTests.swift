@@ -399,9 +399,15 @@ struct PlaylistShelfModelTests {
   func missingLibraryPlaylistMovesToArchiveOnRefresh() async throws {
     let staged = batch(name: "Brooklyn After Dark", stagedAt: 0)
     let library = ShelfLibrarySwitch()
+    let event = PlaylistCreationEvent(kind: .created, host: staged.host, recordedAt: staged.recordedAt,
+      playlist: "Brooklyn After Dark", at: staged.recordedAt.addingTimeInterval(10), device: "iPhone")
     let model = withDependencies({ dependencies in
-      dependencies.date.now = Date(timeIntervalSince1970: PlaylistArchive.gracePeriod + 100_000)
-      dependencies.playlistShelfClient.read = { folderRead([staged]) }
+      dependencies.date.now = Date(timeIntervalSince1970: 100)
+      dependencies.playlistShelfClient.read = {
+        var read = folderRead([staged])
+        read.creations = PlaylistCreationsReadResult(events: [event], skippedLines: 0, filesRead: 1)
+        return read
+      }
       dependencies.keepLibraryClient.isAuthorized = { true }
       dependencies.keepLibraryClient.libraryPlaylists = { await library.playlists() }
     }) { PlaylistShelfModel() }

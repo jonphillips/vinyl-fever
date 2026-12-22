@@ -142,7 +142,7 @@ struct LibraryMCPServerTests {
     var snapshot = s0Fixture(generatedAt: recordedAt)
     snapshot.tracks.append(LibraryTrack(persistentID: "curated-song", name: "Song", artist: "Artist"))
     snapshot.playlists = [LibraryPlaylist(persistentID: "curated", name: "Curated Keep", kind: .user,
-      members: ["curated-song"])]
+      members: [])]
     try LibrarySnapshotCodec.encode(snapshot).write(to: snapshotURL)
     let roles = PlaylistRoles(updatedAt: recordedAt, playlists: [
       PlaylistRoleEntry(persistentID: "curated", name: "Curated Keep", role: .curated),
@@ -202,7 +202,7 @@ struct LibraryMCPServerTests {
     #expect(songs[0]["details"] == nil)
     #expect(songs[0]["section"] == nil)
     #expect(songs[0]["status"] as? String == "kept")
-    #expect(songs[0]["keptIn"] as? [String] == ["Curated Keep", "Keepers"])
+    #expect(songs[0]["keptIn"] as? [String] == ["Keepers"])
     let jonNotes = try #require(waiting[0]["jonNotes"] as? [String])
     #expect(jonNotes == ["I prefer bright hooks without a harsh edge."])
     #expect(!jonNotes.contains("Which vocal quality feels too soft?"))
@@ -210,6 +210,19 @@ struct LibraryMCPServerTests {
       arguments: #"{"playlist":"Pop with Bite"}"#) as? [String: Any])
     #expect((playlistNotes["notes"] as? [[String: Any]])?.first?["note"] as? String
       == "I prefer bright hooks without a harsh edge.")
+
+    let reopened = PlaylistReviewEntry(source: .jon, kind: .reopened, host: "Mac", recordedAt: recordedAt,
+      playlistID: shelf.id, playlist: "Pop with Bite", at: recordedAt.addingTimeInterval(1.5), device: "iPhone")
+    try PlaylistReviewsCodec.append(reopened, writer: "iPhone", folder: tasteRoot.appending(path: "playlist-reviews"))
+    let whileOpen = try #require(await resultJSON(server, id: 86, name: "playlist_reviews", arguments: "{}") as? [String: Any])
+    #expect((whileOpen["awaitingReview"] as? [[String: Any]])?.isEmpty == true)
+    var finishedAgain = finished
+    finishedAgain.at = recordedAt.addingTimeInterval(2)
+    try PlaylistReviewsCodec.append(finishedAgain, writer: "iPhone", folder: tasteRoot.appending(path: "playlist-reviews"))
+    let rebuilt = try #require(await resultJSON(server, id: 87, name: "playlist_reviews", arguments: "{}") as? [String: Any])
+    let rebuiltCandidate = try #require((rebuilt["awaitingReview"] as? [[String: Any]])?.first)
+    #expect(rebuiltCandidate["kept"] as? Int == 1)
+    #expect(rebuiltCandidate["finishedAt"] as? String == reviewTimestamp.string(from: finishedAgain.at))
 
     let timestamp = ISO8601DateFormatter()
     timestamp.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -225,19 +238,6 @@ struct LibraryMCPServerTests {
       == "The playlist follows the request and keeps its energy.")
     #expect(recentReview?["kept"] as? Int == 1, "recent review: \(String(describing: recentReview))")
 
-    let reopened = PlaylistReviewEntry(source: .jon, kind: .reopened, host: "Mac", recordedAt: recordedAt,
-      playlistID: shelf.id, playlist: "Pop with Bite", at: recordedAt.addingTimeInterval(4), device: "iPhone")
-    try PlaylistReviewsCodec.append(reopened, writer: "iPhone", folder: tasteRoot.appending(path: "playlist-reviews"))
-    let whileOpen = try #require(await resultJSON(server, id: 86, name: "playlist_reviews", arguments: "{}") as? [String: Any])
-    #expect((whileOpen["awaitingReview"] as? [[String: Any]])?.isEmpty == true)
-    var finishedAgain = finished
-    finishedAgain.at = recordedAt.addingTimeInterval(5)
-    try PlaylistReviewsCodec.append(finishedAgain, writer: "iPhone", folder: tasteRoot.appending(path: "playlist-reviews"))
-    let rebuilt = try #require(await resultJSON(server, id: 87, name: "playlist_reviews", arguments: "{}") as? [String: Any])
-    let rebuiltCandidate = try #require((rebuilt["awaitingReview"] as? [[String: Any]])?.first)
-    #expect(rebuiltCandidate["kept"] as? Int == 1)
-    #expect(rebuiltCandidate["finishedAt"] as? String == reviewTimestamp.string(from: finishedAgain.at))
-
     let macOnlyFinish = PlaylistReviewEntry(source: .jon, kind: .finished, host: "Mac",
       recordedAt: recordedAt, playlistID: shelf.id, playlist: "Pop with Bite",
       at: recordedAt.addingTimeInterval(6), device: "iPhone")
@@ -248,7 +248,7 @@ struct LibraryMCPServerTests {
     #expect(refreshedCandidate["outcomeSource"] as? String == "mac")
     #expect(refreshedCandidate["snapshotTakenAt"] as? String != nil)
     #expect(refreshedCandidate["finishedAt"] as? String == reviewTimestamp.string(from: macOnlyFinish.at))
-    #expect(refreshedCandidate["kept"] as? Int == 1)
+    #expect(refreshedCandidate["kept"] as? Int == 0)
 
     let refused = await rawCall(server, id: 83, name: "record_playlist_review",
       arguments: #"{"host":"missing","recordedAt":"\#(identity)","text":"No batch."}"#)

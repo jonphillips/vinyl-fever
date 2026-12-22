@@ -33,6 +33,8 @@ struct LiveShowModelTests {
     await Task.yield()
     await clock.advance(by: .seconds(1))
     await Task.yield()
+    await model.perform(.closeShow)
+    #expect(model.scannedShowFolder == nil)
     let reopened = Self.makeModel(fixture: fixture, calls: CallCounter(), hasKey: false)
     await Self.scan(reopened, at: fixture.root)
     #expect(reopened.setlistDraft?.tracks.map(\.title) == (1...24).map { "Song \($0)" } + ["Outro"])
