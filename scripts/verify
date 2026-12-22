@@ -16,18 +16,22 @@ commands=('scripts/check-drift.sh')
 changed=''
 if [[ "$full" == 0 ]]; then
   base="${base:-$(git merge-base HEAD origin/main)}"
-  changed="$( { git -c core.quotepath=false diff --no-renames --name-only "$base"; git -c core.quotepath=false ls-files --others --exclude-standard; } | LC_ALL=C sort -u)"
+  paths="$(mktemp)"
+  trap 'rm -f "$paths"' EXIT
+  git diff --no-renames --name-only -z "$base" > "$paths"
+  git ls-files --others --exclude-standard -z >> "$paths"
+  changed="$(tr '\0' '\n' < "$paths")"
 fi
-matches() { [[ "$full" == 1 ]] || printf '%s\n' "$changed" | grep -Eq "$1"; }
+matches() { [[ "$full" == 1 ]] || grep -Eq "$1" <<< "$changed"; }
 if matches '^VinylFeverNotes/'; then commands+=('swift test --package-path VinylFeverNotes'); fi
 if matches '^VinylFever(Notes|Listening)/'; then commands+=('swift test --package-path VinylFeverListening'); fi
 if matches '^VinylFever(Notes|AppleMusic)/'; then commands+=('swift test --package-path VinylFeverAppleMusic'); fi
 if matches '^VinylFever(Notes|Listening|AppleMusic|Core)/'; then commands+=('swift test --package-path VinylFeverCore'); fi
 if matches '^(VinylFever/|VinylFeverTests/|VinylFever[^/]+/Sources/|project\.yml$)'; then
-  commands+=('xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation test')
+  commands+=('xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation -onlyUsePackageVersionsFromResolvedFile test')
 fi
 if matches '^(VinylFeverMobile/|VinylFeverMobileTests/|VinylFever[^/]+/Sources/|project\.yml$)'; then
-  commands+=('xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation test')
+  commands+=('xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation -onlyUsePackageVersionsFromResolvedFile test')
 fi
 if matches '^(VinylFeverCore/Sources/VinylFeverCore/Playlists/LibraryIndex\.swift|VinylFeverNotes/Sources/VinylFeverNotes/(ArtistIdentity|ListeningLog|ListeningLogCodec)\.swift|VinylFeverMobile/PlaylistListeningLogReader\.swift)$'; then
   commands+=('scripts/perf-tests')
@@ -36,7 +40,7 @@ if [[ "$list" == 1 ]]; then printf '%s\n' "${commands[@]}"; exit 0; fi
 quiet_run="${JON_PLATFORM:-$HOME/code/jon-platform}/scripts/quiet-run"
 for command in "${commands[@]}"; do
   case "$command" in
-    'xcodebuild -scheme VinylFeverMobile '*) "$quiet_run" xcodebuild -scheme VinylFeverMobile -destination 'platform=iOS Simulator,name=iPhone 18 Pro' -skipMacroValidation test ;;
+    'xcodebuild -scheme VinylFeverMobile '*) "$quiet_run" xcodebuild -scheme VinylFeverMobile -destination 'platform=iOS Simulator,name=iPhone 18 Pro' -skipMacroValidation -onlyUsePackageVersionsFromResolvedFile test ;;
     *) read -r -a args <<< "$command"; "$quiet_run" "${args[@]}" ;;
   esac
 done

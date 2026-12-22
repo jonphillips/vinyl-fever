@@ -10,6 +10,7 @@ git config user.email fixture@example.com
 mkdir -p scripts VinylFeverNotes/Sources VinylFeverAppleMusic/Sources VinylFeverMobile VinylFeverCore/Sources/VinylFeverCore/Playlists
 cp "$root/scripts/verify" scripts/
 echo base > base
+echo tracked > VinylFeverNotes/Sources/example.swift
 git add .
 git commit -qm base
 git update-ref refs/remotes/origin/main HEAD
@@ -22,14 +23,14 @@ notes='swift test --package-path VinylFeverNotes'
 listening='swift test --package-path VinylFeverListening'
 apple='swift test --package-path VinylFeverAppleMusic'
 core='swift test --package-path VinylFeverCore'
-mac='xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation test'
-ios='xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation test'
+mac='xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation -onlyUsePackageVersionsFromResolvedFile test'
+ios='xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation -onlyUsePackageVersionsFromResolvedFile test'
 perf='scripts/perf-tests'
 echo docs > notes.md
 expected="$drift"; check --list
 echo source > VinylFeverNotes/Sources/example.swift
 expected="$(printf '%s\n' "$drift" "$notes" "$listening" "$apple" "$core" "$mac" "$ios")"; check --list
-rm VinylFeverNotes/Sources/example.swift
+git checkout -- VinylFeverNotes/Sources/example.swift
 echo source > VinylFeverAppleMusic/Sources/example.swift
 expected="$(printf '%s\n' "$drift" "$apple" "$core" "$mac" "$ios")"; check --list
 rm VinylFeverAppleMusic/Sources/example.swift
@@ -38,5 +39,14 @@ expected="$(printf '%s\n' "$drift" "$ios")"; check --list
 rm VinylFeverMobile/example.swift
 echo source > VinylFeverCore/Sources/VinylFeverCore/Playlists/LibraryIndex.swift
 expected="$(printf '%s\n' "$drift" "$core" "$mac" "$ios" "$perf")"; check --list
-expected="$(printf '%s\n' "$drift" "$notes" "$listening" "$apple" "$core" "$mac" "$ios" "$perf")"; check --full --list
+expected="$(printf '%s\n' "$drift" "$notes" "$listening" "$apple" "$core" "$mac" "$ios" "$perf")"
+git update-ref -d refs/remotes/origin/main
+check --full --list
+if scripts/verify --list missing-base >/dev/null 2>&1; then echo 'invalid base accepted' >&2; exit 1; fi
+git update-ref refs/remotes/origin/main HEAD
+rm VinylFeverCore/Sources/VinylFeverCore/Playlists/LibraryIndex.swift
+echo source > 'VinylFeverMobile/Playlist "Up Next".swift'
+mkdir -p assets
+for ((i=0; i<4000; i++)); do : > "assets/$i"; done
+expected="$(printf '%s\n' "$drift" "$ios")"; check --list
 echo 'verify fixtures passed'
