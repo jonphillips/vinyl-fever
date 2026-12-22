@@ -20,14 +20,17 @@ struct PlaylistPlaybackModelTests {
   func catchupDoesNotResolveOrPlayWhileOffline() async {
     let catchup = [PlaylistCatchupSong(id: "catalog-a", title: "A", artist: "Artist",
       album: nil, releaseDate: nil, dateAdded: nil, sources: ["One"])]
+    var started = false
     let model = withDependencies({ dependencies in
       dependencies.playlistMusicClient.isAuthorized = { true }
       dependencies.networkPathClient.isOnline = { false }
+      dependencies.playlistMusicClient.startSong = { _, _ in started = true }
     }) { PlaylistPlaybackModel() }
 
     await model.prepareCatchup(catchup)
     await model.playAllCatchup(defaultDJEnabled: false)
 
+    #expect(!started)
     #expect(model.resolvedSongs.isEmpty)
     #expect(model.notFoundSongIDs.isEmpty)
     #expect(model.errorMessage == PlaylistPlaybackModel.offlinePlaybackMessage)

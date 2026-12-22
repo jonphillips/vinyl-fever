@@ -396,6 +396,33 @@ struct PlaylistShelfModelTests {
   }
 
   @Test @MainActor
+  func missingLibraryPlaylistMovesToArchiveOnRefresh() async throws {
+    let staged = batch(name: "Brooklyn After Dark", stagedAt: 0)
+    let library = ShelfLibrarySwitch()
+    let event = PlaylistCreationEvent(kind: .created, host: staged.host, recordedAt: staged.recordedAt,
+      playlist: "Brooklyn After Dark", at: staged.recordedAt.addingTimeInterval(10), device: "iPhone")
+    let model = withDependencies({ dependencies in
+      dependencies.date.now = Date(timeIntervalSince1970: 100)
+      dependencies.playlistShelfClient.read = {
+        var read = folderRead([staged])
+        read.creations = PlaylistCreationsReadResult(events: [event], skippedLines: 0, filesRead: 1)
+        return read
+      }
+      dependencies.keepLibraryClient.isAuthorized = { true }
+      dependencies.keepLibraryClient.libraryPlaylists = { await library.playlists() }
+    }) { PlaylistShelfModel() }
+
+    await model.refresh()
+    #expect(model.count(in: .active) == 1)
+    await library.removePlaylist()
+    await model.refresh()
+    #expect(model.count(in: .active) == 0)
+    #expect(model.count(in: .archived) == 1)
+    model.selectSegment(.archived)
+    #expect(model.displayedPlaylists.map(\.batch.playlist) == ["Brooklyn After Dark"])
+  }
+
+  @Test @MainActor
   func archiveCountsAndSegmentSwitchesClearSelectionsOutsideTheSegment() async throws {
     let present = batch(name: "Power Pop", stagedAt: 1_000)
     let archived = batch(name: "Old Mix", stagedAt: 0)
@@ -499,4 +526,12 @@ private actor ReadGate {
 private actor ReadCounter {
   private(set) var value = 0
   func increment() { value += 1 }
+}
+
+private actor ShelfLibrarySwitch {
+  private var present = true
+  func removePlaylist() { present = false }
+  func playlists() -> [KeepLibraryPlaylist] {
+    present ? [KeepLibraryPlaylist(id: "fixture", name: "Brooklyn After Dark")] : []
+  }
 }

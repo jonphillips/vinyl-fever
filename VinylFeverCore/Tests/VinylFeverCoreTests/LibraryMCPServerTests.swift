@@ -142,7 +142,7 @@ struct LibraryMCPServerTests {
     var snapshot = s0Fixture(generatedAt: recordedAt)
     snapshot.tracks.append(LibraryTrack(persistentID: "curated-song", name: "Song", artist: "Artist"))
     snapshot.playlists = [LibraryPlaylist(persistentID: "curated", name: "Curated Keep", kind: .user,
-      members: ["curated-song"])]
+      members: [])]
     try LibrarySnapshotCodec.encode(snapshot).write(to: snapshotURL)
     let roles = PlaylistRoles(updatedAt: recordedAt, playlists: [
       PlaylistRoleEntry(persistentID: "curated", name: "Curated Keep", role: .curated),
@@ -150,7 +150,7 @@ struct LibraryMCPServerTests {
     let rolesURL = tasteRoot.appending(path: "playlist-roles.json")
     try FileManager.default.createDirectory(at: tasteRoot, withIntermediateDirectories: true)
     try PlaylistRolesCodec.encode(roles).write(to: rolesURL)
-    let batch = RecommendationBatch(recordedAt: recordedAt, host: "Mac", playlist: "Power Pop",
+    let batch = RecommendationBatch(recordedAt: recordedAt, host: "Mac", playlist: "Pop with Bite",
       tracks: [RecommendationTrack(artist: "Artist", title: "Song", familiar: false,
         reasons: [], artistKnown: true, why: "The chorus opens up.", tag: "Bright bet")],
       request: "Make me a buoyant power pop playlist.", description: "Bright guitars and big choruses.")
@@ -159,7 +159,7 @@ struct LibraryMCPServerTests {
     let shelf = PlaylistShelf.make(from: RecommendationLedgerReadResult(batches: [batch], skippedLines: 0),
       now: recordedAt, calendar: .current, timeZone: .current)[0]
     let finished = PlaylistReviewEntry(source: .jon, kind: .finished, host: "Mac", recordedAt: recordedAt,
-      playlistID: shelf.id, playlist: "Power Pop", at: recordedAt.addingTimeInterval(1), device: "iPhone",
+      playlistID: shelf.id, playlist: "Pop with Bite", at: recordedAt.addingTimeInterval(1), device: "iPhone",
       heard: 1, kept: 1, passed: 0, unheard: 0,
       songs: [
         PlaylistReviewSongOutcome(index: 0, title: "Song", artist: "Artist", status: "kept", keptIn: ["Keepers"]),
@@ -177,9 +177,9 @@ struct LibraryMCPServerTests {
     let server = LibraryMCPServer.make(snapshotURL: snapshotURL, inboxRoot: root.appending(path: "inbox"),
       listeningRootURL: listeningRoot, tasteRootURL: tasteRoot, hostName: { "Test Mac" }, now: { recordedAt.addingTimeInterval(3) })
     try TasteNotesCodec.appendFeedbackNote(TasteNote(notedAt: recordedAt, note: "I prefer bright hooks without a harsh edge.",
-      source: "playlist", device: "iPhone", playlist: "Power Pop"), device: "iPhone", folder: tasteRoot)
+      source: "playlist", device: "iPhone", playlist: "Pop with Bite"), device: "iPhone", folder: tasteRoot)
     let question = try #require(await resultJSON(server, id: 79, name: "record_taste_note",
-      arguments: #"{"note":"Which vocal quality feels too soft?","kind":"question","about":{"playlists":["Power Pop"]}}"#) as? [String: Any])
+      arguments: #"{"note":"Which vocal quality feels too soft?","kind":"question","about":{"playlists":["Pop with Bite"]}}"#) as? [String: Any])
     #expect(question["recorded"] as? Bool == true)
 
     let pending = try #require(await resultJSON(server, id: 80, name: "playlist_reviews", arguments: "{}") as? [String: Any])
@@ -202,14 +202,35 @@ struct LibraryMCPServerTests {
     #expect(songs[0]["details"] == nil)
     #expect(songs[0]["section"] == nil)
     #expect(songs[0]["status"] as? String == "kept")
-    #expect(songs[0]["keptIn"] as? [String] == ["Curated Keep", "Keepers"])
+    #expect(songs[0]["keptIn"] as? [String] == ["Keepers"])
     let jonNotes = try #require(waiting[0]["jonNotes"] as? [String])
     #expect(jonNotes == ["I prefer bright hooks without a harsh edge."])
     #expect(!jonNotes.contains("Which vocal quality feels too soft?"))
     let playlistNotes = try #require(await resultJSON(server, id: 85, name: "taste_notes",
-      arguments: #"{"playlist":"Power Pop"}"#) as? [String: Any])
+      arguments: #"{"playlist":"Pop with Bite"}"#) as? [String: Any])
     #expect((playlistNotes["notes"] as? [[String: Any]])?.first?["note"] as? String
       == "I prefer bright hooks without a harsh edge.")
+
+    let reopened = PlaylistReviewEntry(source: .jon, kind: .reopened, host: "Mac", recordedAt: recordedAt,
+      playlistID: shelf.id, playlist: "Pop with Bite", at: recordedAt.addingTimeInterval(1.5), device: "iPhone")
+    try PlaylistReviewsCodec.append(reopened, writer: "iPhone", folder: tasteRoot.appending(path: "playlist-reviews"))
+    let whileOpen = try #require(await resultJSON(server, id: 86, name: "playlist_reviews", arguments: "{}") as? [String: Any])
+    #expect((whileOpen["awaitingReview"] as? [[String: Any]])?.isEmpty == true)
+    var finishedAgain = finished
+    finishedAgain.at = recordedAt.addingTimeInterval(2)
+    try PlaylistReviewsCodec.append(finishedAgain, writer: "iPhone", folder: tasteRoot.appending(path: "playlist-reviews"))
+    let rebuilt = try #require(await resultJSON(server, id: 87, name: "playlist_reviews", arguments: "{}") as? [String: Any])
+    let rebuiltCandidate = try #require((rebuilt["awaitingReview"] as? [[String: Any]])?.first)
+    #expect(rebuiltCandidate["kept"] as? Int == 1)
+    #expect(rebuiltCandidate["finishedAt"] as? String == reviewTimestamp.string(from: finishedAgain.at))
+
+    // Once the Mac's snapshot holds the keep too, the review merges both sources.
+    snapshot.playlists[0].members = ["curated-song"]
+    try LibrarySnapshotCodec.encode(snapshot).write(to: snapshotURL)
+    let merged = try #require(await resultJSON(server, id: 88, name: "playlist_reviews", arguments: "{}") as? [String: Any])
+    let mergedCandidate = try #require((merged["awaitingReview"] as? [[String: Any]])?.first)
+    #expect(mergedCandidate["kept"] as? Int == 1)
+    #expect((mergedCandidate["songs"] as? [[String: Any]])?.first?["keptIn"] as? [String] == ["Curated Keep", "Keepers"])
 
     let timestamp = ISO8601DateFormatter()
     timestamp.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -226,8 +247,8 @@ struct LibraryMCPServerTests {
     #expect(recentReview?["kept"] as? Int == 1, "recent review: \(String(describing: recentReview))")
 
     let macOnlyFinish = PlaylistReviewEntry(source: .jon, kind: .finished, host: "Mac",
-      recordedAt: recordedAt, playlistID: shelf.id, playlist: "Power Pop",
-      at: recordedAt.addingTimeInterval(4), device: "iPhone")
+      recordedAt: recordedAt, playlistID: shelf.id, playlist: "Pop with Bite",
+      at: recordedAt.addingTimeInterval(6), device: "iPhone")
     try PlaylistReviewsCodec.append(macOnlyFinish, writer: "iPhone",
       folder: tasteRoot.appending(path: "playlist-reviews"))
     let refreshed = try #require(await resultJSON(server, id: 84, name: "playlist_reviews", arguments: "{}") as? [String: Any])

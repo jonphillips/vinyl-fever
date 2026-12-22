@@ -23,7 +23,14 @@ struct AppModelDeleteCollectionTests {
       try RunRecord.upsert { run }.execute(db)
     }
     let drained = DrainRecorder()
+    let musicCalls = DrainRecorder()
     let model = withDependencies {
+      $0.musicAppClient.automationPermission = { musicCalls.record(album.id); return .authorized }
+      $0.musicAppClient.requestAutomationPermission = { musicCalls.record(album.id); return .authorized }
+      $0.musicAppClient.add = { _ in musicCalls.record(album.id); return [] }
+      $0.musicAppClient.importViaWatchFolder = { _, _ in musicCalls.record(album.id) }
+      $0.musicAppClient.readAlbumTracks = { _ in musicCalls.record(album.id); return [] }
+      $0.musicAppClient.readLibrarySnapshot = { musicCalls.record(album.id); return LibrarySnapshot(generatedAt: .now, tracks: []) }
       $0.defaultDatabase = database
       $0.collectionInboxClient.drain = { drained.record($0) }
       $0.collectionInboxClient.summary = { [] }
@@ -39,6 +46,7 @@ struct AppModelDeleteCollectionTests {
       )
     }
     #expect(drained.ids == [album.id])
+    #expect(musicCalls.ids.isEmpty)
     #expect(rows.0 == 0)
     #expect(rows.1 == 1)
     #expect(rows.2 == 1)

@@ -6,6 +6,44 @@ import VinylFeverNotes
 
 struct PlaylistProgressModelTests {
   @Test @MainActor
+  func freshWeeklyReadUpdatesKeptCountAndSummary() async throws {
+    let now = date(101)
+    let batch = RecommendationBatch(kind: "new-music-weekly", recordedAt: now, host: "Mini",
+      playlist: "New Music Weekly — fixture", tracks: [
+        RecommendationTrack(artist: "Artist", title: "Song", familiar: false, reasons: [],
+          artistKnown: false, picked: true, source: "apple-new-music"),
+      ], batchDate: now)
+    let playlist = try #require(PlaylistShelf.make(from: RecommendationLedgerReadResult(
+      batches: [batch], skippedLines: 0), now: now, calendar: .current, timeZone: .current).first)
+    let reads = KeptTrackReadProbe()
+    let model = withDependencies({ dependencies in
+      dependencies.date.now = now
+      dependencies.keepLibraryClient.isAuthorized = { true }
+      dependencies.keepLibraryClient.libraryPlaylists = {
+        [KeepLibraryPlaylist(id: "selections", name: "2026: Jon's Selections", isJonsOwn: true)]
+      }
+      dependencies.keepLibraryClient.readRoles = { nil }
+      dependencies.keepLibraryClient.keptTrackKeys = { playlists, read in
+        await reads.record(read)
+        guard read == .fresh, playlists.map(\.id) == ["selections"] else { return [:] }
+        return [ListeningTrackKey.make(artist: "Artist", title: "Song"): ["2026: Jon's Selections"]]
+      }
+      dependencies.playlistTasteNotesClient.read = { emptyNotes() }
+      dependencies.playlistListeningLogClient.read = { _, _ in [] }
+    }) { PlaylistProgressModel() }
+
+    await model.refresh([playlist])
+    let before = try #require(model.results[playlist.id])
+    #expect(before.counts.kept == 0)
+    #expect(WeeklyPlaylistPresentation(playlist: playlist, isFinished: true, progress: before).summary?.contains("you kept 0") == true)
+    await model.refresh([playlist], read: .fresh)
+    let after = try #require(model.results[playlist.id])
+    #expect(after.counts.kept == 1)
+    #expect(WeeklyPlaylistPresentation(playlist: playlist, isFinished: true, progress: after).summary?.contains("you kept 1") == true)
+    #expect(await reads.values == [.reuseRecent, .fresh])
+  }
+
+  @Test @MainActor
   func unlabeledUserPlaylistCountsAsKept() async {
     let playlist = fixture()
     let readModes = KeptTrackReadProbe()

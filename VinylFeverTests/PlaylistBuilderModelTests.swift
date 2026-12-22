@@ -90,11 +90,11 @@ struct PlaylistBuilderModelTests {
   @Test("a batch created on another device is filed and announced")
   func filesAndAnnouncesRemoteCreation() {
     let item = handoff("phone-created")
-    let summary = StagedPlaylistSummary(handoff: item, name: "Power Pop", trackCount: 1,
+    let summary = StagedPlaylistSummary(handoff: item, name: "Brooklyn After Dark", trackCount: 1,
       batchHost: "stage-host", recordedAt: item.stagedAt)
     let stub = InboxStub(summaries: [summary], contents: [item.url: validPaste])
     let event = PlaylistCreationEvent(kind: .created, host: "stage-host", recordedAt: item.stagedAt,
-      playlist: "Power Pop", at: item.stagedAt.addingTimeInterval(5), device: "Jon’s iPhone",
+      playlist: "Brooklyn After Dark", at: item.stagedAt.addingTimeInterval(5), device: "Jon’s iPhone",
       musicID: "p.1", songs: 1, skipped: [])
     let model = withDependencies {
       $0.playlistInboxClient = stub.client
@@ -104,6 +104,7 @@ struct PlaylistBuilderModelTests {
     #expect(stub.processed.map(\.url) == [item.url])
     #expect(model.stagedPlaylists.isEmpty)
     #expect(model.createdElsewhere == [event])
+    #expect(model.createdElsewhere.first?.writerName == "Jon’s iPhone")
   }
 
   @Test("unrelated creations are not announced and local creations are not filed")
@@ -777,6 +778,8 @@ struct PlaylistBuilderModelTests {
       .init(persistentID: "selection", name: "2024: Jon's Selections", role: .keepers),
     ])
     let writes = SnapshotRefreshWrites()
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
     let model = withDependencies {
       $0.defaultDatabase = database
       $0.date.now = snapshot.generatedAt
@@ -786,12 +789,16 @@ struct PlaylistBuilderModelTests {
         read: { nil }, write: { await writes.captureSnapshot($0) }, readAliases: { [:] },
         writeAliases: { await writes.aliases($0) }, repairAliasesMirror: {}, modifiedAt: { nil })
       $0.playlistRolesStore.read = { roles }
-      $0.artistPlaysExportStore.write = { await writes.artistPlays($0) }
+      $0.artistPlaysExportStore.write = { try ArtistPlaysFile.write($0, root: root) }
     } operation: { PlaylistBuilderModel() }
     await model.refreshLibrarySnapshot()
-    let document = await writes.artistDocument
-    #expect(document?.artists.first?.names == ["Old Example", "example band", "old example"])
-    #expect(document?.artists.first?.selectionsYears == [2024])
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    let document = try decoder.decode(ArtistPlaysDocument.self,
+      from: Data(contentsOf: root.appending(path: "Exports/artist-plays.json")))
+    #expect(document.generatedAt == snapshot.generatedAt)
+    #expect(document.artists.first?.names == ["Old Example", "example band", "old example"])
+    #expect(document.artists.first?.selectionsYears == [2024])
     #expect(await writes.snapshot == snapshot)
     #expect(model.librarySnapshotError == nil)
   }
