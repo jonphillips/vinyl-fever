@@ -1,5 +1,10 @@
 # Done log
 
+## 2026-12-21 — Verify in tiers (`effort/verify-in-tiers`)
+
+- **Result:** Added compile-everything and change-selected verification, with a full nightly tier and Bash fixtures; companion to jon-platform #369.
+- **Verification:** Ran against 6ee0e60 (pushed to origin/effort/verify-in-tiers). Passed: scripts/perf-tests; swift test --package-path VinylFeverListening; swift test --package-path VinylFeverCore; xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation test; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation test; swift test --package-path VinylFeverAppleMusic; swift test --package-path VinylFeverNotes; scripts/check-drift.sh; xcodebuild -scheme VF Listening Poller -destination platform=macOS -skipMacroValidation -onlyUsePackageVersionsFromResolvedFile CODE_SIGNING_ALLOWED=NO build; xcodebuild -scheme VinylFeverMobile -destination generic/platform=iOS Simulator -skipMacroValidation -onlyUsePackageVersionsFromResolvedFile build-for-testing; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation -onlyUsePackageVersionsFromResolvedFile build-for-testing. Failed: none. Full verification passed; selection fixtures passed under system and Homebrew Bash.
+
 ## 2026-12-19 — The artists Jon plays, as a file for Bright Lights (`effort/artist-plays-export`)
 
 - **Result:** Library refresh now writes grouped artist plays and Selections and Replay years to the Bright Lights export. A failed export leaves the snapshot refresh intact.
