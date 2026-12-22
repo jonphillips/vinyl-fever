@@ -26,23 +26,18 @@ daily use, and checks a file can answer moved to *Read from the files*, below.
   reconnecting clears it ([brief](efforts/archive/phone-says-offline.md)). Run sheet 2.1.
 - **testflight-for-the-phone:** (risk) away from home, the Shortcut puts a new build in TestFlight
   ([brief](efforts/archive/testflight-for-the-phone.md)). Run sheet 5.1.
-- **copy-collections-from-another-mac:** (risk) the two-Mac copy and Delete Collection
-  ([brief](efforts/archive/copy-collections-from-another-mac.md)). Run sheet 1.5.
-- **review-keeps-from-phone:** (risk) a keep made on the phone, with Done listening, counts in the review without
-  opening the Mac; *Pop with Bite*'s reaction is found by `taste_notes` ([brief](efforts/archive/review-keeps-from-phone.md)).
-  Run sheet 2.3.
+- **copy-collections-from-another-mac:** (risk) The laptop and the mini, over two days. On the laptop, add a test collection and quit Vinyl Fever. The next day, open Vinyl Fever on the laptop so its daily backup runs. On the mini, Settings → Backups → Copy Collections from Another Mac… → Jon_MBP shows the new date and 1 new collection → Copy → it appears in Collections. Delete the test collection on both Macs. ([brief](efforts/archive/copy-collections-from-another-mac.md))
+- **review-keeps-from-phone:** (risk) TestFlight, iPhone, with nobody at the Mac. In a staged playlist, keep a song and tap Done listening → the Work-chat monitor's review counts that keep (if the monitor no longer runs, ask the chat for the review, and tell the architect). Under it, Your reaction → save a sentence → in a new chat, taste_notes for that playlist finds it. ([brief](efforts/archive/review-keeps-from-phone.md))
 - **finish-new-music-week:** (risk) finishing a week in chat updates the snapshot with nobody at the Mac, and a phone
   keep counts in the review ([brief](efforts/archive/finish-new-music-week.md)). Run sheet 2.2.
-- **M24 S5:** (risk) the Mac half: the Playlists view says *Brooklyn After Dark* was created on the iPhone, and
-  deleting it in Music moves it to Archived ([M24](milestones/archive/M24-phone-finishes-playlists.md)). Run sheet 2.4.
+- **M24 S5:** (risk) The laptop, in Music. Delete Brooklyn After Dark → Vinyl Fever's Playlists shows it under Archived. ([M24](milestones/archive/M24-phone-finishes-playlists.md))
 - **Live Shows on the Mac:** (risk) one pass for M28 and live-shows-fix-a-row: the Kenny Loggins show opens with its
   titles, row 25 takes a title, Remove Song… trashes it, Import runs to In Music, and Clean Up & Close removes
   `Working/` and `Output/` ([brief](efforts/archive/live-shows-fix-a-row.md),
   [M28](milestones/archive/M28-live-show-window.md)). Run sheet 1.4.
-- **phone-rereads-kept-playlists:** (risk) TestFlight, Mac then iPhone. Do not quit Vinyl Fever on the iPhone. Open a finished New Music Weekly and note its “you kept” line → note the current count; add one not-yet-kept song from that weekly to its year’s Selections playlist on the Mac → the song appears in Music on iPhone; pull to refresh the weekly playlist on iPhone → the green segment and “you kept” count each increase by one. ([brief](efforts/archive/phone-rereads-kept-playlists.md))
+- **phone-rereads-kept-playlists:** (risk) TestFlight, the Mac then the iPhone. Without quitting Vinyl Fever on the iPhone, add a not-yet-kept song from a finished New Music Weekly to its year's Selections playlist on the Mac → once the song is in Music on the iPhone, pull to refresh that weekly → “you kept” goes up by one. ([brief](efforts/archive/phone-rereads-kept-playlists.md))
 - **chat-source-links:** (feel) TestFlight, iPhone. Open a New Music Weekly whose chat extras cite a source → the site name reads well, tinted under the extra's why → tap it → the article opens in Safari. ([brief](efforts/archive/chat-source-links.md))
 - **Install Mac App Dispatch 2:** (risk) From the laptop, SSH to the mini with Vinyl Fever open and nobody at its screen. In `~/code/vinyl-fever` on `main`, run `scripts/install-vinyl-fever --yes` → no screen prompt; Vinyl Fever quits, installs, passes MCP smoke, and reopens. ([brief](../../jon-platform/docs/efforts/archive/install-mac-app.md#dispatch-2--vinyl-fever-adopts-it))
-- **artist-plays-export:** (risk) Phillips-Mini, after installing this build. Refresh the library in Vinyl Fever → Finder shows iCloud Drive / jon-platform / Vinyl Fever / Exports / artist-plays.json with today’s generatedAt and a frequently played artist near the top with their Selections years. ([brief](efforts/archive/artist-plays-export.md))
 
 ## Read from the files (the architect)
 
@@ -67,6 +62,8 @@ any, is named.
   word for word in `notes-chat-<host>.jsonl`. Jon makes the statements whenever he next talks taste
   ([brief](efforts/archive/review-keeps-from-phone.md)).
 - **Listening settings, Poll now:** the poller's run log shows the polling Mac's hourly runs and no gap.
+
+- **artist-plays-export:** iCloud Drive / jon-platform / Vinyl Fever / Exports / artist-plays.json on Phillips-Mini has a generatedAt after this line landed, and a frequently played artist near the top lists their Selections years. Jon's part, only if the file is older: Refresh the library in Vinyl Fever on the mini once. ([brief](efforts/archive/artist-plays-export.md))
 
 ## Setup steps held for Jon
 

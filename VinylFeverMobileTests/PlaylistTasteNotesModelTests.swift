@@ -88,6 +88,7 @@ struct PlaylistTasteNotesModelTests {
     defer { try? FileManager.default.removeItem(at: root) }
     let saveCount = SaveCounter()
     let model = withDependencies({ dependencies in
+      dependencies.networkPathClient.isOnline = { false }
       dependencies.date.now = Date(timeIntervalSince1970: 1_800_000_000.123456)
       dependencies.playlistTasteNotesClient.deviceName = { "Test iPhone" }
       dependencies.playlistTasteNotesClient.save = { note, device in

@@ -90,11 +90,11 @@ struct PlaylistBuilderModelTests {
   @Test("a batch created on another device is filed and announced")
   func filesAndAnnouncesRemoteCreation() {
     let item = handoff("phone-created")
-    let summary = StagedPlaylistSummary(handoff: item, name: "Power Pop", trackCount: 1,
+    let summary = StagedPlaylistSummary(handoff: item, name: "Brooklyn After Dark", trackCount: 1,
       batchHost: "stage-host", recordedAt: item.stagedAt)
     let stub = InboxStub(summaries: [summary], contents: [item.url: validPaste])
     let event = PlaylistCreationEvent(kind: .created, host: "stage-host", recordedAt: item.stagedAt,
-      playlist: "Power Pop", at: item.stagedAt.addingTimeInterval(5), device: "Jon’s iPhone",
+      playlist: "Brooklyn After Dark", at: item.stagedAt.addingTimeInterval(5), device: "Jon’s iPhone",
       musicID: "p.1", songs: 1, skipped: [])
     let model = withDependencies {
       $0.playlistInboxClient = stub.client
@@ -104,6 +104,7 @@ struct PlaylistBuilderModelTests {
     #expect(stub.processed.map(\.url) == [item.url])
     #expect(model.stagedPlaylists.isEmpty)
     #expect(model.createdElsewhere == [event])
+    #expect(model.createdElsewhere.first?.writerName == "Jon’s iPhone")
   }
 
   @Test("unrelated creations are not announced and local creations are not filed")

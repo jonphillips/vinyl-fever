@@ -29,6 +29,9 @@ struct CollectionsCopyModelTests {
 
     await model.select(backup)
 
+    #expect(model.selectedBackup?.host == "Other_Mac")
+    #expect(model.selectedBackup?.date == "2026-12-11")
+    #expect(model.state == .previewed(Self.preview(newHere: .init())))
     #expect(!model.isCopyEnabled)
   }
 

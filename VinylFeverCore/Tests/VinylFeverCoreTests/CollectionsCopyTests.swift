@@ -135,6 +135,7 @@ struct CollectionsCopyTests {
 
       let copied = try CollectionsCopy.copy(from: sourceURL, into: target)
       #expect(copied == CollectionsCopyCounts(collections: 1, policies: 0, recipes: 1, artistAliases: 1, sourceLabels: 1))
+      #expect(try CollectionsCopy.preview(from: sourceURL, into: target).newHere == .init())
       let results = try target.read { db in
         (
           try String.fetchOne(db, sql: "SELECT name FROM collectionPolicies WHERE id = ?", arguments: [policyID]),

@@ -11,6 +11,34 @@ import VinylFeverCore
 @Suite
 struct LiveShowModelTests {
   @Test
+  func openingTwentyFiveSongShowAndFillingLastTitleEnablesImport() async throws {
+    let names = (1...24).map { String(format: "%02d - Song %d.flac", $0, $0) } + ["25.flac"]
+    let fixture = try Fixture(text: "Trading notes\n", audioNames: names, rootName: "Kenny Loggins 1982-12-12 Austin")
+    defer { fixture.remove() }
+    let clock = TestClock()
+    let model = Self.makeModel(fixture: fixture, calls: CallCounter(), hasKey: false, clock: clock)
+    model.toolStatuses = AudioTool.allCases.map {
+      ToolStatus(tool: $0, resolvedPath: "/usr/bin/\($0.rawValue)", version: "1", source: .userOverride)
+    }
+
+    await Self.scan(model, at: fixture.root)
+    #expect(model.scannedShowFolder?.audioFiles.count == 25)
+    #expect(model.setlistDraft?.tracks.map(\.title) == (1...24).map { "Song \($0)" } + [""])
+    #expect(!model.primaryAction.enabled)
+    model.setTitle("Outro", forFileAt: 24)
+    #expect(model.currentShowPlan?.issues.filter(\.isBlocking).isEmpty == true)
+    #expect(model.primaryAction.title == "Import to Music…")
+    #expect(model.primaryAction.enabled)
+
+    await Task.yield()
+    await clock.advance(by: .seconds(1))
+    await Task.yield()
+    let reopened = Self.makeModel(fixture: fixture, calls: CallCounter(), hasKey: false)
+    await Self.scan(reopened, at: fixture.root)
+    #expect(reopened.setlistDraft?.tracks.map(\.title) == (1...24).map { "Song \($0)" } + ["Outro"])
+  }
+
+  @Test
   func missingTitleCanBeAddedAtItsFilePositionAndInvalidatesTheRun() throws {
     let fixture = try Fixture(text: "", audioNames: ["01.flac", "02.flac", "03.flac"])
     defer { fixture.remove() }
@@ -568,8 +596,8 @@ private struct Fixture {
   let root: URL
   let folder: ScannedShowFolder
 
-  init(text: String, additionalTexts: [String] = [], audioNames: [String] = []) throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent("live-show-\(UUID())", isDirectory: true)
+  init(text: String, additionalTexts: [String] = [], audioNames: [String] = [], rootName: String = "live-show") throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("\(rootName)-\(UUID())", isDirectory: true)
     self.root = root
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     let setlist = root.appendingPathComponent("notes.txt")
