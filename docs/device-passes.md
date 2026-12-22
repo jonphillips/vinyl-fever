@@ -30,7 +30,7 @@ daily use, and checks a file can answer moved to *Read from the files*, below.
 - **review-keeps-from-phone:** (risk) TestFlight, iPhone, with nobody at the Mac. In a staged playlist, keep a song and tap Done listening → the Work-chat monitor's review counts that keep (if the monitor no longer runs, ask the chat for the review, and tell the architect). Under it, Your reaction → save a sentence → in a new chat, taste_notes for that playlist finds it. ([brief](efforts/archive/review-keeps-from-phone.md))
 - **finish-new-music-week:** (risk) finishing a week in chat updates the snapshot with nobody at the Mac, and a phone
   keep counts in the review ([brief](efforts/archive/finish-new-music-week.md)). Run sheet 2.2.
-- **M24 S5:** (risk) The laptop, in Music. Delete Brooklyn After Dark → Vinyl Fever's Playlists shows it under Archived. ([M24](milestones/archive/M24-phone-finishes-playlists.md))
+- **M24 S5:** (risk) TestFlight, the laptop then the iPhone. In Music on the laptop, delete Brooklyn After Dark → once it's gone from Music on the iPhone, pull to refresh Vinyl Fever's playlists there → it's under Archived. ([M24](milestones/archive/M24-phone-finishes-playlists.md))
 - **Live Shows on the Mac:** (risk) one pass for M28 and live-shows-fix-a-row: the Kenny Loggins show opens with its
   titles, row 25 takes a title, Remove Song… trashes it, Import runs to In Music, and Clean Up & Close removes
   `Working/` and `Output/` ([brief](efforts/archive/live-shows-fix-a-row.md),

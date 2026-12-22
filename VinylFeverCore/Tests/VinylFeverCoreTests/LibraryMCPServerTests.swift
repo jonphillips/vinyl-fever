@@ -224,6 +224,14 @@ struct LibraryMCPServerTests {
     #expect(rebuiltCandidate["kept"] as? Int == 1)
     #expect(rebuiltCandidate["finishedAt"] as? String == reviewTimestamp.string(from: finishedAgain.at))
 
+    // Once the Mac's snapshot holds the keep too, the review merges both sources.
+    snapshot.playlists[0].members = ["curated-song"]
+    try LibrarySnapshotCodec.encode(snapshot).write(to: snapshotURL)
+    let merged = try #require(await resultJSON(server, id: 88, name: "playlist_reviews", arguments: "{}") as? [String: Any])
+    let mergedCandidate = try #require((merged["awaitingReview"] as? [[String: Any]])?.first)
+    #expect(mergedCandidate["kept"] as? Int == 1)
+    #expect((mergedCandidate["songs"] as? [[String: Any]])?.first?["keptIn"] as? [String] == ["Curated Keep", "Keepers"])
+
     let timestamp = ISO8601DateFormatter()
     timestamp.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     let identity = timestamp.string(from: recordedAt)
@@ -248,7 +256,7 @@ struct LibraryMCPServerTests {
     #expect(refreshedCandidate["outcomeSource"] as? String == "mac")
     #expect(refreshedCandidate["snapshotTakenAt"] as? String != nil)
     #expect(refreshedCandidate["finishedAt"] as? String == reviewTimestamp.string(from: macOnlyFinish.at))
-    #expect(refreshedCandidate["kept"] as? Int == 0)
+    #expect(refreshedCandidate["kept"] as? Int == 1)
 
     let refused = await rawCall(server, id: 83, name: "record_playlist_review",
       arguments: #"{"host":"missing","recordedAt":"\#(identity)","text":"No batch."}"#)
