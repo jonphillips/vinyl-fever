@@ -39,6 +39,7 @@ daily use, and checks a file can answer moved to *Read from the files*, below.
 - **chat-source-links:** (feel) TestFlight, iPhone. Open a New Music Weekly whose chat extras cite a source → the site name reads well, tinted under the extra's why → tap it → the article opens in Safari. ([brief](efforts/archive/chat-source-links.md))
 - **Install Mac App Dispatch 2:** (risk) From the laptop, SSH to the mini with Vinyl Fever open and nobody at its screen. In `~/code/vinyl-fever` on `main`, run `scripts/install-vinyl-fever --yes` → no screen prompt; Vinyl Fever quits, installs, passes MCP smoke, and reopens. ([brief](../../jon-platform/docs/efforts/archive/install-mac-app.md#dispatch-2--vinyl-fever-adopts-it))
 - **artist-plays-export:** (risk) Phillips-Mini, after installing this build. Refresh the library in Vinyl Fever → Finder shows iCloud Drive / jon-platform / Vinyl Fever / Exports / artist-plays.json with today’s generatedAt and a frequently played artist near the top with their Selections years. ([brief](efforts/archive/artist-plays-export.md))
+- **Imports lose nothing:** (risk) On the next real append, drop a song already in that collection beside a new one with no title recipe: the first reads Already present and the second Imported, not Dropped. This shows Music reports the artist the way the file tags it.
 
 ## Read from the files (the architect)
 
