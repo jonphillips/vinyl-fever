@@ -316,11 +316,11 @@ public enum MusicLibraryMatcher {
     }
 
     let expectedAlbum = AudioTagVerifier.normalizedMetadataString(track.tags.album)
-    let expectedTitle = AudioTagVerifier.normalizedMetadataString(track.titleInMusic)
+    let expectedTitle = comparable(track.titleInMusic)
     let fallbackMatches = libraryTracks.filter { libraryTrack in
       AudioTagVerifier.normalizedMetadataString(libraryTrack.album) == expectedAlbum &&
         libraryTrack.trackNumber == track.tags.trackNumber &&
-        AudioTagVerifier.normalizedMetadataString(libraryTrack.title) == expectedTitle &&
+        comparable(libraryTrack.title) == expectedTitle &&
         agrees(track.tags.artist ?? track.sourceTags?.artist, libraryTrack.artist) &&
         agrees(track.tags.albumArtist, libraryTrack.albumArtist)
     }
@@ -333,12 +333,16 @@ public enum MusicLibraryMatcher {
 
   /// Two names disagree only when both are known.
   private static func agrees(_ expected: String?, _ actual: String?) -> Bool {
-    guard let expected = AudioTagVerifier.normalizedMetadataString(expected),
-      let actual = AudioTagVerifier.normalizedMetadataString(actual)
-    else {
+    guard let expected = comparable(expected), let actual = comparable(actual) else {
       return true
     }
     return expected == actual
+  }
+
+  /// A tag with several values reads as "Alice / Bob", but ffmpeg writes "Alice;Bob" to the file
+  /// Music gets.
+  private static func comparable(_ value: String?) -> String? {
+    AudioTagVerifier.normalizedMetadataString(value)?.replacingOccurrences(of: " / ", with: ";")
   }
 
   private static func resolution(

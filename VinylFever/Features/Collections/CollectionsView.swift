@@ -872,7 +872,7 @@ private struct CompilationAppendSection: View {
               Button("Cancel", role: .cancel) {}
             } message: {
               let clearMessage: String = isInboxSourced
-                ? "Removes all \(plan.tracks.count) staged files from this album's Inbox. Your originals are untouched."
+                ? "Removes all \(plan.tracks.count + unreadableFiles.count) staged files from this album's Inbox. Your originals are untouched."
                 : "Discards this preview. The picked folder is left on disk."
               Text(clearMessage)
             }
@@ -895,10 +895,21 @@ private struct CompilationAppendSection: View {
               Label("Left out: their tags couldn't be read", systemImage: "exclamationmark.triangle")
                 .foregroundStyle(.orange)
               ForEach(unreadableFiles) { file in
-                Text(file.sortKey)
-                  .font(.caption)
-                  .foregroundStyle(.secondary)
-                  .textSelection(.enabled)
+                HStack {
+                  Text(file.sortKey)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                  if isInboxSourced && !isRunning {
+                    Button(role: .destructive) {
+                      removeItem(file)
+                    } label: {
+                      Image(systemName: "minus.circle")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Remove this file from the append queue")
+                  }
+                }
               }
             }
           }
