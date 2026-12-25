@@ -64,6 +64,7 @@ struct CollectionsView: View {
             appendGrouping: $model.compilationAppendGrouping,
             appendComments: $model.compilationAppendComments,
             plan: model.compilationApplyPlan,
+            unreadableFiles: model.compilationAppendUnreadableFiles,
             recipeProposalsByFileID: model.compilationRecipeProposalsByFileID,
             applyState: model.compilationApplyState,
             artworkRepairState: model.compilationArtworkRepairState,
@@ -767,6 +768,7 @@ private struct CompilationAppendSection: View {
   @Binding var appendGrouping: String
   @Binding var appendComments: String
   let plan: CompilationApplyPlan?
+  let unreadableFiles: [ScannedAudioFile]
   let recipeProposalsByFileID: [ScannedAudioFile.ID: [CompilationRecipeProposal]]
   let applyState: ApplyRunState
   let artworkRepairState: CompilationArtworkRepairState
@@ -879,12 +881,24 @@ private struct CompilationAppendSection: View {
             } label: {
               Label("Append to Music", systemImage: "square.and.arrow.down")
             }
-            .disabled(isRunning)
+            .disabled(isRunning || plan.tracks.isEmpty)
             .confirmationDialog("Append stamped copies to Music?", isPresented: $isConfirmingApply) {
               Button("Append") {
                 apply()
               }
               Button("Cancel", role: .cancel) {
+              }
+            }
+          }
+          if !unreadableFiles.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+              Label("Left out: their tags couldn't be read", systemImage: "exclamationmark.triangle")
+                .foregroundStyle(.orange)
+              ForEach(unreadableFiles) { file in
+                Text(file.sortKey)
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+                  .textSelection(.enabled)
               }
             }
           }

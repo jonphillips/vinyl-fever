@@ -147,4 +147,70 @@ struct ApplyExecutorTests {
       ]
     )
   }
+
+  /// Discs can share filenames. Every track reported `.created` must have its own audio in Working.
+  @Test
+  func discsThatShareFilenamesEachGetTheirOwnWorkingCopy() async throws {
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    for disc in 1...3 {
+      let folder = root.appending(path: "CD\(disc)", directoryHint: .isDirectory)
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      try Data("disc \(disc)".utf8).write(to: folder.appending(path: "01 Intro.flac"))
+    }
+    let files = try withDependencies { $0.uuid = .incrementing } operation: {
+      try FileSystemClient.liveValue.scanAudioFolder(root: root)
+    }
+    expectNoDifference(files.count, 3)
+    let plan = ApplyPlan(compilationPlan: CompilationApplyPlan(
+      entry: CompilationAlbum(id: UUID(4), name: "Box", identity: AlbumIdentity(album: "Box", albumArtist: "Artist")),
+      sourceRoot: root, files: files, currentTagsByFileID: [:]))
+
+    let result = try await withDependencies {
+      // The bodies of the app's `FileOperationClient.liveValue`, on a temporary folder.
+      $0.fileOperationClient.fileExists = { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) }
+      $0.fileOperationClient.createDirectory = {
+        try FileManager.default.createDirectory(at: $0, withIntermediateDirectories: true)
+      }
+      $0.fileOperationClient.copyFile = { source, destination in
+        guard !FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)) else {
+          throw FileOperationError.destinationExists(destination)
+        }
+        try FileManager.default.copyItem(at: source, to: destination)
+      }
+      $0.fileOperationClient.removeItem = {
+        guard FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) else { return }
+        try FileManager.default.removeItem(at: $0)
+      }
+      $0.scriptClient.run = {
+        ScriptResult(command: $0, exitCode: 0, standardOutput: Data(), standardError: Data())
+      }
+      $0.runLogClient = RunLogRecorder().client
+    } operation: {
+      try await ApplyExecutor().apply(plan, toolPaths: AudioToolPaths(paths: [.metaflac: "/tools/metaflac"]))
+    }
+
+    expectNoDifference(result.appliedTracks.map(\.status), [.created, .created, .created])
+    for track in result.appliedTracks {
+      let written = (try? String(contentsOf: track.workingURL, encoding: .utf8)) ?? "<missing>"
+      let source = try String(contentsOf: track.sourceURL, encoding: .utf8)
+      #expect(written == source, "\(track.sourceURL.path()) was reported created")
+    }
+  }
+
+  /// A FLAC converts to `.m4a`, so it must not share an Output name with an M4A beside it.
+  @Test
+  func aFLACAndAnM4AWithOneNameGetSeparateOutputFiles() {
+    let files = [
+      makeAudioFile(id: UUID(1), name: "Song.flac", format: .flac, sortKey: "Song.flac"),
+      makeAudioFile(id: UUID(2), name: "song.m4a", format: .m4a, sortKey: "song.m4a"),
+    ]
+    let plan = ConversionPlan(applyPlan: ApplyPlan(compilationPlan: CompilationApplyPlan(
+      entry: CompilationAlbum(id: UUID(4), name: "Box", identity: AlbumIdentity(album: "Box", albumArtist: "Artist")),
+      sourceRoot: applyShowRoot, files: files, currentTagsByFileID: [:])))
+
+    let names = plan.tracks.map { $0.outputFile.lastPathComponent.lowercased() }
+
+    expectNoDifference(Set(names).count, 2)
+  }
 }

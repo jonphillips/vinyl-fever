@@ -73,6 +73,8 @@ public struct ApplyTrackPlan: Equatable, Identifiable, Sendable {
   public var tags: ProposedTags
   public var trackTotal: Int
   public var coverURL: URL?
+  /// The file's tags before this plan, where they were read. `tags` keeps them by leaving a field nil.
+  public var sourceTags: AudioTags?
 
   public init(
     id: TrackPlan.ID,
@@ -80,7 +82,8 @@ public struct ApplyTrackPlan: Equatable, Identifiable, Sendable {
     workingFile: URL,
     tags: ProposedTags,
     trackTotal: Int,
-    coverURL: URL?
+    coverURL: URL?,
+    sourceTags: AudioTags? = nil
   ) {
     self.id = id
     self.sourceFile = sourceFile
@@ -88,6 +91,7 @@ public struct ApplyTrackPlan: Equatable, Identifiable, Sendable {
     self.tags = tags
     self.trackTotal = trackTotal
     self.coverURL = coverURL
+    self.sourceTags = sourceTags
   }
 }
 

@@ -80,6 +80,7 @@ public struct CompilationApplyPlan: Equatable, Sendable {
   ) {
     let sourceRoot = sourceRoot.standardizedFileURL
     let workingDirectory = sourceRoot.appendingPathComponent(ApplyPlan.workingDirectoryName, isDirectory: true)
+    var takenNames: Set<String> = []
     let tracks = files.sorted { lhs, rhs in
       lhs.sortKey.localizedStandardCompare(rhs.sortKey) == .orderedAscending
     }
@@ -94,7 +95,7 @@ public struct CompilationApplyPlan: Equatable, Sendable {
       return CompilationTrackPlan(
         id: file.id,
         sourceFile: file,
-        workingFile: workingDirectory.appendingPathComponent(file.lastPathComponentForWorkingCopy),
+        workingFile: workingDirectory.appendingPathComponent(file.workingCopyName(avoiding: &takenNames)),
         current: current,
         proposed: proposed,
         artwork: artwork,
@@ -220,7 +221,8 @@ public extension ApplyPlan {
         workingFile: track.workingFile,
         tags: track.proposed,
         trackTotal: track.current.trackTotal ?? 0,
-        coverURL: track.fallbackArtworkURL
+        coverURL: track.fallbackArtworkURL,
+        sourceTags: track.current
       )
     }
     self.init(
@@ -239,11 +241,17 @@ public extension ApplyPlan {
 }
 
 private extension ScannedAudioFile {
-  var lastPathComponentForWorkingCopy: String {
-    let component = url.lastPathComponent
-    guard !component.isEmpty else {
-      return "\(id.uuidString).\(format.rawValue)"
+  /// Discs can share filenames, and a FLAC's Output copy is an `.m4a`, so the name before the
+  /// extension is used once. `takenNames` is lowercased: the Mac's disk ignores case.
+  func workingCopyName(avoiding takenNames: inout Set<String>) -> String {
+    let component = url.lastPathComponent.isEmpty ? "\(id.uuidString).\(format.rawValue)" : url.lastPathComponent
+    let name = component as NSString
+    var stem = name.deletingPathExtension
+    var attempt = 2
+    while !takenNames.insert(stem.lowercased()).inserted {
+      stem = "\(name.deletingPathExtension) (\(attempt))"
+      attempt += 1
     }
-    return component
+    return name.pathExtension.isEmpty ? stem : "\(stem).\(name.pathExtension)"
   }
 }

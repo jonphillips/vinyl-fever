@@ -83,6 +83,7 @@ public struct ConversionTrackPlan: Equatable, Identifiable, Sendable {
   public var trackTotal: Int
   public var coverURL: URL?
   public var action: ConversionAction
+  public var sourceTags: AudioTags?
 
   public init(
     id: ApplyTrackPlan.ID,
@@ -92,7 +93,8 @@ public struct ConversionTrackPlan: Equatable, Identifiable, Sendable {
     tags: ProposedTags,
     trackTotal: Int,
     coverURL: URL?,
-    action: ConversionAction
+    action: ConversionAction,
+    sourceTags: AudioTags? = nil
   ) {
     self.id = id
     self.sourceFile = sourceFile
@@ -102,6 +104,7 @@ public struct ConversionTrackPlan: Equatable, Identifiable, Sendable {
     self.trackTotal = trackTotal
     self.coverURL = coverURL
     self.action = action
+    self.sourceTags = sourceTags
   }
 
   public init(applyTrack: ApplyTrackPlan, outputDirectory: URL) {
@@ -129,7 +132,8 @@ public struct ConversionTrackPlan: Equatable, Identifiable, Sendable {
       tags: applyTrack.tags,
       trackTotal: applyTrack.trackTotal,
       coverURL: applyTrack.coverURL,
-      action: action
+      action: action,
+      sourceTags: applyTrack.sourceTags
     )
   }
 
