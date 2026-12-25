@@ -3,6 +3,7 @@ import Foundation
 public struct ImportedTrackRef: Equatable, Identifiable, Sendable {
   public let id: String
   public var title: String?
+  public var artist: String?
   public var album: String?
   public var albumArtist: String?
   public var trackNumber: Int?
@@ -12,6 +13,7 @@ public struct ImportedTrackRef: Equatable, Identifiable, Sendable {
   public init(
     id: String,
     title: String? = nil,
+    artist: String? = nil,
     album: String? = nil,
     albumArtist: String? = nil,
     trackNumber: Int? = nil,
@@ -20,6 +22,7 @@ public struct ImportedTrackRef: Equatable, Identifiable, Sendable {
   ) {
     self.id = id.trimmingCharacters(in: .whitespacesAndNewlines)
     self.title = Self.normalizedOptionalText(title)
+    self.artist = Self.normalizedOptionalText(artist)
     self.album = Self.normalizedOptionalText(album)
     self.albumArtist = Self.normalizedOptionalText(albumArtist)
     self.trackNumber = trackNumber.flatMap { $0 > 0 ? $0 : nil }
@@ -313,17 +316,33 @@ public enum MusicLibraryMatcher {
     }
 
     let expectedAlbum = AudioTagVerifier.normalizedMetadataString(track.tags.album)
-    let expectedTitle = AudioTagVerifier.normalizedMetadataString(track.tags.title)
+    let expectedTitle = comparable(track.titleInMusic)
     let fallbackMatches = libraryTracks.filter { libraryTrack in
       AudioTagVerifier.normalizedMetadataString(libraryTrack.album) == expectedAlbum &&
         libraryTrack.trackNumber == track.tags.trackNumber &&
-        AudioTagVerifier.normalizedMetadataString(libraryTrack.title) == expectedTitle
+        comparable(libraryTrack.title) == expectedTitle &&
+        agrees(track.tags.artist ?? track.sourceTags?.artist, libraryTrack.artist) &&
+        agrees(track.tags.albumArtist, libraryTrack.albumArtist)
     }
     return resolution(
       track: track,
       matches: fallbackMatches,
       strategy: .albumTrackTitle
     ) ?? unresolved(track: track, failure: .notFound)
+  }
+
+  /// Two names disagree only when both are known.
+  private static func agrees(_ expected: String?, _ actual: String?) -> Bool {
+    guard let expected = comparable(expected), let actual = comparable(actual) else {
+      return true
+    }
+    return expected == actual
+  }
+
+  /// A tag with several values reads as "Alice / Bob", but ffmpeg writes "Alice;Bob" to the file
+  /// Music gets.
+  private static func comparable(_ value: String?) -> String? {
+    AudioTagVerifier.normalizedMetadataString(value)?.replacingOccurrences(of: " / ", with: ";")
   }
 
   private static func resolution(
@@ -339,7 +358,7 @@ public enum MusicLibraryMatcher {
         id: track.id,
         producedFile: track.verificationFile,
         expectedAlbum: track.tags.album ?? "",
-        expectedTitle: track.tags.title ?? "",
+        expectedTitle: track.titleInMusic ?? "",
         expectedTrackNumber: track.tags.trackNumber ?? 0,
         libraryRef: matches[0],
         strategy: strategy
@@ -360,10 +379,17 @@ public enum MusicLibraryMatcher {
       id: track.id,
       producedFile: track.verificationFile,
       expectedAlbum: track.tags.album ?? "",
-      expectedTitle: track.tags.title ?? "",
+      expectedTitle: track.titleInMusic ?? "",
       expectedTrackNumber: track.tags.trackNumber ?? 0,
       failure: failure
     )
+  }
+}
+
+private extension ConversionTrackPlan {
+  /// A plan that sets no title leaves the file's own in place.
+  var titleInMusic: String? {
+    tags.title ?? sourceTags?.title
   }
 }
 

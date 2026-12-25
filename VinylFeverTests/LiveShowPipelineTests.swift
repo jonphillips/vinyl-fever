@@ -69,6 +69,42 @@ struct LiveShowPipelineTests {
     #expect(model.stepState(.verify) == .notStarted)
   }
 
+  /// The files are already in Music's import folder when the confirming read times out.
+  /// "Try Again" must repeat the read, not copy every file into Music a second time.
+  @Test
+  func tryAgainAfterAFailedMusicReadDoesNotImportTheShowTwice() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    struct MusicTimedOut: Error {}
+    let copies = LockedValue(0)
+    let model = makeModel(fixture: fixture)
+    var client = executors(recorder: PipelineRecorder())
+    // The app's real importer. Music is slow, so its best-effort duplicate check fails too.
+    client.importToLibrary = { plan, folder in
+      try await LibraryImportExecutor().importToLibrary(plan, watchFolder: folder)
+    }
+    client.readMusicLibrary = { _ in throw MusicTimedOut() }
+    let run = runRecord(root: fixture.root, kind: .importLibrary)
+    await withDependencies({ dependencies in
+      dependencies.liveShowExecutorClient = client
+      dependencies.musicAppClient.requestAutomationPermission = { .authorized }
+      dependencies.musicAppClient.readAlbumTracks = { _ in throw MusicTimedOut() }
+      dependencies.musicAppClient.importViaWatchFolder = { urls, _ in copies.withValue { $0 += urls.count } }
+      dependencies.runLogClient.open = { _ in run }
+      dependencies.runLogClient.appendFileOutcome = { request in
+        RunFileOutcome(id: UUID(), runID: run.id, sourcePath: request.sourcePath, producedPath: request.producedPath, status: request.status, note: request.note)
+      }
+      dependencies.runLogClient.close = { _ in run }
+    }) {
+      await model.importToMusic()
+      #expect(model.phase == .stopped(at: .confirmInMusic))
+      #expect(model.stepState(.addToMusic) == .succeeded)
+      #expect(copies.value == 1)
+      await model.perform(.tryAgain)
+    }
+    #expect(copies.value == 1, "The show was copied into Music's import folder \(copies.value) times")
+  }
+
   @Test
   func filesOnlyRetryDoesNotImportOrReadMusic() async throws {
     let fixture = try Fixture()

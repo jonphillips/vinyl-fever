@@ -585,6 +585,7 @@ private struct LiveMusicAppBridge: Sendable {
     ImportedTrackRef(
       id: stringValue(named: "persistentID", on: track) ?? "",
       title: stringValue(named: "name", on: track),
+      artist: stringValue(named: "artist", on: track),
       album: stringValue(named: "album", on: track),
       albumArtist: stringValue(named: "albumArtist", on: track),
       trackNumber: intValue(named: "trackNumber", on: track),

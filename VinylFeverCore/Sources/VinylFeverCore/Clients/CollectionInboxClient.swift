@@ -6,8 +6,8 @@ import Foundation
 ///
 /// The filesystem is the source of truth for what is staged — there is no schema. Each
 /// album owns a subfolder under the Inbox root (`<AppSupport>/VinylFever/Inbox/<albumID>/`);
-/// dropped files are **copied** in (originals untouched) and drained to **Trash** only after
-/// their append certifies. Drain is guarded to the Inbox root so a user-picked source folder
+/// dropped files are **copied** in (originals untouched) and moved to **Trash** only after
+/// their append certifies. Trashing is guarded to the Inbox root so a user-picked source folder
 /// can never be trashed.
 @DependencyClient
 public struct CollectionInboxClient: Sendable {

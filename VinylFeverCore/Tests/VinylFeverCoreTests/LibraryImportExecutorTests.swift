@@ -54,6 +54,44 @@ struct LibraryImportExecutorTests {
     )
   }
 
+  /// Two artists on one bill share the date, place and source, so the album titles are equal.
+  @Test
+  func liveShowTrackIsNotSkippedBecauseAnotherArtistsShowHasThatTrack() async throws {
+    func plan(artist: String) -> ConversionPlan {
+      let tags = ShowTags(artist: .value(artist), albumArtist: .value(artist),
+        date: .iso(year: 1996, month: 5, day: 21), venue: .value("Festival Field"),
+        location: .value("Northampton, MA"))
+      let show = ShowPlan(
+        folder: ScannedShowFolder(root: applyShowRoot,
+          audioFiles: [makeAudioFile(id: UUID(1), name: "01.mp3", format: .mp3, sortKey: "01.mp3")],
+          setlistCandidates: [], coverCandidates: []),
+        setlist: SetlistDraft(tags: tags, tracks: [SetlistTrack(id: UUID(5), title: "Introduction")]),
+        metadata: ShowMetadata(tags: tags, source: nil))
+      return ConversionPlan(applyPlan: ApplyPlan(showPlan: show, showRoot: applyShowRoot))
+    }
+    let opener = plan(artist: "Opening Band")
+    let headliner = plan(artist: "Headliner")
+    expectNoDifference(opener.albumTitle, headliner.albumTitle)
+    let openerInMusic = ImportedTrackRef(
+      id: "opener", title: "Introduction", artist: "Opening Band", album: opener.albumTitle,
+      albumArtist: "Opening Band", trackNumber: 1,
+      location: URL(filePath: "/Music/Opening Band/01 Introduction.mp3"))
+    let music = MusicAppRecorder(albumReads: [[openerInMusic]])
+
+    _ = try await withDependencies {
+      $0.musicAppClient.importViaWatchFolder = { try await music.importViaWatchFolder($0, $1) }
+      $0.musicAppClient.readAlbumTracks = { try await music.readAlbumTracks($0) }
+      $0.runLogClient = RunLogRecorder().client
+    } operation: {
+      try await LibraryImportExecutor(importer: Self.fastImporter)
+        .importToLibrary(headliner, watchFolder: Self.watchFolder)
+    }
+
+    let dropped = await music.droppedFiles()
+    expectNoDifference(dropped.map(\.urls), [[headliner.tracks[0].verificationFile]])
+    #expect(!MusicLibraryMatcher.resolve(plan: headliner, libraryTracks: [openerInMusic]).didResolveAll)
+  }
+
   @Test
   func dropsOutputFilesWhenNoEncodingIsRequired() async throws {
     let plan = makeConversionPlan(format: .mp3)

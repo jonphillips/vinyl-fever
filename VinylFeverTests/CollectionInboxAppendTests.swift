@@ -1,5 +1,6 @@
 import Dependencies
 import Foundation
+import SQLiteData
 import Testing
 import VinylFeverCore
 
@@ -50,7 +51,7 @@ struct CollectionInboxAppendTests {
   /// The certify-success cleanup drains the album's Inbox when the append was sourced from that
   /// album's staging folder.
   @Test
-  func certifiedInboxAppendDrainsThatAlbum() {
+  func certifiedInboxAppendDrainsThatAlbum() async {
     let drained = DrainRecorder()
     let inboxRoot = URL(filePath: "/tmp/vinyl-fever-inbox-test", directoryHint: .isDirectory)
     let album = Self.album()
@@ -59,6 +60,8 @@ struct CollectionInboxAppendTests {
       $0.collectionInboxClient.stagingDirectory = { id in
         inboxRoot.appendingPathComponent(id.uuidString, isDirectory: true)
       }
+      $0.collectionInboxClient.remove = { _, _ in }
+      $0.collectionInboxClient.contents = { _ in [] }
       $0.collectionInboxClient.drain = { drained.record($0) }
       $0.collectionInboxClient.summary = { [] }
     } operation: {
@@ -70,14 +73,14 @@ struct CollectionInboxAppendTests {
       sourceRoot: inboxRoot.appendingPathComponent(album.id.uuidString, isDirectory: true),
       tracks: []
     )
-    model.drainInboxIfStaged(plan: plan)
+    await model.drainInboxIfStaged(plan: plan)
 
     #expect(drained.ids == [album.id])
   }
 
   /// A folder-picked append (source is the user's own folder, not the Inbox) never drains.
   @Test
-  func folderPickedAppendNeverDrains() {
+  func folderPickedAppendNeverDrains() async {
     let drained = DrainRecorder()
     let inboxRoot = URL(filePath: "/tmp/vinyl-fever-inbox-test", directoryHint: .isDirectory)
     let album = Self.album()
@@ -96,7 +99,7 @@ struct CollectionInboxAppendTests {
       sourceRoot: URL(filePath: "/Users/jon/Downloads/loose-songs", directoryHint: .isDirectory),
       tracks: []
     )
-    model.drainInboxIfStaged(plan: plan)
+    await model.drainInboxIfStaged(plan: plan)
 
     #expect(drained.ids.isEmpty)
   }
@@ -374,6 +377,125 @@ struct CollectionInboxAppendTests {
     #expect(model.compilationArtworkRepairState == .idle)
   }
 
+  /// A song dropped while an earlier append is still waiting for Music must stay queued.
+  /// Only files the finished append actually imported may leave the Inbox.
+  @Test
+  func songDroppedDuringARunningAppendStaysInTheInbox() async throws {
+    let temp = try Self.makeTempDirectory()
+    defer { try? FileManager.default.removeItem(at: temp) }
+    let manager = FileManager.default
+    let watchFolder = temp.appendingPathComponent("AutomaticallyAdd", isDirectory: true)
+    try manager.createDirectory(at: watchFolder, withIntermediateDirectories: true)
+    let first = temp.appendingPathComponent("first.m4a")
+    let second = temp.appendingPathComponent("second.m4a")
+    try Data("first".utf8).write(to: first)
+    try Data("second".utf8).write(to: second)
+    let database = try VinylFeverDatabase.open(
+      path: temp.appendingPathComponent("test.sqlite").path(percentEncoded: false))
+    try await database.write { db in
+      try AppSetting.upsert {
+        AppSetting.default.withMusicWatchFolderPath(watchFolder.path(percentEncoded: false))
+      }.execute(db)
+    }
+
+    let album = Self.album()
+    // The real store's logic, except that "Trash" is a delete so the test leaves nothing behind.
+    var inbox = CollectionInboxClient.live(root: temp.appendingPathComponent("Inbox", isDirectory: true))
+    let liveInbox = inbox
+    inbox.drain = { id in try FileManager.default.removeItem(at: liveInbox.stagingDirectory(id)) }
+    inbox.remove = { files, _ in
+      for file in files { try FileManager.default.removeItem(at: file) }
+    }
+    let run = RunRecord(id: UUID(3), showRootPath: "", kind: .apply, startedAt: .distantPast, command: "")
+    let (waiting, waitingContinuation) = AsyncStream.makeStream(of: Void.self)
+    let (release, releaseContinuation) = AsyncStream.makeStream(of: Void.self)
+    let droppedIntoMusic = LockedValue<[String]>([])
+    struct MusicReadTimedOut: Error {}
+
+    let configure: (inout DependencyValues) -> Void = {
+      $0.defaultDatabase = database
+      $0.collectionInboxClient = inbox
+      $0.fileSystemClient.scanAudioFolder = { try FileSystemClient.liveValue.scanAudioFolder(root: $0) }
+      $0.audioMetadataClient.read = { _ in AudioTags(title: "Song", hasAudioStream: true) }
+      $0.fileOperationClient.fileExists = { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) }
+      $0.fileOperationClient.createDirectory = {
+        try FileManager.default.createDirectory(at: $0, withIntermediateDirectories: true)
+      }
+      $0.fileOperationClient.copyFile = { try FileManager.default.copyItem(at: $0, to: $1) }
+      $0.fileOperationClient.replaceFile = { _ = try FileManager.default.replaceItemAt($1, withItemAt: $0) }
+      $0.fileOperationClient.removeItem = { try? FileManager.default.removeItem(at: $0) }
+      $0.scriptClient.run = { command in
+        try Data("tagged".utf8).write(to: URL(filePath: try #require(command.arguments.last)))
+        return ScriptResult(command: command, exitCode: 0, standardOutput: Data(), standardError: Data())
+      }
+      $0.runLogClient.open = { _ in run }
+      $0.runLogClient.appendFileOutcome = { request in
+        RunFileOutcome(id: UUID(), runID: run.id, sourcePath: request.sourcePath,
+          producedPath: request.producedPath, status: request.status, note: request.note)
+      }
+      $0.runLogClient.close = { _ in run }
+      $0.musicAppClient.requestAutomationPermission = { .authorized }
+      $0.musicAppClient.importViaWatchFolder = { urls, _ in
+        droppedIntoMusic.withValue { $0 += urls.map(\.lastPathComponent) }
+      }
+      // Empty before the import; afterwards Music is slow to answer the confirming read.
+      $0.musicAppClient.readAlbumTracks = { _ in
+        guard !droppedIntoMusic.value.isEmpty else { return [] }
+        waitingContinuation.yield()
+        for await _ in release { break }
+        throw MusicReadTimedOut()
+      }
+      $0.uuid = UUIDGenerator { UUID() }
+    }
+
+    let model = withDependencies(configure) { AppModel() }
+    model.toolStatuses = AudioTool.allCases.map {
+      ToolStatus(tool: $0, resolvedPath: "/tools/\($0.rawValue)", version: nil, source: .userOverride)
+    }
+    await withDependencies(configure) {
+      await model.stageDroppedFilesForAppend(entry: album, files: [first])
+      let append = Task { await model.applyCurrentCompilationAppend(entry: album) }
+      for await _ in waiting { break }
+      // The drop zone stays active during an append.
+      await model.stageDroppedFilesForAppend(entry: album, files: [second])
+      releaseContinuation.yield()
+      await append.value
+    }
+
+    #expect(droppedIntoMusic.value == ["first.m4a"])
+    let queued = try inbox.contents(album.id).map(\.lastPathComponent)
+    #expect(queued == ["second.m4a"])
+    // The finished run's derived copies are gone, so the next append starts clean.
+    let staging = try inbox.stagingDirectory(album.id)
+    for name in [ApplyPlan.workingDirectoryName, ConversionPlan.outputDirectoryName] {
+      #expect(!manager.fileExists(atPath: staging.appendingPathComponent(name).path(percentEncoded: false)))
+    }
+  }
+
+  /// Tags that couldn't be read are not empty tags. Planning them as empty replaces the file's
+  /// real grouping and cover, so the file is left out of the append and named instead.
+  @Test
+  func unreadableFilesAreLeftOutOfTheAppendAndNamed() async {
+    var album = Self.album()
+    album.fallbackArtwork = Data([0xFF, 0xD8, 0xFF])
+    album.ruleset = CompilationRuleset(groupingTokens: ["Power Pop"])
+    let good = ScannedAudioFile(id: UUID(4), url: URL(filePath: "/songs/good.m4a"), format: .m4a, sortKey: "good.m4a")
+    let bad = ScannedAudioFile(id: UUID(5), url: URL(filePath: "/songs/bad.m4a"), format: .m4a, sortKey: "bad.m4a")
+    struct UnreadableTags: Error {}
+    let model = withDependencies {
+      $0.fileSystemClient.scanAudioFolder = { _ in [good, bad] }
+      $0.audioMetadataClient.read = { request in
+        guard request.url == good.url else { throw UnreadableTags() }
+        return AudioTags(title: "Good", hasAudioStream: true)
+      }
+    } operation: { AppModel() }
+
+    await model.buildCompilationAppendPlan(entry: album, sourceFolder: URL(filePath: "/songs"))
+
+    #expect(model.compilationApplyPlan?.tracks.map(\.sourceFile) == [good])
+    #expect(model.compilationAppendUnreadableFiles == [bad])
+  }
+
   // MARK: - Fixtures
 
   private static func album() -> CompilationAlbum {
@@ -418,4 +540,13 @@ private final class FolderScanRecorder: @unchecked Sendable {
   var folders: [URL] {
     lock.withLock { _folders }
   }
+}
+
+/// A lock-guarded value for `@Sendable` dependency closures.
+final class LockedValue<Value: Sendable>: @unchecked Sendable {
+  private let lock = NSLock()
+  private var stored: Value
+  init(_ value: Value) { stored = value }
+  var value: Value { lock.withLock { stored } }
+  func withValue(_ change: (inout Value) -> Void) { lock.withLock { change(&stored) } }
 }

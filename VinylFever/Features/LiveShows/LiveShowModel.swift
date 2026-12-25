@@ -1010,8 +1010,9 @@ final class LiveShowModel {
     return selected.map { index, track in "\(String(format: "%0*d", width, index + 1)). \(track.title)" }.joined(separator: "\n")
   }
 
+  /// Kept when a later step stops the run, so "Try Again" doesn't import the show a second time.
   private var successfulImportResult: ImportResult? {
-    if case let .inMusic(_, _, _, _, result, _) = importRun, result.didSucceed { return result }
+    if let result = finishedRun.libraryImport, result.didSucceed { return result }
     return nil
   }
 

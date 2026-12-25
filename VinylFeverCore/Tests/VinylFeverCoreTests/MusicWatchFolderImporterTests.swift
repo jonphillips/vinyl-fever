@@ -34,6 +34,47 @@ struct MusicWatchFolderImporterTests {
     expectNoDifference(dropped, [])
   }
 
+  /// A covers collection strips track numbers and a recipe writes "Title (Original Artist)".
+  /// A second cover of the same song, by someone else, must still be imported.
+  @Test
+  func secondCoverOfTheSameSongIsImportedNotSkipped() async throws {
+    let root = URL(filePath: "/Inbox/covers", directoryHint: .isDirectory)
+    let file = ScannedAudioFile(
+      id: UUID(1), url: root.appending(path: "Hurt [Nine Inch Nails].m4a"), format: .m4a,
+      sortKey: "Hurt [Nine Inch Nails].m4a")
+    let current = AudioTags(title: "Hurt", artist: "Second Performer", hasAudioStream: true)
+    let recipe = CollectionRecipe(
+      id: UUID(2), collectionPolicyID: UUID(3), name: "Original artist",
+      pattern: #"\[(?<value>[^\]]+)\]"#, captureName: "value", targetField: .title,
+      op: .appendIfAbsent, affixTemplate: " ({value})")
+    let delta = try #require(
+      try CollectionRecipeEngine().run(recipe: recipe, filename: file.url.lastPathComponent, current: current)
+    ).delta
+    let plan = ConversionPlan(applyPlan: ApplyPlan(compilationPlan: CompilationApplyPlan(
+      entry: CompilationAlbum(id: UUID(4), name: "Great Covers",
+        identity: AlbumIdentity(album: "Great Covers", albumArtist: "Various Artists")),
+      sourceRoot: root, files: [file], currentTagsByFileID: [file.id: current],
+      recipeDeltasByFileID: [file.id: [delta]])))
+    // Already in Music: the first performer's cover, imported by an earlier append.
+    let firstCover = ImportedTrackRef(
+      id: "first-performer", title: "Hurt (Nine Inch Nails)", artist: "First Performer",
+      album: "Great Covers", albumArtist: "Various Artists",
+      location: URL(filePath: "/Music/Various Artists/Great Covers/First Performer - Hurt.m4a"))
+    let music = MusicAppRecorder(albumReads: [[firstCover]])
+
+    let outcomes = try await withDependencies {
+      $0.musicAppClient.importViaWatchFolder = { try await music.importViaWatchFolder($0, $1) }
+      $0.musicAppClient.readAlbumTracks = { try await music.readAlbumTracks($0) }
+    } operation: {
+      try await Self.fastImporter.importTracks(
+        plan: plan, watchFolder: Self.watchFolder, existingLibraryTracks: [firstCover])
+    }
+
+    expectNoDifference(outcomes.map(\.status), [.dropped])
+    let dropped = await music.droppedFiles()
+    expectNoDifference(dropped.map(\.urls), [[plan.tracks[0].verificationFile]])
+  }
+
   @Test
   func dropsOnlyMissingTracksAndResolvesThem() async throws {
     let plan = makeMultiTrackConversionPlan()

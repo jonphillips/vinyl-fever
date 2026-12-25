@@ -662,7 +662,9 @@ final class AppModel {
       let plan = CompilationApplyPlan(
         entry: planningEntry,
         sourceRoot: sourceFolder,
-        files: files,
+        // A file whose tags can't be read is left out: planning it as untagged would replace
+        // its real grouping and cover.
+        files: files.filter { currentTagsByFileID[$0.id] != nil },
         currentTagsByFileID: currentTagsByFileID,
         fallbackArtworkURL: fallbackArtworkURL,
         recipeDeltasByFileID: recipeDeltasByFileID,
@@ -865,13 +867,13 @@ final class AppModel {
       )
       compilationImportState = .completed(importResult)
       runLogErrorMessage = nil
-      // The files being safely copied into Music's watch folder is what makes it safe to drain the
-      // album's staged copies (Music now owns a copy and will ingest it). Keyed off the folder
+      // The files being safely copied into Music's watch folder is what makes it safe to remove
+      // their staged copies (Music now owns a copy and will ingest it). Keyed off the folder
       // location, not a "was this a drop" flag, so there is one truth: only an append sourced from
-      // the album's own Inbox folder drains; a user-picked folder is never touched. A hard failure
+      // the album's own Inbox folder removes files; a user-picked folder is never touched. A hard failure
       // (only a copy error now) keeps the staged copies so the user can retry from the Inbox.
       if importResult.didSucceed {
-        drainInboxIfStaged(plan: plan)
+        await drainInboxIfStaged(plan: plan)
       }
       // A clean append consumes the Working copies, so the Append Preview is now
       // stale. Clear it (and the chosen folder) so the section resets instead of
@@ -887,14 +889,21 @@ final class AppModel {
     }
   }
 
-  /// Drain the album's Inbox folder only when the just-completed append was sourced from that
-  /// folder. The store's `drain` is itself guarded to the Inbox root; this compares the plan's
-  /// source folder to the album's staging directory so a folder-picked append never drains.
-  func drainInboxIfStaged(plan: CompilationApplyPlan) {
+  /// Files in the chosen folder whose tags couldn't be read. An append leaves them out.
+  var compilationAppendUnreadableFiles: [ScannedAudioFile] {
+    compilationAppendFiles.filter {
+      if case .failed = compilationAppendMetadataByFileID[$0.id] { true } else { false }
+    }
+  }
+
+  /// Take the just-appended files out of the album's Inbox, only when the append was sourced from
+  /// that folder. Anything else queued there stays: a song dropped during the run, or one left out
+  /// of it. The client is guarded to the Inbox root, so a folder-picked append never trashes.
+  func drainInboxIfStaged(plan: CompilationApplyPlan) async {
     // Cheap, side-effect-free pre-check: an Inbox folder is named for its album's UUID. This
     // gates out folder-picked appends before touching the client, so we never materialize an
     // empty staging dir for a user-picked folder. The `stagingDirectory` confirm then ties it
-    // to the app's real Inbox root, and the store's `drain` is independently root-guarded.
+    // to the app's real Inbox root.
     guard plan.sourceRoot.lastPathComponent == plan.entry.id.uuidString else { return }
     guard let stagingFolder = try? collectionInboxClient.stagingDirectory(plan.entry.id),
       plan.sourceRoot.standardizedFileURL == stagingFolder.standardizedFileURL
@@ -902,7 +911,16 @@ final class AppModel {
       return
     }
     do {
-      try collectionInboxClient.drain(plan.entry.id)
+      try collectionInboxClient.remove(plan.tracks.map(\.sourceFile.url), plan.entry.id)
+      if try collectionInboxClient.contents(plan.entry.id).isEmpty {
+        try collectionInboxClient.drain(plan.entry.id)
+      } else {
+        // The finished run's derived copies, which would block a later append of the same name.
+        try await fileOperationClient.removeItem(plan.workingDirectory)
+        try await fileOperationClient.removeItem(
+          stagingFolder.appendingPathComponent(ConversionPlan.outputDirectoryName, isDirectory: true)
+        )
+      }
       refreshInboxSummary()
     } catch {
       runLogErrorMessage = error.localizedDescription
