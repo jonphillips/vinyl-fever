@@ -7,7 +7,7 @@ saved roles have been read.
 
 Takes `docs/bugs.md` **non-latin-titles**, **staged-playlists-mixed**, **same-second-playlists**,
 **roles-save-after-failed-read**. Branch `effort/playlists-right-songs`. One PR, no migration. Each has a failing test in
-[the hunt](../reviews/2026-12-24-bug-hunt.md): copy it in, see it fail, then fix it. (The hunt's `HuntBox` comes with
+[the hunt](../../reviews/2026-12-24-bug-hunt.md): copy it in, see it fail, then fix it. (The hunt's `HuntBox` comes with
 them.) All fixtures are invented: the repo is public.
 
 **1. Titles keep their letters in every alphabet.** `ListeningTextNormalizer.text`

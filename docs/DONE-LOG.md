@@ -1,5 +1,11 @@
 # Done log
 
+## 2026-12-25 — A playlist gets its own songs, and its roles survive (`effort/playlists-right-songs`)
+
+- **Result:** Preserved Unicode song identity, isolated overlapping searches, assigned distinct staging seconds, and guarded role saves after failed reads. The iPhone gets the title fix with its next TestFlight build.
+- **Verification:** Ran against f3bb536 (pushed to origin/effort/playlists-right-songs). Passed: scripts/perf-tests; swift test --package-path VinylFeverListening; swift test --package-path VinylFeverCore; swift test --package-path VinylFeverNotes; xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation -onlyUsePackageVersionsFromResolvedFile test; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation -onlyUsePackageVersionsFromResolvedFile test; swift test --package-path VinylFeverAppleMusic; scripts/check-drift.sh; xcodebuild -scheme VF Listening Poller -destination platform=macOS -skipMacroValidation -onlyUsePackageVersionsFromResolvedFile CODE_SIGNING_ALLOWED=NO build; xcodebuild -scheme VinylFeverMobile -destination generic/platform=iOS Simulator -skipMacroValidation -onlyUsePackageVersionsFromResolvedFile build-for-testing; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation -onlyUsePackageVersionsFromResolvedFile build-for-testing. Failed: none.
+- **Waits:** 8 polls (0 short), 0.9M of 8.7M input
+
 ## 2026-12-25 — Reopened shows and busy appends keep what Jon did (`effort/shows-and-appends`)
 
 - **Result:** Reopened shows retain their original files and selected source, and stale normalization cannot replace another review. Collection appends retain their preview while drops wait in the Inbox, supply missing titles, and match distinct Music tracks by duration.
