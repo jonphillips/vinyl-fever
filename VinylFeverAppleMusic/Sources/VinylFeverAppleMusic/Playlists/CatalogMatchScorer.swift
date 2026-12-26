@@ -80,8 +80,10 @@ public enum CatalogMatchScorer {
     let firstTitle = ListeningTextNormalizer.title(first.candidate.title)
     let firstArtist = identity.key(first.candidate.artistName)
     let bestDifferentSong = ranked.dropFirst().first {
-      ListeningTextNormalizer.title($0.candidate.title) != firstTitle
-        || identity.key($0.candidate.artistName) != firstArtist
+      !ListeningTextNormalizer.equal($0.candidate.title, first.candidate.title,
+        normalizedLeft: ListeningTextNormalizer.title($0.candidate.title), normalizedRight: firstTitle)
+        || !ListeningTextNormalizer.equal($0.candidate.artistName, first.candidate.artistName,
+          normalizedLeft: identity.key($0.candidate.artistName), normalizedRight: firstArtist)
     }
     let lead = first.score - (bestDifferentSong?.score ?? 0)
     if first.score >= autoMatchThreshold && lead + 1e-9 >= autoMatchLead {
@@ -94,11 +96,13 @@ public enum CatalogMatchScorer {
     _ request: TrackRequest, _ candidate: CatalogSongCandidate, identity: ArtistIdentity = .empty
   ) -> Double {
     let titleScore = similarity(
-      ListeningTextNormalizer.title(request.title), ListeningTextNormalizer.title(candidate.title))
+      ListeningTextNormalizer.title(request.title), ListeningTextNormalizer.title(candidate.title),
+      rawLeft: request.title, rawRight: candidate.title)
     let artistScore = identity.matches(request: request.artist, track: candidate.artistName)
       ? 1
       : similarity(
-        ListeningTextNormalizer.artist(request.artist), ListeningTextNormalizer.artist(candidate.artistName))
+        ListeningTextNormalizer.artist(request.artist), ListeningTextNormalizer.artist(candidate.artistName),
+        rawLeft: request.artist, rawRight: candidate.artistName)
     // The base match tops out at 0.90 so the two hint boosts remain useful when
     // otherwise-identical catalog entries need to be separated.
     var score = (titleScore * 0.55) + (artistScore * 0.35)
@@ -115,7 +119,9 @@ public enum CatalogMatchScorer {
     }
 
     if let requestedAlbum = request.album, let candidateAlbum = candidate.albumTitle,
-      ListeningTextNormalizer.album(requestedAlbum) == ListeningTextNormalizer.album(candidateAlbum)
+      ListeningTextNormalizer.equal(requestedAlbum, candidateAlbum,
+        normalizedLeft: ListeningTextNormalizer.album(requestedAlbum),
+        normalizedRight: ListeningTextNormalizer.album(candidateAlbum))
     {
       score += hintBoost
     }
@@ -127,8 +133,10 @@ public enum CatalogMatchScorer {
     return min(1, max(0, score))
   }
 
-  private static func similarity(_ lhs: String, _ rhs: String) -> Double {
-    guard !lhs.isEmpty, !rhs.isEmpty else { return lhs == rhs ? 1 : 0 }
+  private static func similarity(_ lhs: String, _ rhs: String, rawLeft: String, rawRight: String) -> Double {
+    guard !lhs.isEmpty, !rhs.isEmpty else {
+      return ListeningTextNormalizer.equal(rawLeft, rawRight, normalizedLeft: lhs, normalizedRight: rhs) ? 1 : 0
+    }
     if lhs == rhs { return 1 }
     let left = Array(lhs)
     let right = Array(rhs)

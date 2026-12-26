@@ -124,6 +124,7 @@ final class PlaylistBuilderModel {
   private var libraryAlbumHints: [Int: String] = [:]
   private var snapshotPickerTrackIndexes: Set<Int> = []
   @ObservationIgnored private var rowResolutionTokens: [Int: UUID] = [:]
+  @ObservationIgnored private var resolutionToken = UUID()
 
   var visibleRows: [ResolvedPlaylistRow] {
     rows.filter {
@@ -147,7 +148,7 @@ final class PlaylistBuilderModel {
   }
   var consideredTrackCount: Int { matchedCount + unresolvedCount }
   var canCreate: Bool {
-    createdPlaylist == nil && matchedCount > 0 && !isCreating && !isRetryingSearches
+    createdPlaylist == nil && matchedCount > 0 && !isCreating && !isRetryingSearches && !isResolving
   }
   var isAppending: Bool { !addingTrackIndexes.isEmpty }
   var failedSearchCount: Int { failedSearchTrackIndexes.count }
@@ -283,9 +284,13 @@ final class PlaylistBuilderModel {
   }
 
   func openStagedPlaylist(_ summary: StagedPlaylistSummary) async {
+    resolutionToken = UUID()
+    isResolving = false
+    rows = []
+    hasResolvedPaste = false
+    openedStagedPlaylist = summary
     do {
       pastedText = try playlistInbox.read(summary.handoff)
-      openedStagedPlaylist = summary
       await resolve()
     } catch { operationError = error.localizedDescription }
   }
@@ -403,6 +408,9 @@ final class PlaylistBuilderModel {
   }
 
   func resolve() async {
+    let token = UUID()
+    resolutionToken = token
+    isResolving = false
     decodeError = nil
     operationError = nil
     gate = nil
@@ -413,10 +421,14 @@ final class PlaylistBuilderModel {
       decodeError = error.localizedDescription
       return
     }
-    guard await passGates() else { return }
-
+    rows = []
+    hasResolvedPaste = false
     isResolving = true
-    defer { isResolving = false }
+    defer { if resolutionToken == token { isResolving = false } }
+    let gateResult = await checkGates()
+    guard resolutionToken == token else { return }
+    gate = gateResult
+    guard gateResult == nil else { return }
     playlistName = decoded.request.name
     playlistDescription = decoded.request.description ?? ""
     droppedTracks = decoded.droppedTracks
@@ -434,6 +446,7 @@ final class PlaylistBuilderModel {
       })
     refreshArtistAliases()
     await libraryIndexTask?.value
+    guard resolutionToken == token else { return }
     let libraryRequests = decoded.request.tracks.filter {
       libraryIndex?.shouldUseLibraryRoute($0) == true
     }
@@ -450,6 +463,7 @@ final class PlaylistBuilderModel {
       catalogRows = []
     } else {
       catalogRows = await resolver.resolve(catalogRequest, libraryIndex?.artistIdentity ?? .empty)
+      guard resolutionToken == token else { return }
     }
     let catalogRowsByIndex = Dictionary(
       uniqueKeysWithValues: catalogRows.map { ($0.request.index, $0) })
@@ -460,7 +474,9 @@ final class PlaylistBuilderModel {
     for index in rows.indices {
       let request = rows[index].request
       if libraryIndexes.contains(request.index) {
-        rows[index].status = await resolveLibrary(request)
+        let status = await resolveLibrary(request)
+        guard resolutionToken == token else { return }
+        rows[index].status = status
       } else if case .notFound = rows[index].status {
         let uploads = libraryIndex?.uploadedCandidates(request) ?? []
         if !uploads.isEmpty {
@@ -475,7 +491,9 @@ final class PlaylistBuilderModel {
 
   func reSearch(trackIndex: Int) async {
     guard !isCreating else { return }
-    guard await passGates() else { return }
+    let gateResult = await checkGates()
+    gate = gateResult
+    guard gateResult == nil else { return }
     guard !isCreating else { return }
     operationError = nil
     await search(trackIndex: trackIndex)
@@ -487,7 +505,9 @@ final class PlaylistBuilderModel {
     guard !isCreating, !isRetryingSearches else { return }
     isRetryingSearches = true
     defer { isRetryingSearches = false }
-    guard await passGates() else { return }
+    let gateResult = await checkGates()
+    gate = gateResult
+    guard gateResult == nil else { return }
     operationError = nil
     for trackIndex in failedSearchTrackIndexes {
       guard !isCreating else { return }
@@ -723,6 +743,8 @@ final class PlaylistBuilderModel {
 
   func startOver() {
     guard !isCreating, !isAppending else { return }
+    resolutionToken = UUID()
+    isResolving = false
     pastedText = ""
     openedStagedPlaylist = nil
     playlistName = ""
@@ -810,29 +832,16 @@ final class PlaylistBuilderModel {
     return status
   }
 
-  private func passGates() async -> Bool {
+  private func checkGates() async -> PlaylistGate? {
     let status = await appleMusic.authorizationStatus()
     let authorized = status == .authorized ? status : await appleMusic.requestAuthorization()
-    guard authorized == .authorized else {
-      gate = .notAuthorized
-      return false
-    }
+    guard authorized == .authorized else { return .notAuthorized }
     do {
       let subscription = try await appleMusic.subscriptionStatus()
-      guard subscription.canPlayCatalogContent else {
-        gate = .noSubscription
-        return false
-      }
-      guard subscription.hasCloudLibraryEnabled else {
-        gate = .cloudLibraryOff
-        return false
-      }
-      gate = nil
-      return true
-    } catch {
-      gate = .checkFailed(error.localizedDescription)
-      return false
-    }
+      guard subscription.canPlayCatalogContent else { return .noSubscription }
+      guard subscription.hasCloudLibraryEnabled else { return .cloudLibraryOff }
+      return nil
+    } catch { return .checkFailed(error.localizedDescription) }
   }
 
   private func reconcileDuplicates() {

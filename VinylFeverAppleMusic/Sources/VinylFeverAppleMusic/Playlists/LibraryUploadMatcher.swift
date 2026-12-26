@@ -28,8 +28,10 @@ public enum LibraryUploadMatcher {
           let albums = try await CatalogMatchResolver.retryingSearch(
             term, clock: clock, search: searchAlbums)
           guard !albums.isEmpty else { continue }
-          let albumKey = ListeningTextNormalizer.album(album)
-          let exact = albums.filter { ListeningTextNormalizer.album($0.title) == albumKey }
+          let exact = albums.filter {
+            ListeningTextNormalizer.equal($0.title, album,
+              normalizedLeft: ListeningTextNormalizer.album($0.title), normalizedRight: ListeningTextNormalizer.album(album))
+          }
           var candidates: [LibrarySongCandidate] = []
           for value in exact {
             candidates += try await CatalogMatchResolver.retryingSearch(
@@ -76,10 +78,12 @@ public enum LibraryUploadMatcher {
   ) -> [CatalogSongCandidate] {
     values.filter { value in
       let albumMatches = album.map {
-        ListeningTextNormalizer.album(value.album) == ListeningTextNormalizer.album($0)
+        ListeningTextNormalizer.equal(value.album, $0,
+          normalizedLeft: ListeningTextNormalizer.album(value.album), normalizedRight: ListeningTextNormalizer.album($0))
       } ?? true
       return !value.hasCatalogID
-        && ListeningTextNormalizer.title(value.title) == ListeningTextNormalizer.title(request.title)
+        && ListeningTextNormalizer.equal(value.title, request.title,
+          normalizedLeft: ListeningTextNormalizer.title(value.title), normalizedRight: ListeningTextNormalizer.title(request.title))
         && identity.matches(request: request.artist, track: value.artist)
         && albumMatches
     }.map(\.candidate)

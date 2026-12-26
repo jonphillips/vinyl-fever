@@ -8,6 +8,19 @@ struct ListeningLogTests {
   private let secondPoller = UUID(uuidString: "22222222-2222-2222-2222-222222222222")!
   private var t0: Date { date("2026-10-17T10:00:00Z") }
 
+  @Test
+  func differentNonLatinTracksStaySeparateInTopTracks() {
+    let fetch = ListeningFetch(poller: poller, host: "Mini", fetchedAt: t0, outcome: .plays,
+      newCount: 2, pagesRead: 1, items: [
+        ListeningItem(kind: .song, id: "one", title: "夜に駆ける", artist: "YOASOBI"),
+        ListeningItem(kind: .song, id: "two", title: "アイドル", artist: "YOASOBI"),
+      ])
+    let log = ListeningLog(streams: [[fetch]], now: t0)
+    #expect(ListeningTextNormalizer.trackKey(artist: "YOASOBI", title: "夜に駆ける")
+      != ListeningTextNormalizer.trackKey(artist: "YOASOBI", title: "アイドル"))
+    #expect(Set(log.topTracks(period: .day, now: t0).map(\.title)) == ["夜に駆ける", "アイドル"])
+  }
+
   @Test("JSONL codec round-trips v1 and handover v2 records, ignores partial lines, and rejects v3")
   func codec() throws {
     let fetch = ListeningFetch(

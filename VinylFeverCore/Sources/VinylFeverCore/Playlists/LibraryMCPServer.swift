@@ -729,6 +729,19 @@ private actor LibraryMCPContext {
       }
   }
 
+  /// The shared batch identity uses whole seconds on this host. Preserve that identity across devices.
+  private func availableRecordingTime(_ date: Date) throws -> Date {
+    let inboxSeconds = Set(try inbox.list().map { Int($0.stagedAt.timeIntervalSince1970) })
+    let host = hostName()
+    let batches = (try? recommendationLedger().batches) ?? []
+    let batchSeconds = Set(batches.filter { $0.host == host }.map { Int($0.recordedAt.timeIntervalSince1970) })
+    var result = date
+    while inboxSeconds.contains(Int(result.timeIntervalSince1970)) || batchSeconds.contains(Int(result.timeIntervalSince1970)) {
+      result.addTimeInterval(1)
+    }
+    return result
+  }
+
   func recordNewMusicPicks(_ songs: [(artist: String, title: String)], recordedAt: Date) throws -> MCPRecordPicks {
     guard !songs.isEmpty else { throw ArgumentError.invalidShape("songs must contain at least one pick") }
     let weeks = try newMusicExposure().records.compactMap { record -> NewMusicWeek? in
@@ -772,7 +785,7 @@ private actor LibraryMCPContext {
         year: track.releaseDate.flatMap { Int($0.prefix(4)) }, familiar: false, reasons: [], artistKnown: false,
         heardBeforePick: heardKeys.contains(key), picked: picked.contains(key))
     }
-    let batch = RecommendationBatch(kind: "new-music-picks", recordedAt: recordedAt,
+    let batch = RecommendationBatch(kind: "new-music-picks", recordedAt: try availableRecordingTime(recordedAt),
       host: hostName(), playlist: nil, tracks: tracks,
       coverage: RecommendationCoverage(listening: (try? listeningLog(now: recordedAt)) != nil,
         notes: (try? tasteNotes()) != nil, snapshotAt: snapshot.generatedAt),
@@ -918,8 +931,9 @@ private actor LibraryMCPContext {
       tracks: allTracks.map { ContractTrack(artist: $0.artist, title: $0.title, album: $0.album, year: $0.year) }))
     let contract = "VF-PLAYLIST: v1\n" + String(decoding: contractJSON, as: UTF8.self)
     _ = try PlaylistContract.decode(contract)
+    let recordingTime = try availableRecordingTime(recordedAt)
     if try !weeklyNameAlreadyExists(names) {
-      _ = try inbox.stage(contract, slug: names, now: recordedAt)
+      _ = try inbox.stage(contract, slug: names, now: recordingTime)
     }
     let noteKeys = Set((try? tasteNotesBySong(identity: identity).keys) ?? Dictionary<String, [TasteNote]>().keys)
     let familiar = RecommendationFamiliarityIndex(snapshot: snapshot, index: try self.index().0,
@@ -978,7 +992,7 @@ private actor LibraryMCPContext {
         why: why, like: likes,
         source: "chat")
     }
-    let batch = RecommendationBatch(kind: "new-music-weekly", recordedAt: recordedAt, host: hostName(),
+    let batch = RecommendationBatch(kind: "new-music-weekly", recordedAt: recordingTime, host: hostName(),
       playlist: names, tracks: records, description: description, batchDate: week.lastModifiedDate)
     let folder = tasteRootURL.appending(path: "recommendations", directoryHint: .isDirectory)
     try RecommendationLedgerCodec.append(batch, host: hostName(), folder: folder)
@@ -1161,7 +1175,8 @@ private actor LibraryMCPContext {
     guard !decoded.request.tracks.isEmpty else {
       throw PlaylistContractError.invalidShape("tracks must contain at least one track")
     }
-    _ = try inbox.stage(contract, slug: payload.name, now: recordedAt)
+    let recordingTime = try availableRecordingTime(recordedAt)
+    _ = try inbox.stage(contract, slug: payload.name, now: recordingTime)
     do {
       let (snapshot, _, playlistIndex, _, _) = try playlistData()
       let (index, _) = try self.index()
@@ -1233,7 +1248,7 @@ private actor LibraryMCPContext {
         result.like = references[offset]
         return result
       }
-      let batch = RecommendationBatch(recordedAt: recordedAt, host: hostName(),
+      let batch = RecommendationBatch(recordedAt: recordingTime, host: hostName(),
         playlist: decoded.request.name, tracks: enriched, request: payload.request,
         description: description,
         coverage: RecommendationCoverage(listening: log != nil, notes: notesBySong != nil, snapshotAt: snapshot.generatedAt))
