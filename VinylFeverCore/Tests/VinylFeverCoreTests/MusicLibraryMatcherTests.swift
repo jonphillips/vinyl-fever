@@ -132,6 +132,37 @@ struct MusicLibraryMatcherTests {
   }
 
   @Test
+  func overlappingCandidatesIncludeExclusiveDurationMatches() {
+    var plan = makeConversionPlan(format: .flac)
+    let first = plan.tracks[0]
+    plan.tracks.append(ConversionTrackPlan(id: UUID(99), sourceFile: first.sourceFile,
+      workingFile: first.workingFile, outputFile: first.outputFile.appendingPathExtension("second"),
+      tags: first.tags, trackTotal: first.trackTotal, coverURL: first.coverURL, action: first.action))
+    for index in plan.tracks.indices {
+      plan.tracks[index].tags.title = "Intro"
+      plan.tracks[index].tags.artist = index == 0 ? "Alice" : "Bob"
+      plan.tracks[index].tags.trackNumber = nil
+      plan.tracks[index].sourceTags = AudioTags(durationSeconds: index == 0 ? 100 : 200)
+    }
+    let a = ImportedTrackRef(id: "a", title: "Intro", artist: "Alice", album: plan.albumTitle, durationSeconds: 100)
+    let b = ImportedTrackRef(id: "b", title: "Intro", album: plan.albumTitle, durationSeconds: 200)
+    #expect(MusicLibraryMatcher.resolve(plan: plan, libraryTracks: [a, b]).trackResolutions.map { $0.libraryRef?.id } == ["a", "b"])
+  }
+
+  @Test
+  func ambiguousExactLocationsDoNotFallBackToMetadata() {
+    let plan = makeConversionPlan(format: .flac)
+    let track = plan.tracks[0]
+    let refs = [
+      ImportedTrackRef(id: "a", location: track.verificationFile),
+      ImportedTrackRef(id: "b", location: track.verificationFile),
+      ImportedTrackRef(id: "c", title: track.tags.title, album: track.tags.album, trackNumber: track.tags.trackNumber),
+    ]
+    #expect(MusicLibraryMatcher.resolve(plan: plan, libraryTracks: refs).trackResolutions[0].failure
+      == .ambiguous(strategy: .location, matches: ["a", "b"]))
+  }
+
+  @Test
   func leavesAmbiguousFallbackMatchesUnresolved() {
     let plan = makeConversionPlan(format: .flac)
     let track = plan.tracks[0]

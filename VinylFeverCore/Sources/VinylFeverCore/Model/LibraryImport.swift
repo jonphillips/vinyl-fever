@@ -297,9 +297,9 @@ public enum MusicLibraryMatcher {
       let matches = libraryTracks.filter {
         $0.locationPath == ImportedTrackRef.normalizedFilePath(track.verificationFile) && !used.contains($0.id)
       }
-      if let match = resolution(track: track, matches: matches, strategy: .location), let ref = match.libraryRef {
+      if let match = resolution(track: track, matches: matches, strategy: .location) {
         results[track.id] = match
-        used.insert(ref.id)
+        if let ref = match.libraryRef { used.insert(ref.id) }
       }
     }
     let remaining = plan.tracks.filter { results[$0.id] == nil }
@@ -314,29 +314,54 @@ public enum MusicLibraryMatcher {
         used.insert(ref.id)
       }
     }
-    // Shared metadata can describe several distinct songs. Only pair them when lengths agree.
-    let pairs: [(track: ConversionTrackPlan, ref: ImportedTrackRef, distance: Double)] =
-      remaining.filter { results[$0.id] == nil }.flatMap { track in
-        (candidates[track.id] ?? []).compactMap { ref in
-          guard let a = track.sourceTags?.durationSeconds, let b = ref.durationSeconds,
-            abs(a - b) <= 2, (counts[ref.id] ?? 0) > 1 else { return nil }
-          return (track, ref, abs(a - b))
-        }
-      }.sorted {
-        if $0.distance != $1.distance { return $0.distance < $1.distance }
-        if $0.track.id != $1.track.id { return $0.track.id.uuidString < $1.track.id.uuidString }
-        return $0.ref.id < $1.ref.id
+    let unresolvedTracks = remaining.filter { results[$0.id] == nil }
+    var edges: [ConversionTrackPlan.ID: [ImportedTrackRef]] = [:]
+    for track in unresolvedTracks {
+      let matches = candidates[track.id] ?? []
+      // A single song with several unrelated matches remains ambiguous.
+      guard matches.contains(where: { (counts[$0.id] ?? 0) > 1 }),
+        let duration = track.sourceTags?.durationSeconds else { continue }
+      edges[track.id] = matches.filter { ref in
+        guard !used.contains(ref.id), let length = ref.durationSeconds else { return false }
+        return abs(duration - length) <= 2
+      }.sorted { lhs, rhs in
+        let a = abs(duration - (lhs.durationSeconds ?? 0))
+        let b = abs(duration - (rhs.durationSeconds ?? 0))
+        return a == b ? lhs.id < rhs.id : a < b
       }
-    for pair in pairs where results[pair.track.id] == nil && !used.contains(pair.ref.id) {
-      results[pair.track.id] = resolution(track: pair.track, matches: [pair.ref], strategy: .albumTrackTitle)
-      used.insert(pair.ref.id)
     }
-    for track in remaining where results[track.id] == nil {
-      let matches = (candidates[track.id] ?? []).filter { !used.contains($0.id) }
-      if matches.count > 1 {
-        results[track.id] = resolution(track: track, matches: matches, strategy: .albumTrackTitle)
+    // Find a complete pairing when possible, moving an earlier match if it blocks another song.
+    var owner: [String: ConversionTrackPlan.ID] = [:]
+    var assigned: [ConversionTrackPlan.ID: ImportedTrackRef] = [:]
+    func assign(_ id: ConversionTrackPlan.ID, visited: inout Set<String>) -> Bool {
+      for ref in edges[id] ?? [] {
+        guard visited.insert(ref.id).inserted else { continue }
+        if let previous = owner[ref.id], !assign(previous, visited: &visited) { continue }
+        owner[ref.id] = id
+        assigned[id] = ref
+        return true
+      }
+      return false
+    }
+    for track in unresolvedTracks.sorted(by: {
+      let a = edges[$0.id]?.count ?? 0
+      let b = edges[$1.id]?.count ?? 0
+      return a == b ? $0.id.uuidString < $1.id.uuidString : a < b
+    }) {
+      var visited: Set<String> = []
+      _ = assign(track.id, visited: &visited)
+    }
+    used.formUnion(assigned.values.map(\.id))
+    for track in unresolvedTracks {
+      if let ref = assigned[track.id] {
+        results[track.id] = resolution(track: track, matches: [ref], strategy: .albumTrackTitle)
       } else {
-        results[track.id] = unresolved(track: track, failure: .notFound)
+        let matches = (candidates[track.id] ?? []).filter { !used.contains($0.id) }
+        if matches.count > 1 {
+          results[track.id] = resolution(track: track, matches: matches, strategy: .albumTrackTitle)
+        } else {
+          results[track.id] = unresolved(track: track, failure: .notFound)
+        }
       }
     }
     return LibraryResolutionResult(

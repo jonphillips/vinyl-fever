@@ -61,10 +61,10 @@ struct CollectionsView: View {
           CompilationAppendSection(
             album: selectedAlbum,
             policies: policies,
-            folder: model.compilationAppendFolder,
+            folder: model.compilationAppendAlbumID == selectedAlbum.id ? model.compilationAppendFolder : nil,
             appendGrouping: $model.compilationAppendGrouping,
             appendComments: $model.compilationAppendComments,
-            plan: model.compilationApplyPlan,
+            plan: model.compilationAppendAlbumID == selectedAlbum.id ? model.compilationApplyPlan : nil,
             unreadableFiles: model.compilationAppendUnreadableFiles,
             recipeProposalsByFileID: model.compilationRecipeProposalsByFileID,
             applyState: model.compilationApplyState,
@@ -72,6 +72,7 @@ struct CollectionsView: View {
             conversionState: model.compilationConversionState,
             importState: model.compilationImportState,
             isAppendRunning: model.isCompilationAppendRunning,
+            hasDeferredAppend: model.deferredAppend?.id == selectedAlbum.id,
             isInboxSourced: model.isAppendSourcedFromInbox(album: selectedAlbum),
             revealWorkingFolder: {
               Task {
@@ -776,6 +777,7 @@ private struct CompilationAppendSection: View {
   let conversionState: ConversionRunState
   let importState: LibraryImportState
   let isAppendRunning: Bool
+  let hasDeferredAppend: Bool
   /// Whether the queue behind this preview is the album's drop-staged Inbox (vs. a picked
   /// folder). Gates the destructive per-item Remove — only app-owned staged copies are removable.
   let isInboxSourced: Bool
@@ -802,6 +804,10 @@ private struct CompilationAppendSection: View {
           hasBoundPolicy: album.collectionPolicyID != nil,
           onDropAudio: onDropAudio
         )
+        if hasDeferredAppend {
+          Text("Added to the Inbox. Its preview opens when this append finishes.")
+            .foregroundStyle(.secondary)
+        }
         HStack(alignment: .top) {
           VStack(alignment: .leading, spacing: 4) {
             Text(album.name)

@@ -10,7 +10,7 @@ public struct SetlistParser: Sendable {
   public func parse(_ input: String) -> SetlistDraft {
     var tags = ShowTags()
     var tracks: [SetlistTrack] = []
-    var hasExplicitSource = false
+    var explicitTags: Set<String> = []
 
     for rawLine in input.normalizedSetlistLines {
       let line = rawLine.trimmingCharacters(in: .whitespaces)
@@ -18,7 +18,7 @@ public struct SetlistParser: Sendable {
         continue
       }
 
-      if applyTag(line, to: &tags, hasExplicitSource: &hasExplicitSource) {
+      if applyTag(line, to: &tags, explicitTags: &explicitTags) {
         continue
       }
 
@@ -28,11 +28,14 @@ public struct SetlistParser: Sendable {
       tracks.append(SetlistTrack(id: uuid(), title: title))
     }
 
+    let explicit = tags
     tags = tags.fillingFieldsFromAlbum()
+    if explicitTags.contains("LOCATION") { tags.location = explicit.location }
+    if explicitTags.contains("VENUE") { tags.venue = explicit.venue }
     return SetlistDraft(tags: tags, tracks: tracks)
   }
 
-  private func applyTag(_ line: String, to tags: inout ShowTags, hasExplicitSource: inout Bool) -> Bool {
+  private func applyTag(_ line: String, to tags: inout ShowTags, explicitTags: inout Set<String>) -> Bool {
     guard let delimiter = line.firstIndex(of: ":") else {
       return false
     }
@@ -51,19 +54,21 @@ public struct SetlistParser: Sendable {
       // Recover the `(Source)` suffix the format embeds in the ALBUM line (e.g.
       // `… - Logo (FM)`) into the first-class source field, so a re-parsed
       // `setlist.txt` carries its source through instead of resetting to unknown.
-      if !hasExplicitSource, let source = sourceToken(fromAlbum: value) {
+      if !explicitTags.contains("SOURCE"), let source = sourceToken(fromAlbum: value) {
         tags.source = field(source, unknown: ["unknown"])
       }
     case "SOURCE":
-      hasExplicitSource = true
+      explicitTags.insert(key)
       tags.source = field(value, unknown: ["unknown"])
     case "ALBUMARTIST":
       tags.albumArtist = Field(value)
     case "DATE":
       tags.date = DateField(isoString: value)
     case "VENUE":
+      explicitTags.insert(key)
       tags.venue = field(value, unknown: ["Unknown Venue"])
     case "LOCATION":
+      explicitTags.insert(key)
       tags.location = field(value, unknown: ["Unknown Location", "Unknown City"])
     default:
       return false

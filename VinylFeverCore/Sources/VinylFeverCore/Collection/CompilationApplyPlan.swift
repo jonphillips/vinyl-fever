@@ -101,7 +101,9 @@ public struct CompilationApplyPlan: Equatable, Sendable {
         proposed: proposed,
         artwork: artwork,
         fallbackArtworkURL: artwork == .applyFallback ? fallbackArtworkURL?.standardizedFileURL : nil,
-        diffs: Self.diffs(current: current, proposed: proposed, artwork: artwork)
+        diffs: Self.diffs(
+          current: current, proposed: proposed, artwork: artwork,
+          filenameTitle: compilationDelta.title == proposed.title ? compilationDelta.title : nil)
       )
     }
     self.init(entry: entry, sourceRoot: sourceRoot, workingDirectory: workingDirectory, tracks: tracks)
@@ -155,7 +157,8 @@ public struct CompilationApplyPlan: Equatable, Sendable {
   private static func diffs(
     current: AudioTags,
     proposed: ProposedTags,
-    artwork: ArtworkDecision
+    artwork: ArtworkDecision,
+    filenameTitle: String?
   ) -> [CompilationTagDiff] {
     var diffs = [
       CompilationTagDiff(field: "Album", current: current.album, proposed: proposed.album),
@@ -186,7 +189,7 @@ public struct CompilationApplyPlan: Equatable, Sendable {
         proposed: artwork == .keepExisting ? "Keep existing" : "Apply fallback"
       ),
     ]
-    if let title = proposed.title, title != current.title {
+    if let title = filenameTitle, title != current.title {
       diffs.insert(CompilationTagDiff(field: "Title", current: current.title, proposed: title), at: 0)
     }
     if proposed.comments != nil {

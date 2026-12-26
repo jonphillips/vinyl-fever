@@ -13,6 +13,48 @@ struct MusicWatchFolderImporterTests {
   private static let watchFolder = URL(filePath: "/tmp/AutomaticallyAdd")
 
   @Test
+  func sameNamedSongsWithoutLengthsAreBothCopied() async throws {
+    var mutable = makeMultiTrackConversionPlan()
+    for index in mutable.tracks.indices {
+      mutable.tracks[index].tags.title = "Intro"
+      mutable.tracks[index].tags.trackNumber = nil
+      mutable.tracks[index].sourceTags = nil
+    }
+    let plan = mutable
+    let old = ImportedTrackRef(id: "old", title: "Intro", album: plan.albumTitle)
+    let music = MusicAppRecorder(albumReads: [[]])
+    _ = try await withDependencies {
+      $0.musicAppClient.importViaWatchFolder = { await music.importViaWatchFolder($0, $1) }
+      $0.musicAppClient.readAlbumTracks = { await music.readAlbumTracks($0) }
+    } operation: {
+      try await Self.fastImporter.importTracks(plan: plan, watchFolder: Self.watchFolder, existingLibraryTracks: [old])
+    }
+    #expect(await music.droppedFiles().map(\.urls) == [plan.tracks.map(\.verificationFile)])
+  }
+
+  @Test
+  func confirmsACompletePairingBeforeTheDeadline() async throws {
+    var mutable = makeMultiTrackConversionPlan()
+    for index in mutable.tracks.indices {
+      mutable.tracks[index].tags.title = "Intro"
+      mutable.tracks[index].tags.trackNumber = nil
+      mutable.tracks[index].sourceTags = AudioTags(durationSeconds: index == 0 ? 100 : 102)
+    }
+    let plan = mutable
+    let a = ImportedTrackRef(id: "a", title: "Intro", album: plan.albumTitle, durationSeconds: 101.5)
+    let b = ImportedTrackRef(id: "b", title: "Intro", album: plan.albumTitle, durationSeconds: 103.9)
+    let music = MusicAppRecorder(albumReads: [[a, b]])
+    let outcomes = try await withDependencies {
+      $0.musicAppClient.importViaWatchFolder = { await music.importViaWatchFolder($0, $1) }
+      $0.musicAppClient.readAlbumTracks = { await music.readAlbumTracks($0) }
+    } operation: {
+      try await Self.fastImporter.importTracks(plan: plan, watchFolder: Self.watchFolder, existingLibraryTracks: [])
+    }
+    #expect(outcomes.map { $0.libraryRef?.id } == ["a", "b"])
+    #expect(await music.readCount() == 1)
+  }
+
+  @Test
   func identicalSongsImportOnlyTheMissingDurationAndWaitForNewIDs() async throws {
     var plan = makeMultiTrackConversionPlan()
     for index in plan.tracks.indices {

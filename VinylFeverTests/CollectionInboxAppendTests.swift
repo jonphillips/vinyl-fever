@@ -583,7 +583,14 @@ struct CollectionInboxAppendTests {
       await model.stageDroppedFilesForAppend(entry: album, files: [second])
       #expect(model.compilationApplyState == state)
       #expect(model.isCompilationAppendRunning)
+      let folder = try? inbox.stagingDirectory(album.id)
+      let working = folder?.appendingPathComponent("Working", isDirectory: true)
+      let output = folder?.appendingPathComponent("Output", isDirectory: true)
+      #expect(working.map { manager.fileExists(atPath: $0.path) } == true)
+      #expect(output.map { manager.fileExists(atPath: $0.path) } == true)
       await model.resumeInboxAppend(entry: album)
+      #expect(working.map { manager.fileExists(atPath: $0.path) } == true)
+      #expect(output.map { manager.fileExists(atPath: $0.path) } == true)
       releaseContinuation.yield()
       await append.value
     }
@@ -598,6 +605,37 @@ struct CollectionInboxAppendTests {
     } else {
       #expect(model.compilationApplyPlan?.tracks.map(\.sourceFile.url.lastPathComponent) == ["second.m4a"])
     }
+  }
+
+  @Test
+  func olderPreviewCannotReplaceTheSelectedCollectionsPreview() async {
+    let first = Self.album()
+    let second = CompilationAlbum(id: UUID(), name: "Second",
+      identity: AlbumIdentity(album: "Second", albumArtist: "Various Artists"))
+    let firstFolder = URL(filePath: "/Inbox/first", directoryHint: .isDirectory)
+    let secondFolder = URL(filePath: "/Inbox/second", directoryHint: .isDirectory)
+    let (started, start) = AsyncStream.makeStream(of: Void.self)
+    let (release, resume) = AsyncStream.makeStream(of: Void.self)
+    let model = withDependencies {
+      $0.fileSystemClient.scanAudioFolder = { folder in
+        [ScannedAudioFile(id: UUID(), url: folder.appending(path: "Song.m4a"), format: .m4a, sortKey: "Song.m4a")]
+      }
+      $0.audioMetadataClient.read = { request in
+        if request.url.deletingLastPathComponent().lastPathComponent == "first" {
+          start.yield()
+          for await _ in release { break }
+        }
+        return AudioTags(title: "Song", hasAudioStream: true)
+      }
+    } operation: { AppModel() }
+    let slow = Task { await model.buildCompilationAppendPlan(entry: first, sourceFolder: firstFolder) }
+    for await _ in started { break }
+    model.collectionSelectionChanged(to: second)
+    await model.buildCompilationAppendPlan(entry: second, sourceFolder: secondFolder)
+    resume.yield()
+    await slow.value
+    #expect(model.compilationAppendAlbumID == second.id)
+    #expect(model.compilationApplyPlan?.sourceRoot == secondFolder)
   }
 
   // MARK: - Fixtures

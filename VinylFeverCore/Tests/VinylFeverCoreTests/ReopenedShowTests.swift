@@ -59,6 +59,17 @@ struct ReopenedShowTests {
     #expect(SetlistParser().parse(reordered).tags.source == .unknown)
   }
 
+  @Test
+  func clearedLocationAndVenueStayUnknown() {
+    var draft = SetlistParser().parse("ARTIST: Band\nALBUM: 1996-05-21: City - Venue (SBD)\n\nSong\n")
+    #expect(draft.tags.location != .unknown)
+    draft.tags.location = .unknown
+    draft.tags.venue = .unknown
+    let reopened = SetlistParser().parse(SetlistText.render(draft, numbered: true))
+    #expect(reopened.tags.location == .unknown)
+    #expect(reopened.tags.venue == .unknown)
+  }
+
   private func temporaryDirectory() throws -> URL {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

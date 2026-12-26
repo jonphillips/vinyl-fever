@@ -610,11 +610,13 @@ final class AppModel {
           let tags = try await audioMetadataClient.read(
             AudioMetadataRequest(file: file, toolPaths: toolPaths)
           )
+          guard compilationAppendBuildID == buildID else { return }
           currentTagsByFileID[file.id] = tags
           compilationAppendMetadataByFileID[file.id] = .loaded(tags)
         } catch is CancellationError {
           throw CancellationError()
         } catch {
+          guard compilationAppendBuildID == buildID else { return }
           compilationAppendMetadataByFileID[file.id] = .failed(error.localizedDescription)
         }
       }
@@ -627,6 +629,7 @@ final class AppModel {
             .order(by: \.name)
             .fetchAll(db)
         }
+        guard compilationAppendBuildID == buildID else { return }
         for file in files {
           guard let current = currentTagsByFileID[file.id] else { continue }
           var proposals: [CompilationRecipeProposal] = []
@@ -639,6 +642,7 @@ final class AppModel {
             ) else {
               continue
             }
+            guard compilationAppendBuildID == buildID else { return }
             proposals.append(
               CompilationRecipeProposal(recipeID: recipe.id, proposal: proposal)
             )
@@ -682,6 +686,7 @@ final class AppModel {
         recipeDeltasByFileID: recipeDeltasByFileID,
         commentsNote: compilationAppendComments
       )
+      guard compilationAppendBuildID == buildID else { return }
       let tracksByID = Dictionary(uniqueKeysWithValues: plan.tracks.map { ($0.id, $0) })
       var preparedProposalsByFileID: [ScannedAudioFile.ID: [CompilationRecipeProposal]] = [:]
       for (fileID, proposals) in recipeProposalsByFileID {
@@ -698,8 +703,10 @@ final class AppModel {
       compilationApplyPlan = plan
       runLogErrorMessage = nil
     } catch is CancellationError {
+      guard compilationAppendBuildID == buildID else { return }
       compilationApplyPlan = nil
     } catch {
+      guard compilationAppendBuildID == buildID else { return }
       compilationApplyPlan = nil
       compilationApplyState = .failed(error.localizedDescription)
       runLogErrorMessage = error.localizedDescription
@@ -790,6 +797,7 @@ final class AppModel {
   func applyCompilationPlan(_ plan: CompilationApplyPlan) async {
     guard !isCompilationAppendRunning else { return }
     isCompilationAppendRunning = true
+    compilationAppendBuildID = nil
     await performCompilationPlan(plan)
     isCompilationAppendRunning = false
     let next = deferredAppend
@@ -839,6 +847,7 @@ final class AppModel {
 
   func collectionSelectionChanged(to album: CompilationAlbum?) {
     if deferredAppend?.id != album?.id { deferredAppend = nil }
+    compilationAppendBuildID = nil
     guard !isCompilationAppendRunning else { return }
     clearCompilationAppendScratch(
       defaultGrouping: album?.ruleset.groupingTokens.joined(separator: CompilationRuleset.groupingDelimiter) ?? ""
