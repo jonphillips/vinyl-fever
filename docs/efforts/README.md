@@ -8,4 +8,7 @@ This index lists live briefs only. Finished, retired, and parked briefs are in
 
 ## Live
 
-
+- [shows-and-appends.md](shows-and-appends.md) — **Ready** · Reopened shows keep their files and source, and an append
+  isn't disturbed by a drop, an untitled song or two songs with one name.
+- [playlists-right-songs.md](playlists-right-songs.md) — **Ready** · Playlists get their own songs in any alphabet, and a
+  failed read can't erase Playlist Roles.
