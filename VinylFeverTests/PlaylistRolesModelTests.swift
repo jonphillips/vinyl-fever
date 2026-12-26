@@ -52,6 +52,63 @@ struct PlaylistRolesModelTests {
     #expect(saved?.playlists.first(where: { $0.persistentID == "vf" })?.role == .vinylFever)
   }
 
+  /// Bug hunt: the saved labels couldn't be read (iCloud offline, say). Saving one edit
+  /// must not replace the whole file with just that edit.
+  @Test("Save after a failed read keeps the labels already on disk")
+  func saveAfterFailedReadKeepsExistingLabels() async {
+    let snapshot = LibrarySnapshot(generatedAt: .now, tracks: [], playlists: [
+      LibraryPlaylist(persistentID: "a", name: "Road Trip", kind: .user, members: []),
+      LibraryPlaylist(persistentID: "b", name: "Dinner", kind: .user, members: []),
+    ])
+    let memory = RolesStoreMemory()
+    await memory.write(PlaylistRoles(updatedAt: .now, playlists: [
+      PlaylistRoleEntry(persistentID: "a", name: "Road Trip", role: .curated),
+    ]))
+    let model = withDependencies {
+      $0.librarySnapshotStore.read = { snapshot }
+      $0.playlistRolesStore.read = { throw CocoaError(.fileReadUnknown) }
+      $0.playlistRolesStore.write = { await memory.write($0) }
+    } operation: { PlaylistRolesModel() }
+    await model.load()
+    #expect(model.errorMessage != nil)
+    model.selections["b"] = .situational
+    await model.save()
+    let saved = await memory.value
+    #expect(saved?.playlists.contains { $0.persistentID == "a" && $0.role == .curated } == true)
+  }
+
+
+  @Test
+  func savingWaitsForTheRolesRead() async {
+    let snapshot = LibrarySnapshot(generatedAt: .now, tracks: [], playlists: [
+      LibraryPlaylist(persistentID: "a", name: "Road Trip", kind: .user, members: []),
+    ])
+    let (started, signal) = AsyncStream.makeStream(of: Void.self)
+    let (release, resume) = AsyncStream.makeStream(of: Void.self)
+    let memory = RolesStoreMemory()
+    let model = withDependencies {
+      $0.librarySnapshotStore.read = { snapshot }
+      $0.playlistRolesStore.read = {
+        signal.yield()
+        for await _ in release { break }
+        return nil
+      }
+      $0.playlistRolesStore.write = { await memory.write($0) }
+    } operation: { PlaylistRolesModel() }
+    let loading = Task { await model.load() }
+    for await _ in started { break }
+    #expect(!model.isLoaded)
+    #expect(model.rows.isEmpty)
+    await model.save()
+    #expect(await memory.value == nil)
+    resume.yield()
+    await loading.value
+    #expect(model.isLoaded)
+    model.selections["a"] = .curated
+    await model.save()
+    #expect(await memory.value?.playlists.first?.role == .curated)
+  }
+
   @Test("unmatched roles remain visible and survive saving")
   func preservesMissingRole() async {
     let snapshot = LibrarySnapshot(generatedAt: .now, tracks: [], playlists: [

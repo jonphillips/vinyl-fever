@@ -110,11 +110,18 @@ public enum ListeningTextNormalizer {
     text(raw)
   }
 
+  /// Compare normalized values, retaining symbol-only distinctions when both keys are empty.
+  public static func equal(_ lhs: String, _ rhs: String, normalizedLeft: String, normalizedRight: String) -> Bool {
+    guard normalizedLeft.isEmpty && normalizedRight.isEmpty else { return normalizedLeft == normalizedRight }
+    return lhs.trimmingCharacters(in: .whitespacesAndNewlines)
+      .caseInsensitiveCompare(rhs.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame
+  }
+
   public static func text(_ raw: String) -> String {
     let folded = raw.folding(
       options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
       .replacingOccurrences(of: "&", with: " and ")
-      .replacingOccurrences(of: #"[^a-z0-9]+"#, with: " ", options: .regularExpression)
+      .replacingOccurrences(of: #"(?:[^\p{L}\p{M}\p{Nd}]|[ʰ-˿])+"#, with: " ", options: .regularExpression)
     return folded.split(whereSeparator: \.isWhitespace).joined(separator: " ")
   }
 }

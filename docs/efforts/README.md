@@ -8,5 +8,3 @@ This index lists live briefs only. Finished, retired, and parked briefs are in
 
 ## Live
 
-- [playlists-right-songs.md](playlists-right-songs.md) — **Ready** · Playlists get their own songs in any alphabet, and a
-  failed read can't erase Playlist Roles.

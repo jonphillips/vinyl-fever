@@ -6,11 +6,28 @@ import VinylFeverCore
 @MainActor
 @Observable
 final class PlaylistRolesModel {
-  var snapshot: LibrarySnapshot?
-  var savedRoles: PlaylistRoles?
+  enum LoadState {
+    case loading
+    case loaded(LibrarySnapshot, PlaylistRoles?)
+    case failed(String)
+  }
+  private(set) var loadState: LoadState = .loading
+  var snapshot: LibrarySnapshot? {
+    guard case let .loaded(snapshot, _) = loadState else { return nil }
+    return snapshot
+  }
+  var savedRoles: PlaylistRoles? {
+    guard case let .loaded(_, roles) = loadState else { return nil }
+    return roles
+  }
+  var isLoaded: Bool { snapshot != nil }
   var selections: [String: PlaylistRole] = [:]
   var filter: String
-  var errorMessage: String?
+  private var saveError: String?
+  var errorMessage: String? {
+    if case let .failed(message) = loadState { return message }
+    return saveError
+  }
   var isSaving = false
   @ObservationIgnored @Dependency(\.librarySnapshotStore) private var snapshotStore
   @ObservationIgnored @Dependency(\.playlistRolesStore) private var rolesStore
@@ -28,15 +45,21 @@ final class PlaylistRolesModel {
   var rows: [LibraryPlaylist] { snapshot?.playlists ?? [] }
 
   func load() async {
+    loadState = .loading
+    selections = [:]
+    saveError = nil
     do {
-      snapshot = try await snapshotStore.read()
-      savedRoles = try await rolesStore.read()
-      guard let snapshot else { return }
-      let resolved = savedRoles.map { PlaylistRoleMatcher.resolve(snapshot: snapshot, roles: $0) } ?? []
+      guard let snapshot = try await snapshotStore.read() else {
+        loadState = .failed("Refresh the library snapshot before editing playlist roles.")
+        return
+      }
+      let roles = try await rolesStore.read()
+      let resolved = roles.map { PlaylistRoleMatcher.resolve(snapshot: snapshot, roles: $0) } ?? []
       selections = Dictionary(resolved.compactMap { item in
         item.role.map { (item.playlist.persistentID, $0) }
       }, uniquingKeysWith: { first, _ in first })
-    } catch { errorMessage = error.localizedDescription }
+      loadState = .loaded(snapshot, roles)
+    } catch { loadState = .failed(error.localizedDescription) }
   }
 
   func useSuggestions() {
@@ -50,8 +73,9 @@ final class PlaylistRolesModel {
   }
 
   func removeMissing(_ entry: PlaylistRoleEntry) {
-    guard let savedRoles else { return }
-    self.savedRoles = PlaylistRoles(updatedAt: savedRoles.updatedAt, playlists: savedRoles.playlists.filter { $0.persistentID != entry.persistentID })
+    guard let snapshot, let savedRoles else { return }
+    loadState = .loaded(snapshot, PlaylistRoles(updatedAt: savedRoles.updatedAt,
+      playlists: savedRoles.playlists.filter { $0.persistentID != entry.persistentID }))
   }
 
   func save() async {
@@ -65,8 +89,11 @@ final class PlaylistRolesModel {
     let adoptedNames = Set(current.map(\.name))
     let stillPending = pendingEntries.filter { !adoptedNames.contains($0.name) }
     let roles = PlaylistRoles(updatedAt: .now, playlists: current + unresolvedExisting + stillPending)
-    do { try await rolesStore.write(roles); savedRoles = roles; errorMessage = nil }
-    catch { errorMessage = error.localizedDescription }
+    do {
+      try await rolesStore.write(roles)
+      loadState = .loaded(snapshot, roles)
+      saveError = nil
+    } catch { saveError = error.localizedDescription }
   }
 }
 
@@ -152,8 +179,8 @@ struct PlaylistRolesView: View {
       .navigationTitle("Playlist Roles")
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-        ToolbarItem(placement: .primaryAction) { Button("Save") { Task { await model.save(); if model.errorMessage == nil { dismiss() } } }.disabled(model.isSaving) }
-        ToolbarItem(placement: .automatic) { Button("Use Suggestions") { model.useSuggestions() } }
+        ToolbarItem(placement: .primaryAction) { Button("Save") { Task { await model.save(); if model.errorMessage == nil { dismiss() } } }.disabled(!model.isLoaded || model.isSaving) }
+        ToolbarItem(placement: .automatic) { Button("Use Suggestions") { model.useSuggestions() }.disabled(!model.isLoaded || model.isSaving) }
       }
       .task { await model.load() }
     }

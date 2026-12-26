@@ -1,4 +1,7 @@
+import LLMHandoffKit
+import Dependencies
 import Foundation
+import VinylFeverAppleMusic
 import MCPServerKit
 import Testing
 import VinylFeverCore
@@ -1111,6 +1114,61 @@ struct LibraryMCPServerTests {
     #expect(second["generatedAt"] as? String == first["generatedAt"] as? String)
   }
 
+  @Test
+  func twoPlaylistsStagedInTheSameSecondKeepTheirOwnKeys() async throws {
+    let root = temporaryDirectory()
+    let inbox = root.appending(path: "PlaylistInbox", directoryHint: .isDirectory)
+    let taste = root.appending(path: "Taste", directoryHint: .isDirectory)
+    let now = Date(timeIntervalSince1970: 1_800_000_000.9996)
+    let (_, snapshotURL) = try makeServer(snapshot: s0Fixture())
+    let server = LibraryMCPServer.make(snapshotURL: snapshotURL, inboxRoot: inbox,
+      listeningRootURL: root.appending(path: "Listening"), tasteRootURL: taste, hostName: { "Test Mac" }, now: { now })
+    for (index, name) in ["First Mix", "Second Mix"].enumerated() {
+      let arguments = #"{"name":"\#(name)","description":"Fixture.","tracks":[{"artist":"Artist","title":"Song","year":2024}]}"#
+      let result = try #require(await resultJSON(server, id: index + 1, name: "stage_playlist", arguments: arguments) as? [String: Any])
+      #expect(result["ledgerRecorded"] as? Bool == true)
+    }
+    let items = try HandoffInbox(root: inbox, fileExtension: "vfplaylist").list()
+    let folder = taste.appending(path: "recommendations")
+    let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+    let batches = RecommendationLedgerCodec.readFiles(try files.map { try Data(contentsOf: $0) }).batches
+    #expect(items.count == 2)
+    #expect(Set(items.map { Int($0.stagedAt.timeIntervalSince1970) }).count == 2)
+    #expect(Set(batches.map { Int($0.recordedAt.timeIntervalSince1970) }) == Set(items.map { Int($0.stagedAt.timeIntervalSince1970) }))
+    let summaries = try PlaylistInboxClient.live(root: inbox, hostName: { "Test Mac" }).list()
+    for summary in summaries {
+      let batch = try #require(batches.first { $0.playlist == summary.name })
+      let host = try #require(summary.batchHost)
+      let date = try #require(summary.recordedAt)
+      #expect(PlaylistCreationsCodec.batchKey(host: host, recordedAt: date)
+        == PlaylistCreationsCodec.batchKey(host: batch.host, recordedAt: batch.recordedAt))
+    }
+    let events = LockIsolated<[PlaylistCreationEvent]>([])
+    await withDependencies {
+      $0.date.now = now
+      $0.playlistInboxClient = .live(root: inbox, hostName: { "Test Mac" })
+      $0.stagedPlaylistRouteClient.read = { _, _ in nil }
+      $0.librarySnapshotStore.readAliases = { [:] }
+      $0.catalogMatchResolver.resolve = { request, _ in
+        request.tracks.map { track in
+          ResolvedPlaylistRow(request: track, status: .matched(
+            CatalogSongCandidate(id: track.title, title: track.title, artistName: track.artist), score: 1))
+        }
+      }
+      $0.appleMusicCatalogClient.authorizationStatus = { .authorized }
+      $0.appleMusicCatalogClient.subscriptionStatus = { .init(canPlayCatalogContent: true, hasCloudLibraryEnabled: true) }
+      $0.appleMusicCatalogClient.libraryPlaylistNames = { [] }
+      $0.appleMusicCatalogClient.createLibraryPlaylist = { name, _, songs in
+        CreatedPlaylistRef(id: name, name: name, trackCount: songs.count)
+      }
+      $0.playlistCreationClient.read = { .init(events: events.value, skippedLines: 0, filesRead: 1) }
+      $0.playlistCreationClient.append = { event in events.withValue { $0.append(event) } }
+    } operation: {
+      await StagedPlaylistAutoCreator().processInbox()
+    }
+    #expect(Set(events.value.filter { $0.kind == .created }.map(\.playlist)) == ["First Mix", "Second Mix"])
+  }
+
   @Test("staging reports dropped rows, writes the valid contract, and rejects empty requests")
   func stagePlaylist() async throws {
     let root = temporaryDirectory()
@@ -1244,6 +1302,8 @@ struct LibraryMCPServerTests {
     #expect(!String(describing: context).contains(root.path))
 
     let args = #"{"picks":[{"artist":"Apple Artist","title":"Apple Song"}],"notes":[{"artist":"Apple Artist","title":"Apple Song","note":"A crisp bass line anchors the chorus."}],"extras":[{"artist":"Pool Artist","title":"Pool Song","year":2026,"why":"The bright harmony answers the week’s opener.","like":[{"artist":"Missing Artist","title":"Missing Song","from":"Unavailable List"}]}]}"#
+    _ = try #require(await resultJSON(server, id: 100, name: "stage_playlist",
+      arguments: #"{"name":"Other Mix","description":"Fixture.","tracks":[{"artist":"Other","title":"Song","year":2024}]}"#) as? [String: Any])
     let first = try #require(await resultJSON(server, id: 102, name: "stage_new_music_weekly", arguments: args) as? [String: Any])
     #expect(first["recorded"] as? Bool == true)
     #expect(first["trackCount"] as? Int == 3)
@@ -1267,17 +1327,59 @@ struct LibraryMCPServerTests {
     #expect(batch.tracks[2].why == "The bright harmony answers the week’s opener.")
     #expect(batch.tracks[2].like?.first?.found == "none")
     let inboxFiles = try FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil)
-    #expect(inboxFiles.count == 1)
-    let staged = try PlaylistContract.decode(String(decoding: try Data(contentsOf: try #require(inboxFiles.first)), as: UTF8.self))
+    #expect(inboxFiles.count == 2)
+    let handoffs = try HandoffInbox(root: inbox, fileExtension: "vfplaylist").list()
+    let weeklyHandoff = try #require(handoffs.first { $0.slug.hasPrefix("new-music-weekly") })
+    #expect(Set(handoffs.map { Int($0.stagedAt.timeIntervalSince1970) }).count == 2)
+    #expect(Int(batch.recordedAt.timeIntervalSince1970) == Int(weeklyHandoff.stagedAt.timeIntervalSince1970))
+    let staged = try PlaylistContract.decode(String(decoding: try Data(contentsOf: weeklyHandoff.url), as: UTF8.self))
     #expect(staged.request.name == "New Music Weekly — 2026-11-27")
     #expect(staged.request.tracks.map(\.title) == ["Apple Song", "Another Song", "Pool Song"])
     let second = try #require(await resultJSON(server, id: 103, name: "stage_new_music_weekly", arguments: args) as? [String: Any])
     #expect(second["recorded"] as? Bool == false)
-    #expect(try FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil).count == 1)
-    #expect(RecommendationLedgerCodec.readFiles(try batchFiles.map { try Data(contentsOf: $0) }).batches.count == 2)
+    #expect(try FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil).count == 2)
+    #expect(RecommendationLedgerCodec.readFiles(try batchFiles.map { try Data(contentsOf: $0) }).batches.count == 3)
     let refreshed = try #require(await resultJSON(server, id: 104, name: "new_music_weekly_context", arguments: "{}") as? [String: Any])
     #expect(refreshed["alreadyStaged"] as? Bool == true)
     #expect((refreshed["catchupPool"] as? [[String: Any]])?.isEmpty == true)
+  }
+
+  @Test
+  func weeklyRetryKeepsTheOriginalHandoffKeyAfterLedgerFailure() async throws {
+    let root = temporaryDirectory()
+    let taste = root.appending(path: "Taste")
+    let exposure = taste.appending(path: "exposure")
+    try FileManager.default.createDirectory(at: exposure, withIntermediateDirectories: true)
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let week = NewMusicWeek(lastModifiedDate: now, fetchedAt: now, host: "Mac", tracks: [
+      NewMusicTrack(catalogID: "one", title: "Week Song", artist: "Artist", releaseDate: "2026-01-01"),
+    ])
+    try NewMusicExposureCodec.encode(week).write(to: exposure.appending(path: "week.jsonl"))
+    let blocked = taste.appending(path: "recommendations")
+    try Data("blocked".utf8).write(to: blocked)
+    let inbox = root.appending(path: "Inbox")
+    let (server, _) = try makeServer(snapshot: s0Fixture(), inbox: inbox, tasteRootURL: taste, now: { now })
+    let args = #"{"picks":[{"artist":"Artist","title":"Week Song"}],"extras":[{"artist":"Extra","title":"Other Song","year":2026,"why":"A bright chorus."}]}"#
+    let failed = try #require(await call(server, id: 1, name: "stage_new_music_weekly", arguments: args))
+    #expect(failed.contains(#""isError":true"#))
+    // The ledger says whether the week was already recorded, so an unreadable one stages nothing.
+    #expect(try HandoffInbox(root: inbox, fileExtension: "vfplaylist").list().isEmpty)
+
+    // Readable but not writable: the playlist is staged, then its batch can't be saved.
+    try FileManager.default.removeItem(at: blocked)
+    try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: true,
+      attributes: [.posixPermissions: 0o555])
+    let unsaved = try #require(await call(server, id: 3, name: "stage_new_music_weekly", arguments: args))
+    #expect(unsaved.contains(#""isError":true"#))
+    let handoff = try #require(HandoffInbox(root: inbox, fileExtension: "vfplaylist").list().first)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: blocked.path)
+    let retried = try #require(await resultJSON(server, id: 2, name: "stage_new_music_weekly", arguments: args) as? [String: Any])
+    #expect(retried["ledgerRecorded"] as? Bool == true)
+    let files = try FileManager.default.contentsOfDirectory(at: blocked, includingPropertiesForKeys: nil)
+    let batch = try #require(RecommendationLedgerCodec.readFiles(try files.map { try Data(contentsOf: $0) }).batches.first)
+    #expect(PlaylistCreationsCodec.batchKey(host: batch.host, recordedAt: batch.recordedAt)
+      == PlaylistCreationsCodec.batchKey(host: batch.host, recordedAt: handoff.stagedAt))
+    #expect(try HandoffInbox(root: inbox, fileExtension: "vfplaylist").list().count == 1)
   }
 
   @Test("New Music Weekly counts prose while retaining complete source links")

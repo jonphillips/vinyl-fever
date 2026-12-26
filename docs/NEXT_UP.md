@@ -1,6 +1,5 @@
-# Next Up — A playlist gets its own songs, and its roles survive
+# Next Up — nothing dispatched
 
-**Slices:** effort `playlists-right-songs`
-**Briefs:** [docs/efforts/playlists-right-songs.md](efforts/playlists-right-songs.md)
-**Done when:** per the brief
+Nothing dispatched.
+
 **Owed:** see [device-passes.md](device-passes.md)

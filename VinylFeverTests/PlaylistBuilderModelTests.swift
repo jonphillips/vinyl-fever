@@ -87,6 +87,197 @@ struct PlaylistBuilderModelTests {
     #expect(dismissCreationLog.events.first?.musicID == nil)
   }
 
+  /// Bug hunt: Jon opens one staged playlist, then another while the first is still matching.
+  @Test("a slow first staged playlist never supplies the songs of the one opened after it")
+  func openingASecondStagedPlaylistWhileTheFirstResolves() async throws {
+    let first = handoff("first"), second = handoff("second")
+    let summaries = [
+      StagedPlaylistSummary(handoff: first, name: "First Mix", trackCount: 1, batchHost: "h", recordedAt: first.stagedAt),
+      StagedPlaylistSummary(handoff: second, name: "Second Mix", trackCount: 1, batchHost: "h", recordedAt: second.stagedAt),
+    ]
+    let stub = InboxStub(summaries: summaries, contents: [
+      first.url: "VF-PLAYLIST: v1\n{\"name\":\"First Mix\",\"tracks\":[{\"artist\":\"Band One\",\"title\":\"Song One\"}]}",
+      second.url: "VF-PLAYLIST: v1\n{\"name\":\"Second Mix\",\"tracks\":[{\"artist\":\"Band Two\",\"title\":\"Song Two\"}]}",
+    ])
+    let (matching, matchingContinuation) = AsyncStream.makeStream(of: Void.self)
+    let (release, releaseContinuation) = AsyncStream.makeStream(of: Void.self)
+    let created = HuntBox<[String: [String]]>([:])
+    let model = withDependencies {
+      $0.date.now = Date(timeIntervalSince1970: 10)
+      $0.playlistInboxClient = stub.client
+      $0.playlistCreationClient = PlaylistCreationLogStub().client
+      $0.playlistRolesStore.read = { nil }
+      $0.playlistRolesStore.write = { _ in }
+      $0.catalogMatchResolver.resolve = { request, _ in
+        if request.name == "First Mix" {
+          matchingContinuation.yield()
+          for await _ in release { break }
+        }
+        return request.tracks.map { track in
+          ResolvedPlaylistRow(request: track, status: .matched(
+            CatalogSongCandidate(id: track.title, title: track.title, artistName: track.artist), score: 1))
+        }
+      }
+      $0.appleMusicCatalogClient = authorizedClient(create: { name, _, songs in
+        created.withValue { $0[name] = songs.map(\.id) }
+        return CreatedPlaylistRef(id: "p", name: name, trackCount: songs.count)
+      })
+    } operation: { PlaylistBuilderModel() }
+    model.refreshInbox()
+
+    let slow = Task { await model.openStagedPlaylist(summaries[0]) }
+    for await _ in matching { break }
+    await model.openStagedPlaylist(summaries[1])
+    releaseContinuation.yield()
+    await slow.value
+    await model.createPlaylist()
+
+    #expect(created.value == ["Second Mix": ["Song Two"]])
+  }
+
+
+  @Test
+  func createIsRefusedWhileAnUploadIsStillSearching() async {
+    let (started, signal) = AsyncStream.makeStream(of: Void.self)
+    let (release, resume) = AsyncStream.makeStream(of: Void.self)
+    let created = HuntBox(0)
+    let model = withDependencies {
+      $0.appleMusicCatalogClient = authorizedClient(libraryAlbums: { _ in
+        signal.yield()
+        for await _ in release { break }
+        return []
+      }, create: { name, _, songs in
+        created.withValue { $0 += 1 }
+        return CreatedPlaylistRef(id: "p", name: name, trackCount: songs.count)
+      })
+      $0.catalogMatchResolver.resolve = { request, _ in
+        request.tracks.map { ResolvedPlaylistRow(request: $0, status: .matched(
+          CatalogSongCandidate(id: $0.title, title: $0.title, artistName: $0.artist), score: 1)) }
+      }
+    } operation: { PlaylistBuilderModel() }
+    model.librarySnapshot = LibrarySnapshot(generatedAt: .now, tracks: [
+      LibraryTrack(persistentID: "upload", name: "Live", artist: "Artist", album: "Hall", availability: .uploaded),
+    ])
+    await model.waitForLibraryIndex()
+    model.pastedText = "VF-PLAYLIST: v1\n" + #"{"name":"Mix","tracks":[{"artist":"Band","title":"Song"},{"artist":"Artist","title":"Live","album":"Hall"}]}"#
+    let search = Task { await model.resolve() }
+    for await _ in started { break }
+    #expect(model.matchedCount > 0)
+    #expect(!model.canCreate)
+    await model.createPlaylist()
+    #expect(created.value == 0)
+    resume.yield()
+    await search.value
+  }
+
+  @Test
+  func unreadableStagedPlaylistCannotReusePreviousText() async {
+    let first = handoff("first"), missing = handoff("missing")
+    let summaries = [
+      StagedPlaylistSummary(handoff: first, name: "First", trackCount: 1),
+      StagedPlaylistSummary(handoff: missing, name: "Missing", trackCount: 1),
+    ]
+    let stub = InboxStub(summaries: summaries, contents: [first.url: validPaste])
+    let model = withDependencies {
+      $0.playlistInboxClient = stub.client
+      $0.appleMusicCatalogClient = authorizedClient()
+      $0.catalogMatchResolver.resolve = { request, _ in
+        request.tracks.map { ResolvedPlaylistRow(request: $0, status: .matched(
+          CatalogSongCandidate(id: "song", title: $0.title, artistName: $0.artist), score: 1)) }
+      }
+    } operation: { PlaylistBuilderModel() }
+    await model.openStagedPlaylist(summaries[0])
+    #expect(model.canCreate)
+    await model.openStagedPlaylist(summaries[1])
+    #expect(model.pastedText.isEmpty)
+    #expect(model.operationError != nil)
+    #expect(!model.canCreate)
+  }
+
+  @Test
+  func startOverDuringSearchLeavesBuilderEmpty() async {
+    let (started, signal) = AsyncStream.makeStream(of: Void.self)
+    let (release, resume) = AsyncStream.makeStream(of: Void.self)
+    let model = withDependencies {
+      $0.appleMusicCatalogClient = authorizedClient()
+      $0.catalogMatchResolver.resolve = { request, _ in
+        signal.yield()
+        for await _ in release { break }
+        return request.tracks.map { ResolvedPlaylistRow(request: $0, status: .notFound(error: nil)) }
+      }
+    } operation: { PlaylistBuilderModel() }
+    model.pastedText = validPaste
+    let search = Task { await model.resolve() }
+    for await _ in started { break }
+    #expect(!model.canCreate)
+    model.startOver()
+    resume.yield()
+    await search.value
+    #expect(model.rows.isEmpty)
+    #expect(!model.isResolving)
+    #expect(!model.canCreate)
+  }
+
+  @Test
+  func aRetryLeftRunningNeverSearchesTheNextPlaylist() async {
+    let (started, signal) = AsyncStream.makeStream(of: Void.self)
+    let (release, resume) = AsyncStream.makeStream(of: Void.self)
+    let searches = HuntBox<[String]>([])
+    let model = withDependencies {
+      $0.continuousClock = ImmediateClock()
+      $0.appleMusicCatalogClient = authorizedClient(search: { term, _ in
+        searches.withValue { $0.append(term) }
+        signal.yield()
+        for await _ in release { break }
+        return []
+      })
+      $0.catalogMatchResolver.resolve = { request, _ in
+        request.tracks.map { track in
+          ResolvedPlaylistRow(request: track, status: request.name == "First"
+            ? .notFound(error: "busy")
+            : .matched(CatalogSongCandidate(id: track.title, title: track.title, artistName: track.artist), score: 1))
+        }
+      }
+    } operation: { PlaylistBuilderModel() }
+    model.pastedText = "VF-PLAYLIST: v1\n" + #"{"name":"First","tracks":[{"artist":"Band","title":"One"},{"artist":"Band","title":"Two"}]}"#
+    await model.resolve()
+    #expect(model.failedSearchCount == 2)
+    let retry = Task { await model.retryFailedSearches() }
+    for await _ in started { break }
+    model.startOver()
+    model.pastedText = "VF-PLAYLIST: v1\n" + #"{"name":"Second","tracks":[{"artist":"Band","title":"Three"},{"artist":"Band","title":"Four"}]}"#
+    await model.resolve()
+    #expect(!model.isRetryingSearches)
+    #expect(model.canCreate)
+    resume.finish()
+    await retry.value
+    #expect(searches.value == ["Band One"])
+    #expect(model.matchedCount == 2)
+  }
+
+  @Test
+  func openingAnInvalidStagedPlaylistClearsPreviousRows() async {
+    let item = handoff("invalid")
+    let summary = StagedPlaylistSummary(handoff: item, name: "Invalid", trackCount: 1,
+      batchHost: "host", recordedAt: item.stagedAt)
+    let stub = InboxStub(summaries: [summary], contents: [item.url: "invalid"])
+    let model = withDependencies {
+      $0.playlistInboxClient = stub.client
+      $0.appleMusicCatalogClient = authorizedClient()
+      $0.catalogMatchResolver.resolve = { request, _ in
+        request.tracks.map { ResolvedPlaylistRow(request: $0, status: .matched(
+          CatalogSongCandidate(id: "song", title: $0.title, artistName: $0.artist), score: 1)) }
+      }
+    } operation: { PlaylistBuilderModel() }
+    model.pastedText = validPaste
+    await model.resolve()
+    #expect(model.canCreate)
+    await model.openStagedPlaylist(summary)
+    #expect(model.rows.isEmpty)
+    #expect(!model.canCreate)
+    #expect(model.decodeError != nil)
+  }
+
   @Test("a batch created on another device is filed and announced")
   func filesAndAnnouncesRemoteCreation() {
     let item = handoff("phone-created")
@@ -1262,7 +1453,8 @@ struct PlaylistBuilderModelTests {
     #expect(didLoad)
     let firstRead = await waitUntil { await counter.count >= 1 }
     #expect(firstRead)
-    let firstRetryArmed = await waitUntil { armCounter.count >= 1 }
+    // The hourly loop arms the clock once too.
+    let firstRetryArmed = await waitUntil { armCounter.count >= 2 }
     #expect(firstRetryArmed)
 
     await clock.advance(by: .seconds(240))
@@ -1270,7 +1462,7 @@ struct PlaylistBuilderModelTests {
     requests.continuation.yield(())
     let secondRead = await waitUntil { await counter.count >= 2 }
     #expect(secondRead)
-    let replacementRetryArmed = await waitUntil { armCounter.count >= 2 }
+    let replacementRetryArmed = await waitUntil { armCounter.count >= 3 }
     #expect(replacementRetryArmed)
 
     await clock.advance(by: .seconds(60))
@@ -2015,4 +2207,12 @@ private actor AsyncTestGate {
     releaseContinuation?.resume()
     releaseContinuation = nil
   }
+}
+
+private final class HuntBox<Value: Sendable>: @unchecked Sendable {
+  private let lock = NSLock()
+  private var stored: Value
+  init(_ value: Value) { stored = value }
+  var value: Value { lock.withLock { stored } }
+  func withValue(_ change: (inout Value) -> Void) { lock.withLock { change(&stored) } }
 }
