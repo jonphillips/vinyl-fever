@@ -735,7 +735,8 @@ private actor LibraryMCPContext {
     let host = hostName()
     let batches = (try? recommendationLedger().batches) ?? []
     let batchSeconds = Set(batches.filter { $0.host == host }.map { Int($0.recordedAt.timeIntervalSince1970) })
-    var result = date
+    // Serialize an exact second so filename and ledger formatters cannot round into a neighbor.
+    var result = Date(timeIntervalSince1970: date.timeIntervalSince1970.rounded(.down))
     while inboxSeconds.contains(Int(result.timeIntervalSince1970)) || batchSeconds.contains(Int(result.timeIntervalSince1970)) {
       result.addTimeInterval(1)
     }
@@ -793,7 +794,7 @@ private actor LibraryMCPContext {
     try RecommendationLedgerCodec.append(batch, host: hostName(), folder: folder)
     cachedRecommendationLedger = nil; cachedRecommendationFiles = [:]; cachedRecommendationEvidence = nil
     invalidateLatestRecommendationOutcomes()
-    return MCPRecordPicks(recorded: true, recordedAt: recordedAt, songCount: songs.count)
+    return MCPRecordPicks(recorded: true, recordedAt: batch.recordedAt, songCount: songs.count)
   }
 
   func newMusicWeeklyContext(now: Date) throws -> MCPNewMusicWeeklyContext {
@@ -872,7 +873,8 @@ private actor LibraryMCPContext {
     guard recordedAt.timeIntervalSince(week.fetchedAt) <= 6 * 86_400 else {
       throw ArgumentError.invalidShape("the latest saved New Music week is more than six days old")
     }
-    let ledger = try recommendationLedger()
+    let ledgerResult = Result { try recommendationLedger() }
+    let ledger = (try? ledgerResult.get()) ?? RecommendationLedgerReadResult(batches: [], skippedLines: 0)
     if let previous = ledger.batches.first(where: { $0.kind == "new-music-weekly" && $0.batchDate == week.lastModifiedDate }) {
       return MCPStageNewMusicWeekly(recorded: false, playlist: previous.playlist ?? "New Music Weekly",
         trackCount: previous.tracks.count, ledgerRecorded: true, ledgerReason: nil, missingYear: [],
@@ -931,9 +933,21 @@ private actor LibraryMCPContext {
       tracks: allTracks.map { ContractTrack(artist: $0.artist, title: $0.title, album: $0.album, year: $0.year) }))
     let contract = "VF-PLAYLIST: v1\n" + String(decoding: contractJSON, as: UTF8.self)
     _ = try PlaylistContract.decode(contract)
-    let recordingTime = try availableRecordingTime(recordedAt)
-    if try !weeklyNameAlreadyExists(names) {
-      _ = try inbox.stage(contract, slug: names, now: recordingTime)
+    let existingHandoff = try inbox.list().first { handoff in
+      guard let text = try? inbox.read(handoff), let decoded = try? PlaylistContract.decode(text) else { return false }
+      return decoded.request.name == names
+    }
+    let recordingTime: Date
+    if let existingHandoff {
+      guard try inbox.read(existingHandoff) == contract else {
+        throw ArgumentError.invalidShape("A different weekly playlist is already staged for this week")
+      }
+      recordingTime = existingHandoff.stagedAt
+    } else {
+      recordingTime = try availableRecordingTime(recordedAt)
+      if try !weeklyNameAlreadyExists(names) {
+        _ = try inbox.stage(contract, slug: names, now: recordingTime)
+      }
     }
     let noteKeys = Set((try? tasteNotesBySong(identity: identity).keys) ?? Dictionary<String, [TasteNote]>().keys)
     let familiar = RecommendationFamiliarityIndex(snapshot: snapshot, index: try self.index().0,
@@ -995,6 +1009,7 @@ private actor LibraryMCPContext {
     let batch = RecommendationBatch(kind: "new-music-weekly", recordedAt: recordingTime, host: hostName(),
       playlist: names, tracks: records, description: description, batchDate: week.lastModifiedDate)
     let folder = tasteRootURL.appending(path: "recommendations", directoryHint: .isDirectory)
+    _ = try ledgerResult.get()
     try RecommendationLedgerCodec.append(batch, host: hostName(), folder: folder)
     cachedRecommendationLedger = nil; cachedRecommendationFiles = [:]; cachedRecommendationEvidence = nil
     invalidateLatestRecommendationOutcomes()

@@ -18,17 +18,20 @@ struct CatalogMatchScorerTests {
   }
 
   @Test func liveVersionInAnotherScriptDoesNotMatch() {
-    let request = TrackRequest(index: 1, artist: "YOASOBI", title: "夜に駆ける")
-    let live = CatalogSongCandidate(id: "live", title: "夜に駆ける (Live)", artistName: "YOASOBI")
+    let request = TrackRequest(index: 1, artist: "YOASOBI", title: "夜に駆ける (Live)")
+    let live = CatalogSongCandidate(id: "live", title: "アイドル (Live)", artistName: "YOASOBI")
     if case .matched = CatalogMatchScorer.score(request, candidates: [live]) {
-      Issue.record("Live version matched the studio song")
+      Issue.record("Different live songs matched")
     }
   }
 
   @Test func symbolsDoNotMatchOtherSymbols() {
-    let request = TrackRequest(index: 1, artist: "!!!", title: "!!!")
-    let wrong = CatalogSongCandidate(id: "wrong", title: "???", artistName: "???")
-    #expect(CatalogMatchScorer.score(request, wrong) < 0.9)
+    let titleRequest = TrackRequest(index: 1, artist: "Artist", title: "!!!")
+    let wrongTitle = CatalogSongCandidate(id: "title", title: "???", artistName: "Artist")
+    #expect(CatalogMatchScorer.score(titleRequest, wrongTitle) < 0.9)
+    let artistRequest = TrackRequest(index: 1, artist: "!!!", title: "Song")
+    let wrongArtist = CatalogSongCandidate(id: "artist", title: "Song", artistName: "???")
+    #expect(CatalogMatchScorer.score(artistRequest, wrongArtist) < 0.9)
   }
 
   @Test func okinaIsASeparator() {

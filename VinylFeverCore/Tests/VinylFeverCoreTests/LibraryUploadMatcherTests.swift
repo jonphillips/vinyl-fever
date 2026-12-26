@@ -6,6 +6,15 @@ import VinylFeverListening
 struct LibraryUploadMatcherTests {
   private let request = TrackRequest(index: 1, artist: "The Records", title: "Night Drive", album: "Live at the Hall")
 
+  @Test
+  func symbolOnlyArtistMatchesItself() async {
+    let request = TrackRequest(index: 1, artist: "!!!", title: "Song")
+    let upload = LibrarySongCandidate(id: "upload", title: "Song", artist: "!!!", album: "Album", hasCatalogID: false)
+    let result = await LibraryUploadMatcher.match(request, searchAlbums: { _ in [] },
+      albumTracks: { _ in [] }, searchSongs: { _, _ in [upload] })
+    #expect(result == .matched(upload.candidate))
+  }
+
   @Test("an exact upload on the hinted album uses the album route")
   func albumRouteHit() async {
     let result = await LibraryUploadMatcher.match(

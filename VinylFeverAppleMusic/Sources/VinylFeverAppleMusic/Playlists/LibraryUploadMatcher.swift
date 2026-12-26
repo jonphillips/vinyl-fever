@@ -81,10 +81,14 @@ public enum LibraryUploadMatcher {
         ListeningTextNormalizer.equal(value.album, $0,
           normalizedLeft: ListeningTextNormalizer.album(value.album), normalizedRight: ListeningTextNormalizer.album($0))
       } ?? true
+      let artistMatches = identity.matches(request: request.artist, track: value.artist)
+        || (ListeningTextNormalizer.artist(request.artist).isEmpty && ListeningTextNormalizer.equal(
+          request.artist, value.artist, normalizedLeft: ListeningTextNormalizer.artist(request.artist),
+          normalizedRight: ListeningTextNormalizer.artist(value.artist)))
       return !value.hasCatalogID
         && ListeningTextNormalizer.equal(value.title, request.title,
           normalizedLeft: ListeningTextNormalizer.title(value.title), normalizedRight: ListeningTextNormalizer.title(request.title))
-        && identity.matches(request: request.artist, track: value.artist)
+        && artistMatches
         && albumMatches
     }.map(\.candidate)
   }

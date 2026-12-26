@@ -288,9 +288,11 @@ final class PlaylistBuilderModel {
     isResolving = false
     rows = []
     hasResolvedPaste = false
-    openedStagedPlaylist = summary
+    openedStagedPlaylist = nil
+    pastedText = ""
     do {
       pastedText = try playlistInbox.read(summary.handoff)
+      openedStagedPlaylist = summary
       await resolve()
     } catch { operationError = error.localizedDescription }
   }

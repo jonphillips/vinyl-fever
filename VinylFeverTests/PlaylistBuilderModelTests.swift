@@ -137,6 +137,64 @@ struct PlaylistBuilderModelTests {
 
 
   @Test
+  func createIsRefusedWhileAnUploadIsStillSearching() async {
+    let (started, signal) = AsyncStream.makeStream(of: Void.self)
+    let (release, resume) = AsyncStream.makeStream(of: Void.self)
+    let created = HuntBox(0)
+    let model = withDependencies {
+      $0.appleMusicCatalogClient = authorizedClient(libraryAlbums: { _ in
+        signal.yield()
+        for await _ in release { break }
+        return []
+      }, create: { name, _, songs in
+        created.withValue { $0 += 1 }
+        return CreatedPlaylistRef(id: "p", name: name, trackCount: songs.count)
+      })
+      $0.catalogMatchResolver.resolve = { request, _ in
+        request.tracks.map { ResolvedPlaylistRow(request: $0, status: .matched(
+          CatalogSongCandidate(id: $0.title, title: $0.title, artistName: $0.artist), score: 1)) }
+      }
+    } operation: { PlaylistBuilderModel() }
+    model.librarySnapshot = LibrarySnapshot(generatedAt: .now, tracks: [
+      LibraryTrack(persistentID: "upload", name: "Live", artist: "Artist", album: "Hall", availability: .uploaded),
+    ])
+    await model.waitForLibraryIndex()
+    model.pastedText = "VF-PLAYLIST: v1\n" + #"{"name":"Mix","tracks":[{"artist":"Band","title":"Song"},{"artist":"Artist","title":"Live","album":"Hall"}]}"#
+    let search = Task { await model.resolve() }
+    for await _ in started { break }
+    #expect(model.matchedCount > 0)
+    #expect(!model.canCreate)
+    await model.createPlaylist()
+    #expect(created.value == 0)
+    resume.yield()
+    await search.value
+  }
+
+  @Test
+  func unreadableStagedPlaylistCannotReusePreviousText() async {
+    let first = handoff("first"), missing = handoff("missing")
+    let summaries = [
+      StagedPlaylistSummary(handoff: first, name: "First", trackCount: 1),
+      StagedPlaylistSummary(handoff: missing, name: "Missing", trackCount: 1),
+    ]
+    let stub = InboxStub(summaries: summaries, contents: [first.url: validPaste])
+    let model = withDependencies {
+      $0.playlistInboxClient = stub.client
+      $0.appleMusicCatalogClient = authorizedClient()
+      $0.catalogMatchResolver.resolve = { request, _ in
+        request.tracks.map { ResolvedPlaylistRow(request: $0, status: .matched(
+          CatalogSongCandidate(id: "song", title: $0.title, artistName: $0.artist), score: 1)) }
+      }
+    } operation: { PlaylistBuilderModel() }
+    await model.openStagedPlaylist(summaries[0])
+    #expect(model.canCreate)
+    await model.openStagedPlaylist(summaries[1])
+    #expect(model.pastedText.isEmpty)
+    #expect(model.operationError != nil)
+    #expect(!model.canCreate)
+  }
+
+  @Test
   func startOverDuringSearchLeavesBuilderEmpty() async {
     let (started, signal) = AsyncStream.makeStream(of: Void.self)
     let (release, resume) = AsyncStream.makeStream(of: Void.self)
