@@ -219,6 +219,43 @@ struct PlaylistBuilderModelTests {
   }
 
   @Test
+  func aRetryLeftRunningNeverSearchesTheNextPlaylist() async {
+    let (started, signal) = AsyncStream.makeStream(of: Void.self)
+    let (release, resume) = AsyncStream.makeStream(of: Void.self)
+    let searches = HuntBox<[String]>([])
+    let model = withDependencies {
+      $0.continuousClock = ImmediateClock()
+      $0.appleMusicCatalogClient = authorizedClient(search: { term, _ in
+        searches.withValue { $0.append(term) }
+        signal.yield()
+        for await _ in release { break }
+        return []
+      })
+      $0.catalogMatchResolver.resolve = { request, _ in
+        request.tracks.map { track in
+          ResolvedPlaylistRow(request: track, status: request.name == "First"
+            ? .notFound(error: "busy")
+            : .matched(CatalogSongCandidate(id: track.title, title: track.title, artistName: track.artist), score: 1))
+        }
+      }
+    } operation: { PlaylistBuilderModel() }
+    model.pastedText = "VF-PLAYLIST: v1\n" + #"{"name":"First","tracks":[{"artist":"Band","title":"One"},{"artist":"Band","title":"Two"}]}"#
+    await model.resolve()
+    #expect(model.failedSearchCount == 2)
+    let retry = Task { await model.retryFailedSearches() }
+    for await _ in started { break }
+    model.startOver()
+    model.pastedText = "VF-PLAYLIST: v1\n" + #"{"name":"Second","tracks":[{"artist":"Band","title":"Three"},{"artist":"Band","title":"Four"}]}"#
+    await model.resolve()
+    #expect(!model.isRetryingSearches)
+    #expect(model.canCreate)
+    resume.finish()
+    await retry.value
+    #expect(searches.value == ["Band One"])
+    #expect(model.matchedCount == 2)
+  }
+
+  @Test
   func openingAnInvalidStagedPlaylistClearsPreviousRows() async {
     let item = handoff("invalid")
     let summary = StagedPlaylistSummary(handoff: item, name: "Invalid", trackCount: 1,
@@ -1416,7 +1453,8 @@ struct PlaylistBuilderModelTests {
     #expect(didLoad)
     let firstRead = await waitUntil { await counter.count >= 1 }
     #expect(firstRead)
-    let firstRetryArmed = await waitUntil { armCounter.count >= 1 }
+    // The hourly loop arms the clock once too.
+    let firstRetryArmed = await waitUntil { armCounter.count >= 2 }
     #expect(firstRetryArmed)
 
     await clock.advance(by: .seconds(240))
@@ -1424,7 +1462,7 @@ struct PlaylistBuilderModelTests {
     requests.continuation.yield(())
     let secondRead = await waitUntil { await counter.count >= 2 }
     #expect(secondRead)
-    let replacementRetryArmed = await waitUntil { armCounter.count >= 2 }
+    let replacementRetryArmed = await waitUntil { armCounter.count >= 3 }
     #expect(replacementRetryArmed)
 
     await clock.advance(by: .seconds(60))

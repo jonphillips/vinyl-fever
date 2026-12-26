@@ -284,8 +284,7 @@ final class PlaylistBuilderModel {
   }
 
   func openStagedPlaylist(_ summary: StagedPlaylistSummary) async {
-    resolutionToken = UUID()
-    isResolving = false
+    supersedeSearches()
     rows = []
     hasResolvedPaste = false
     openedStagedPlaylist = nil
@@ -409,10 +408,16 @@ final class PlaylistBuilderModel {
     }
   }
 
-  func resolve() async {
-    let token = UUID()
-    resolutionToken = token
+  /// Every search and retry still running belongs to the playlist that was open before.
+  private func supersedeSearches() {
+    resolutionToken = UUID()
     isResolving = false
+    isRetryingSearches = false
+  }
+
+  func resolve() async {
+    supersedeSearches()
+    let token = resolutionToken
     decodeError = nil
     operationError = nil
     gate = nil
@@ -493,7 +498,9 @@ final class PlaylistBuilderModel {
 
   func reSearch(trackIndex: Int) async {
     guard !isCreating else { return }
+    let token = resolutionToken
     let gateResult = await checkGates()
+    guard resolutionToken == token else { return }
     gate = gateResult
     guard gateResult == nil else { return }
     guard !isCreating else { return }
@@ -506,13 +513,15 @@ final class PlaylistBuilderModel {
   func retryFailedSearches() async {
     guard !isCreating, !isRetryingSearches else { return }
     isRetryingSearches = true
-    defer { isRetryingSearches = false }
+    let token = resolutionToken
+    defer { if resolutionToken == token { isRetryingSearches = false } }
     let gateResult = await checkGates()
+    guard resolutionToken == token else { return }
     gate = gateResult
     guard gateResult == nil else { return }
     operationError = nil
     for trackIndex in failedSearchTrackIndexes {
-      guard !isCreating else { return }
+      guard resolutionToken == token, !isCreating else { return }
       await search(trackIndex: trackIndex)
     }
   }
@@ -745,8 +754,7 @@ final class PlaylistBuilderModel {
 
   func startOver() {
     guard !isCreating, !isAppending else { return }
-    resolutionToken = UUID()
-    isResolving = false
+    supersedeSearches()
     pastedText = ""
     openedStagedPlaylist = nil
     playlistName = ""

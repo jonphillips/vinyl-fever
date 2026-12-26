@@ -873,8 +873,7 @@ private actor LibraryMCPContext {
     guard recordedAt.timeIntervalSince(week.fetchedAt) <= 6 * 86_400 else {
       throw ArgumentError.invalidShape("the latest saved New Music week is more than six days old")
     }
-    let ledgerResult = Result { try recommendationLedger() }
-    let ledger = (try? ledgerResult.get()) ?? RecommendationLedgerReadResult(batches: [], skippedLines: 0)
+    let ledger = try recommendationLedger()
     if let previous = ledger.batches.first(where: { $0.kind == "new-music-weekly" && $0.batchDate == week.lastModifiedDate }) {
       return MCPStageNewMusicWeekly(recorded: false, playlist: previous.playlist ?? "New Music Weekly",
         trackCount: previous.tracks.count, ledgerRecorded: true, ledgerReason: nil, missingYear: [],
@@ -1009,7 +1008,6 @@ private actor LibraryMCPContext {
     let batch = RecommendationBatch(kind: "new-music-weekly", recordedAt: recordingTime, host: hostName(),
       playlist: names, tracks: records, description: description, batchDate: week.lastModifiedDate)
     let folder = tasteRootURL.appending(path: "recommendations", directoryHint: .isDirectory)
-    _ = try ledgerResult.get()
     try RecommendationLedgerCodec.append(batch, host: hostName(), folder: folder)
     cachedRecommendationLedger = nil; cachedRecommendationFiles = [:]; cachedRecommendationEvidence = nil
     invalidateLatestRecommendationOutcomes()

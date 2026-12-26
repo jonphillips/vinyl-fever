@@ -1362,8 +1362,17 @@ struct LibraryMCPServerTests {
     let args = #"{"picks":[{"artist":"Artist","title":"Week Song"}],"extras":[{"artist":"Extra","title":"Other Song","year":2026,"why":"A bright chorus."}]}"#
     let failed = try #require(await call(server, id: 1, name: "stage_new_music_weekly", arguments: args))
     #expect(failed.contains(#""isError":true"#))
-    let handoff = try #require(HandoffInbox(root: inbox, fileExtension: "vfplaylist").list().first)
+    // The ledger says whether the week was already recorded, so an unreadable one stages nothing.
+    #expect(try HandoffInbox(root: inbox, fileExtension: "vfplaylist").list().isEmpty)
+
+    // Readable but not writable: the playlist is staged, then its batch can't be saved.
     try FileManager.default.removeItem(at: blocked)
+    try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: true,
+      attributes: [.posixPermissions: 0o555])
+    let unsaved = try #require(await call(server, id: 3, name: "stage_new_music_weekly", arguments: args))
+    #expect(unsaved.contains(#""isError":true"#))
+    let handoff = try #require(HandoffInbox(root: inbox, fileExtension: "vfplaylist").list().first)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: blocked.path)
     let retried = try #require(await resultJSON(server, id: 2, name: "stage_new_music_weekly", arguments: args) as? [String: Any])
     #expect(retried["ledgerRecorded"] as? Bool == true)
     let files = try FileManager.default.contentsOfDirectory(at: blocked, includingPropertiesForKeys: nil)
