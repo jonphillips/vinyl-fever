@@ -58,7 +58,8 @@ public struct MusicWatchFolderImporter: Sendable {
       pendingPlan.tracks = pending
       let resolvedLibraryTracks = try await bestEffortResolvedTracks(
         plan: pendingPlan, excluding: Set(existingLibraryTracks.map(\.id)))
-      let resolutions = MusicLibraryMatcher.resolve(plan: pendingPlan, libraryTracks: resolvedLibraryTracks)
+      let resolutions = MusicLibraryMatcher.resolve(
+        plan: pendingPlan, libraryTracks: resolvedLibraryTracks, lengthTolerance: nil)
       for (track, resolution) in zip(pending, resolutions.trackResolutions) {
         // A confirmed library match is `.imported`; otherwise the file is safely dropped and Music
         // will ingest it on its own schedule, so report `.dropped` (a success) rather than failing.
@@ -97,20 +98,21 @@ public struct MusicWatchFolderImporter: Sendable {
     plan: ConversionPlan,
     excluding: Set<String>
   ) async throws -> [ImportedTrackRef] {
-    var latest = try await musicAppClient.readAlbumTracks(
-      MusicAlbumReadRequest(albumTitle: plan.albumTitle)
-    )
+    // Only tracks that weren't there before the import can be the songs just copied.
+    func readNewTracks() async throws -> [ImportedTrackRef] {
+      try await musicAppClient.readAlbumTracks(MusicAlbumReadRequest(albumTitle: plan.albumTitle))
+        .filter { !excluding.contains($0.id) }
+    }
+    var latest = try await readNewTracks()
     var attemptsRemaining = maxPollAttempts
-    while !MusicLibraryMatcher.resolve(plan: plan, libraryTracks: latest.filter { !excluding.contains($0.id) }).didResolveAll,
+    while !MusicLibraryMatcher.resolve(plan: plan, libraryTracks: latest, lengthTolerance: nil).didResolveAll,
       attemptsRemaining > 1 {
       try Task.checkCancellation()
       try await Task.sleep(for: pollInterval)
       attemptsRemaining -= 1
-      latest = try await musicAppClient.readAlbumTracks(
-        MusicAlbumReadRequest(albumTitle: plan.albumTitle)
-      )
+      latest = try await readNewTracks()
     }
-    return latest.filter { !excluding.contains($0.id) }
+    return latest
   }
 
   /// Number of library reads to attempt before giving up. When `pollInterval` is ~zero

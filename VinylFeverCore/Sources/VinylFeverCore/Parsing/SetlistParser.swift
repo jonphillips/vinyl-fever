@@ -45,6 +45,8 @@ public struct SetlistParser: Sendable {
       .uppercased()
       .filter { !$0.isWhitespace }
     let value = String(line[line.index(after: delimiter)...])
+    // Left blank, these say nothing, so the album line can still fill them.
+    if ["SOURCE", "VENUE", "LOCATION"].contains(key), value.allSatisfy(\.isWhitespace) { return true }
 
     switch key {
     case "ARTIST":

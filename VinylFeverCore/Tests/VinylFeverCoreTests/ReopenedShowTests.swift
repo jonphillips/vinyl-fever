@@ -70,6 +70,16 @@ struct ReopenedShowTests {
     #expect(reopened.tags.venue == .unknown)
   }
 
+  /// A tag left blank says nothing, so the album line still fills it.
+  @Test
+  func blankTagsAreFilledFromTheAlbumLine() {
+    let draft = SetlistParser().parse(
+      "ARTIST: Band\nALBUM: 1996-05-21: City - Venue (SBD)\nVENUE:\nLOCATION: \nSOURCE:\n\nSong\n")
+    #expect(draft.tags.location == .value("City"))
+    #expect(draft.tags.venue == .value("Venue"))
+    #expect(draft.tags.source == .value("SBD"))
+  }
+
   private func temporaryDirectory() throws -> URL {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

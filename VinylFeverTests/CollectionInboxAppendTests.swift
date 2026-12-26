@@ -498,8 +498,10 @@ struct CollectionInboxAppendTests {
 
   /// Bug hunt: a song dropped while an earlier append is still waiting for Music must stay
   /// queued. Only files the finished append actually imported may leave the Inbox.
-  @Test(arguments: [false, true])
-  func songDroppedDuringARunningAppendIsNotTrashedWithTheFinishedOnes(fail: Bool) async throws {
+  @Test(arguments: [(fail: false, selectAnother: false), (true, false), (false, true)])
+  func songDroppedDuringARunningAppendIsNotTrashedWithTheFinishedOnes(
+    fail: Bool, selectAnother: Bool
+  ) async throws {
     let temp = try Self.makeTempDirectory()
     defer { try? FileManager.default.removeItem(at: temp) }
     let manager = FileManager.default
@@ -581,6 +583,13 @@ struct CollectionInboxAppendTests {
       let state = model.compilationApplyState
       #expect(model.isCompilationAppendRunning)
       await model.stageDroppedFilesForAppend(entry: album, files: [second])
+      // Dropping on a collection's row selects it, and that must not forget the drop.
+      model.collectionSelectionChanged(to: album)
+      #expect(model.deferredAppend == album)
+      if selectAnother {
+        model.collectionSelectionChanged(to: nil)
+        #expect(model.deferredAppend == nil)
+      }
       #expect(model.compilationApplyState == state)
       #expect(model.isCompilationAppendRunning)
       let folder = try? inbox.stagingDirectory(album.id)
@@ -602,6 +611,8 @@ struct CollectionInboxAppendTests {
     if fail {
       if case .failed = model.compilationImportState {} else { Issue.record("Expected the import failure to remain visible") }
       #expect(model.deferredAppend == nil)
+    } else if selectAnother {
+      #expect(model.compilationApplyPlan == nil)
     } else {
       #expect(model.compilationApplyPlan?.tracks.map(\.sourceFile.url.lastPathComponent) == ["second.m4a"])
     }

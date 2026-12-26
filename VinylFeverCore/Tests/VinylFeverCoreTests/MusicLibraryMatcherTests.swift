@@ -99,6 +99,24 @@ struct MusicLibraryMatcherTests {
   }
 
   @Test
+  func appendKeepsATitleFromTheFileOrARecipe() {
+    let root = URL(filePath: "/Inbox/keepers", directoryHint: .isDirectory)
+    let titled = ScannedAudioFile(id: UUID(1), url: root.appending(path: "1.m4a"), format: .m4a, sortKey: "1.m4a")
+    let untitled = ScannedAudioFile(id: UUID(2), url: root.appending(path: "2.m4a"), format: .m4a, sortKey: "2.m4a")
+    let plan = CompilationApplyPlan(
+      entry: CompilationAlbum(id: UUID(4), name: "Keepers",
+        identity: AlbumIdentity(album: "Keepers", albumArtist: "Various Artists")),
+      sourceRoot: root, files: [titled, untitled],
+      currentTagsByFileID: [
+        titled.id: AudioTags(title: "From the File", hasAudioStream: true),
+        untitled.id: AudioTags(hasAudioStream: true),
+      ],
+      recipeDeltasByFileID: [untitled.id: [ProposedTags(title: "From a Recipe")]])
+    #expect(plan.tracks.map(\.proposed.title) == [nil, "From a Recipe"])
+    #expect(plan.tracks.allSatisfy { !$0.diffs.contains { $0.field == "Title" } })
+  }
+
+  @Test
   func sameNamedTracksUseDistinctLibraryMatchesByDuration() {
     var plan = makeConversionPlan(format: .flac)
     let first = plan.tracks[0]

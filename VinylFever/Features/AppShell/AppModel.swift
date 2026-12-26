@@ -491,12 +491,7 @@ final class AppModel {
       compilationArtworkRepairState = .failed(file, "This recovery is only available for a staged Inbox queue.")
       return
     }
-    guard !compilationApplyState.isRunning,
-      !compilationConversionState.isRunning,
-      !compilationImportState.isRunning
-    else {
-      return
-    }
+    guard !isCompilationAppendRunning else { return }
     let sourceURL = file.standardizedFileURL
     guard let track = plan.tracks.first(where: { $0.sourceFile.url.standardizedFileURL == sourceURL }) else {
       compilationArtworkRepairState = .failed(sourceURL, "That file is no longer in the current append preview.")

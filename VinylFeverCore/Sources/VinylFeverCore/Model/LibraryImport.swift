@@ -287,9 +287,13 @@ public enum LibraryTrackResolutionFailure: Equatable, Sendable {
 }
 
 public enum MusicLibraryMatcher {
+  /// Matches the whole plan together, so no library track answers for two songs. Songs that share
+  /// library tracks are paired by length, closest first. `lengthTolerance` is how many seconds apart
+  /// a pair may be; `nil` pairs any lengths, known or not, for tracks known to come from this import.
   public static func resolve(
     plan: ConversionPlan,
-    libraryTracks: [ImportedTrackRef]
+    libraryTracks: [ImportedTrackRef],
+    lengthTolerance: Double? = 2
   ) -> LibraryResolutionResult {
     var results: [ConversionTrackPlan.ID: LibraryTrackResolution] = [:]
     var used: Set<String> = []
@@ -315,41 +319,42 @@ public enum MusicLibraryMatcher {
       }
     }
     let unresolvedTracks = remaining.filter { results[$0.id] == nil }
-    var edges: [ConversionTrackPlan.ID: [ImportedTrackRef]] = [:]
-    for track in unresolvedTracks {
+    var pairs: [(id: ConversionTrackPlan.ID, order: Int, ref: ImportedTrackRef, gap: Double)] = []
+    for (order, track) in unresolvedTracks.enumerated() {
       let matches = candidates[track.id] ?? []
       // A single song with several unrelated matches remains ambiguous.
-      guard matches.contains(where: { (counts[$0.id] ?? 0) > 1 }),
-        let duration = track.sourceTags?.durationSeconds else { continue }
-      edges[track.id] = matches.filter { ref in
-        guard !used.contains(ref.id), let length = ref.durationSeconds else { return false }
-        return abs(duration - length) <= 2
-      }.sorted { lhs, rhs in
-        let a = abs(duration - (lhs.durationSeconds ?? 0))
-        let b = abs(duration - (rhs.durationSeconds ?? 0))
-        return a == b ? lhs.id < rhs.id : a < b
+      guard matches.contains(where: { (counts[$0.id] ?? 0) > 1 }) else { continue }
+      for ref in matches where !used.contains(ref.id) {
+        let gap = lengthGap(track, ref)
+        if let lengthTolerance, gap > lengthTolerance { continue }
+        pairs.append((track.id, order, ref, gap))
       }
     }
-    // Find a complete pairing when possible, moving an earlier match if it blocks another song.
+    pairs.sort { ($0.gap, $0.order, $0.ref.id) < ($1.gap, $1.order, $1.ref.id) }
     var owner: [String: ConversionTrackPlan.ID] = [:]
     var assigned: [ConversionTrackPlan.ID: ImportedTrackRef] = [:]
-    func assign(_ id: ConversionTrackPlan.ID, visited: inout Set<String>) -> Bool {
-      for ref in edges[id] ?? [] {
-        guard visited.insert(ref.id).inserted else { continue }
-        if let previous = owner[ref.id], !assign(previous, visited: &visited) { continue }
-        owner[ref.id] = id
-        assigned[id] = ref
-        return true
-      }
-      return false
+    for pair in pairs where assigned[pair.id] == nil && owner[pair.ref.id] == nil {
+      owner[pair.ref.id] = pair.id
+      assigned[pair.id] = pair.ref
     }
-    for track in unresolvedTracks.sorted(by: {
-      let a = edges[$0.id]?.count ?? 0
-      let b = edges[$1.id]?.count ?? 0
-      return a == b ? $0.id.uuidString < $1.id.uuidString : a < b
-    }) {
-      var visited: Set<String> = []
-      _ = assign(track.id, visited: &visited)
+    // After an import, move a pair that blocks another song. Before one, a song left over is
+    // imported: a second copy is easy to delete, but a skipped song is lost silently.
+    if lengthTolerance == nil {
+      let edges = Dictionary(grouping: pairs, by: \.id).mapValues { $0.map(\.ref) }
+      func assign(_ id: ConversionTrackPlan.ID, visited: inout Set<String>) -> Bool {
+        for ref in edges[id] ?? [] {
+          guard visited.insert(ref.id).inserted else { continue }
+          if let previous = owner[ref.id], !assign(previous, visited: &visited) { continue }
+          owner[ref.id] = id
+          assigned[id] = ref
+          return true
+        }
+        return false
+      }
+      for track in unresolvedTracks where assigned[track.id] == nil {
+        var visited: Set<String> = []
+        _ = assign(track.id, visited: &visited)
+      }
     }
     used.formUnion(assigned.values.map(\.id))
     for track in unresolvedTracks {
@@ -390,6 +395,14 @@ public enum MusicLibraryMatcher {
       track: track, matches: fallbackMatches(track: track, libraryTracks: libraryTracks),
       strategy: .albumTrackTitle
     ) ?? unresolved(track: track, failure: .notFound)
+  }
+
+  /// Seconds between a song's length and a library track's; infinite when either is unknown.
+  private static func lengthGap(_ track: ConversionTrackPlan, _ ref: ImportedTrackRef) -> Double {
+    guard let expected = track.sourceTags?.durationSeconds, let actual = ref.durationSeconds else {
+      return .infinity
+    }
+    return abs(expected - actual)
   }
 
   private static func fallbackMatches(
