@@ -35,9 +35,9 @@ public struct MusicWatchFolderImporter: Sendable {
     var outcomesByID: [ConversionTrackPlan.ID: ImportedTrack] = [:]
     var pending: [ConversionTrackPlan] = []
 
-    for track in plan.tracks {
+    let existing = MusicLibraryMatcher.resolve(plan: plan, libraryTracks: existingLibraryTracks)
+    for (track, resolution) in zip(plan.tracks, existing.trackResolutions) {
       try Task.checkCancellation()
-      let resolution = MusicLibraryMatcher.resolve(track: track, libraryTracks: existingLibraryTracks)
       if let libraryRef = resolution.libraryRef {
         outcomesByID[track.id] = ImportedTrack(
           id: track.id,
@@ -54,12 +54,13 @@ public struct MusicWatchFolderImporter: Sendable {
       // The copy is the real work; it never depends on Music answering a scripting query, so it
       // always runs. Confirming ingest afterwards is best-effort.
       try await musicAppClient.importViaWatchFolder(pending.map(\.verificationFile), watchFolder)
-      let resolvedLibraryTracks = try await bestEffortResolvedTracks(plan: plan, pending: pending)
-      for track in pending {
-        let resolution = MusicLibraryMatcher.resolve(
-          track: track,
-          libraryTracks: resolvedLibraryTracks
-        )
+      var pendingPlan = plan
+      pendingPlan.tracks = pending
+      let resolvedLibraryTracks = try await bestEffortResolvedTracks(
+        plan: pendingPlan, excluding: Set(existingLibraryTracks.map(\.id)))
+      let resolutions = MusicLibraryMatcher.resolve(
+        plan: pendingPlan, libraryTracks: resolvedLibraryTracks, lengthTolerance: nil)
+      for (track, resolution) in zip(pending, resolutions.trackResolutions) {
         // A confirmed library match is `.imported`; otherwise the file is safely dropped and Music
         // will ingest it on its own schedule, so report `.dropped` (a success) rather than failing.
         outcomesByID[track.id] = ImportedTrack(
@@ -79,10 +80,10 @@ public struct MusicWatchFolderImporter: Sendable {
   /// mark those tracks `.dropped`). Cancellation still propagates so an aborted append stops.
   private func bestEffortResolvedTracks(
     plan: ConversionPlan,
-    pending: [ConversionTrackPlan]
+    excluding: Set<String>
   ) async throws -> [ImportedTrackRef] {
     do {
-      return try await pollUntilResolved(plan: plan, pending: pending)
+      return try await pollUntilResolved(plan: plan, excluding: excluding)
     } catch is CancellationError {
       throw CancellationError()
     } catch {
@@ -95,30 +96,23 @@ public struct MusicWatchFolderImporter: Sendable {
   /// so the caller can resolve whatever did land.
   private func pollUntilResolved(
     plan: ConversionPlan,
-    pending: [ConversionTrackPlan]
+    excluding: Set<String>
   ) async throws -> [ImportedTrackRef] {
-    var latest = try await musicAppClient.readAlbumTracks(
-      MusicAlbumReadRequest(albumTitle: plan.albumTitle)
-    )
+    // Only tracks that weren't there before the import can be the songs just copied.
+    func readNewTracks() async throws -> [ImportedTrackRef] {
+      try await musicAppClient.readAlbumTracks(MusicAlbumReadRequest(albumTitle: plan.albumTitle))
+        .filter { !excluding.contains($0.id) }
+    }
+    var latest = try await readNewTracks()
     var attemptsRemaining = maxPollAttempts
-    while !allResolved(pending: pending, in: latest), attemptsRemaining > 1 {
+    while !MusicLibraryMatcher.resolve(plan: plan, libraryTracks: latest, lengthTolerance: nil).didResolveAll,
+      attemptsRemaining > 1 {
       try Task.checkCancellation()
       try await Task.sleep(for: pollInterval)
       attemptsRemaining -= 1
-      latest = try await musicAppClient.readAlbumTracks(
-        MusicAlbumReadRequest(albumTitle: plan.albumTitle)
-      )
+      latest = try await readNewTracks()
     }
     return latest
-  }
-
-  private func allResolved(
-    pending: [ConversionTrackPlan],
-    in libraryTracks: [ImportedTrackRef]
-  ) -> Bool {
-    pending.allSatisfy {
-      MusicLibraryMatcher.resolve(track: $0, libraryTracks: libraryTracks).libraryRef != nil
-    }
   }
 
   /// Number of library reads to attempt before giving up. When `pollInterval` is ~zero

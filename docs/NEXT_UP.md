@@ -1,8 +1,6 @@
-# Next Up — Reopened shows and busy appends keep what Jon did
+# Next Up — A playlist gets its own songs, and its roles survive
 
-**Slices:** effort `shows-and-appends`, one PR
-**Briefs:** [docs/efforts/shows-and-appends.md](efforts/shows-and-appends.md)
+**Slices:** effort `playlists-right-songs`
+**Briefs:** [docs/efforts/playlists-right-songs.md](efforts/playlists-right-songs.md)
 **Done when:** per the brief
 **Owed:** see [device-passes.md](device-passes.md)
-**Notes:** Three of the six bugs have failing tests ready to copy from
-[the hunt](reviews/2026-12-24-bug-hunt.md). Write the other three first too.

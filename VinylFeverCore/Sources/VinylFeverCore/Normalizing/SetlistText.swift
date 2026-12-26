@@ -32,7 +32,7 @@ public enum SetlistText {
   /// The tag keys `SetlistParser` reads, matched the way it matches them: the text
   /// before the first colon, uppercased, with whitespace removed.
   private static let tagKeys: Set<String> = [
-    "ARTIST", "ALBUM", "ALBUMARTIST", "DATE", "VENUE", "LOCATION",
+    "ARTIST", "ALBUM", "ALBUMARTIST", "DATE", "VENUE", "LOCATION", "SOURCE",
   ]
 
   private static func tagKey(_ line: String) -> String? {
@@ -66,8 +66,11 @@ public enum SetlistText {
       "DATE: \(value(tags.date.text, unknown: "Unknown Date"))",
       "VENUE: \(value(tags.venue.text, unknown: "Unknown Venue"))",
       "LOCATION: \(value(tags.location.text, unknown: "Unknown Location"))",
-      "",
     ]
+    if numbered {
+      lines.append("SOURCE: \(sourceToken(tags.source))")
+    }
+    lines.append("")
     if numbered {
       let width = max(2, String(draft.tracks.count).count)
       lines += draft.tracks.enumerated().map { index, track in

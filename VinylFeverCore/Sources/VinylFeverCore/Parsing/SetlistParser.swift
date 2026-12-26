@@ -10,6 +10,7 @@ public struct SetlistParser: Sendable {
   public func parse(_ input: String) -> SetlistDraft {
     var tags = ShowTags()
     var tracks: [SetlistTrack] = []
+    var explicitTags: Set<String> = []
 
     for rawLine in input.normalizedSetlistLines {
       let line = rawLine.trimmingCharacters(in: .whitespaces)
@@ -17,7 +18,7 @@ public struct SetlistParser: Sendable {
         continue
       }
 
-      if applyTag(line, to: &tags) {
+      if applyTag(line, to: &tags, explicitTags: &explicitTags) {
         continue
       }
 
@@ -27,11 +28,14 @@ public struct SetlistParser: Sendable {
       tracks.append(SetlistTrack(id: uuid(), title: title))
     }
 
+    let explicit = tags
     tags = tags.fillingFieldsFromAlbum()
+    if explicitTags.contains("LOCATION") { tags.location = explicit.location }
+    if explicitTags.contains("VENUE") { tags.venue = explicit.venue }
     return SetlistDraft(tags: tags, tracks: tracks)
   }
 
-  private func applyTag(_ line: String, to tags: inout ShowTags) -> Bool {
+  private func applyTag(_ line: String, to tags: inout ShowTags, explicitTags: inout Set<String>) -> Bool {
     guard let delimiter = line.firstIndex(of: ":") else {
       return false
     }
@@ -41,6 +45,8 @@ public struct SetlistParser: Sendable {
       .uppercased()
       .filter { !$0.isWhitespace }
     let value = String(line[line.index(after: delimiter)...])
+    // Left blank, these say nothing, so the album line can still fill them.
+    if ["SOURCE", "VENUE", "LOCATION"].contains(key), value.allSatisfy(\.isWhitespace) { return true }
 
     switch key {
     case "ARTIST":
@@ -50,22 +56,32 @@ public struct SetlistParser: Sendable {
       // Recover the `(Source)` suffix the format embeds in the ALBUM line (e.g.
       // `… - Logo (FM)`) into the first-class source field, so a re-parsed
       // `setlist.txt` carries its source through instead of resetting to unknown.
-      if let source = sourceToken(fromAlbum: value) {
-        tags.source = Field(source)
+      if !explicitTags.contains("SOURCE"), let source = sourceToken(fromAlbum: value) {
+        tags.source = field(source, unknown: ["unknown"])
       }
+    case "SOURCE":
+      explicitTags.insert(key)
+      tags.source = field(value, unknown: ["unknown"])
     case "ALBUMARTIST":
       tags.albumArtist = Field(value)
     case "DATE":
       tags.date = DateField(isoString: value)
     case "VENUE":
-      tags.venue = Field(value)
+      explicitTags.insert(key)
+      tags.venue = field(value, unknown: ["Unknown Venue"])
     case "LOCATION":
-      tags.location = Field(value)
+      explicitTags.insert(key)
+      tags.location = field(value, unknown: ["Unknown Location", "Unknown City"])
     default:
       return false
     }
 
     return true
+  }
+
+  private func field(_ value: String, unknown: [String]) -> Field {
+    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    return unknown.contains { $0.caseInsensitiveCompare(trimmed) == .orderedSame } ? .unknown : Field(trimmed)
   }
 
   /// The source token from an ALBUM value's trailing parenthetical, if any. Uses the

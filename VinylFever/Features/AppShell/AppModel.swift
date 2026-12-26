@@ -64,6 +64,8 @@ final class AppModel {
   /// persisted and are cleared when a new album/folder append begins.
   var compilationAppendGrouping = ""
   var compilationAppendComments = ""
+  private(set) var isCompilationAppendRunning = false
+  private(set) var deferredAppend: CompilationAlbum?
   @ObservationIgnored
   private var compilationAppendRebuildTask: Task<Void, Never>?
   @ObservationIgnored
@@ -214,6 +216,7 @@ final class AppModel {
   }
 
   func isCollectionDeleteEnabled(_ album: CompilationAlbum) -> Bool {
+    guard !isCompilationAppendRunning else { return false }
     guard compilationAppendAlbumID == album.id else { return true }
     return compilationAppendRebuildTask == nil
       && compilationAppendBuildID == nil
@@ -343,6 +346,10 @@ final class AppModel {
       _ = try collectionInboxClient.stage(audioFiles, entry.id)
       let inboxFolder = try collectionInboxClient.stagingDirectory(entry.id)
       refreshInboxSummary()
+      if isCompilationAppendRunning {
+        deferredAppend = entry
+        return
+      }
       await buildCompilationAppendPlan(entry: entry, sourceFolder: inboxFolder)
     } catch {
       runLogErrorMessage = error.localizedDescription
@@ -354,6 +361,7 @@ final class AppModel {
   /// rebuilding the preview.
   /// The caller confirms this reset in the Inbox UI.
   func resumeInboxAppend(entry: CompilationAlbum) async {
+    guard !isCompilationAppendRunning else { return }
     do {
       let stagedFiles = try collectionInboxClient.contents(entry.id)
       guard !stagedFiles.isEmpty else {
@@ -408,6 +416,7 @@ final class AppModel {
   /// Manual per-album Clear: abandon a staged queue without appending. The caller (the
   /// Inbox visibility surface) is responsible for confirming with the user first.
   func clearInboxQueue(albumID: CompilationAlbum.ID) {
+    guard !isCompilationAppendRunning else { return }
     do {
       try collectionInboxClient.drain(albumID)
       refreshInboxSummary()
@@ -431,6 +440,7 @@ final class AppModel {
   /// only the preview is discarded. Either way the Append Preview resets. The caller confirms
   /// with the user first.
   func clearCurrentAppendQueue(album: CompilationAlbum) {
+    guard !isCompilationAppendRunning else { return }
     if isAppendSourcedFromInbox(album: album) {
       do {
         try collectionInboxClient.drain(album.id)
@@ -448,6 +458,7 @@ final class AppModel {
   /// never trashed. Removing the last item trashes the now-empty subfolder and resets the
   /// preview, matching a completed or cleared append.
   func removeAppendQueueItem(album: CompilationAlbum, file: URL) async {
+    guard !isCompilationAppendRunning else { return }
     guard isAppendSourcedFromInbox(album: album) else { return }
     do {
       try collectionInboxClient.remove([file], album.id)
@@ -480,12 +491,7 @@ final class AppModel {
       compilationArtworkRepairState = .failed(file, "This recovery is only available for a staged Inbox queue.")
       return
     }
-    guard !compilationApplyState.isRunning,
-      !compilationConversionState.isRunning,
-      !compilationImportState.isRunning
-    else {
-      return
-    }
+    guard !isCompilationAppendRunning else { return }
     let sourceURL = file.standardizedFileURL
     guard let track = plan.tracks.first(where: { $0.sourceFile.url.standardizedFileURL == sourceURL }) else {
       compilationArtworkRepairState = .failed(sourceURL, "That file is no longer in the current append preview.")
@@ -565,6 +571,7 @@ final class AppModel {
   }
 
   func buildCompilationAppendPlan(entry: CompilationAlbum, sourceFolder: URL) async {
+    guard !isCompilationAppendRunning else { return }
     compilationAppendBuildGeneration += 1
     let buildID = compilationAppendBuildGeneration
     compilationAppendBuildID = buildID
@@ -598,11 +605,13 @@ final class AppModel {
           let tags = try await audioMetadataClient.read(
             AudioMetadataRequest(file: file, toolPaths: toolPaths)
           )
+          guard compilationAppendBuildID == buildID else { return }
           currentTagsByFileID[file.id] = tags
           compilationAppendMetadataByFileID[file.id] = .loaded(tags)
         } catch is CancellationError {
           throw CancellationError()
         } catch {
+          guard compilationAppendBuildID == buildID else { return }
           compilationAppendMetadataByFileID[file.id] = .failed(error.localizedDescription)
         }
       }
@@ -615,6 +624,7 @@ final class AppModel {
             .order(by: \.name)
             .fetchAll(db)
         }
+        guard compilationAppendBuildID == buildID else { return }
         for file in files {
           guard let current = currentTagsByFileID[file.id] else { continue }
           var proposals: [CompilationRecipeProposal] = []
@@ -627,6 +637,7 @@ final class AppModel {
             ) else {
               continue
             }
+            guard compilationAppendBuildID == buildID else { return }
             proposals.append(
               CompilationRecipeProposal(recipeID: recipe.id, proposal: proposal)
             )
@@ -670,6 +681,7 @@ final class AppModel {
         recipeDeltasByFileID: recipeDeltasByFileID,
         commentsNote: compilationAppendComments
       )
+      guard compilationAppendBuildID == buildID else { return }
       let tracksByID = Dictionary(uniqueKeysWithValues: plan.tracks.map { ($0.id, $0) })
       var preparedProposalsByFileID: [ScannedAudioFile.ID: [CompilationRecipeProposal]] = [:]
       for (fileID, proposals) in recipeProposalsByFileID {
@@ -686,8 +698,10 @@ final class AppModel {
       compilationApplyPlan = plan
       runLogErrorMessage = nil
     } catch is CancellationError {
+      guard compilationAppendBuildID == buildID else { return }
       compilationApplyPlan = nil
     } catch {
+      guard compilationAppendBuildID == buildID else { return }
       compilationApplyPlan = nil
       compilationApplyState = .failed(error.localizedDescription)
       runLogErrorMessage = error.localizedDescription
@@ -695,6 +709,7 @@ final class AppModel {
   }
 
   func scheduleCompilationAppendPlanRebuild(entry: CompilationAlbum, sourceFolder: URL) {
+    guard !isCompilationAppendRunning else { return }
     compilationAppendRebuildTask?.cancel()
     compilationAppendRebuildTask = Task { @MainActor [weak self] in
       try? await Task.sleep(for: .milliseconds(300))
@@ -718,6 +733,7 @@ final class AppModel {
   }
 
   func saveCompilationAppendGroupingAsDefault(for album: CompilationAlbum) {
+    guard !isCompilationAppendRunning else { return }
     var updated = album
     updated.ruleset = CompilationRuleset(
       stripTrackAndDisc: album.ruleset.stripTrackAndDisc,
@@ -750,6 +766,7 @@ final class AppModel {
   /// Bind or clear the collection policy for one compilation album through the
   /// same registry upsert rail used by cover edits and seeded entries.
   func setCompilationPolicy(_ policyID: CollectionPolicy.ID?, for album: CompilationAlbum) {
+    guard !isCompilationAppendRunning else { return }
     var updated = album
     updated.collectionPolicyID = policyID
     let retainedFolder = compilationAppendAlbumID == album.id ? compilationAppendFolder : nil
@@ -773,6 +790,21 @@ final class AppModel {
   }
 
   func applyCompilationPlan(_ plan: CompilationApplyPlan) async {
+    guard !isCompilationAppendRunning else { return }
+    isCompilationAppendRunning = true
+    compilationAppendBuildID = nil
+    await performCompilationPlan(plan)
+    isCompilationAppendRunning = false
+    let next = deferredAppend
+    deferredAppend = nil
+    if case let .completed(result) = compilationImportState, result.didSucceed, let next,
+      let folder = try? collectionInboxClient.stagingDirectory(next.id)
+    {
+      await buildCompilationAppendPlan(entry: next, sourceFolder: folder)
+    }
+  }
+
+  private func performCompilationPlan(_ plan: CompilationApplyPlan) async {
     let applyPlan = ApplyPlan(compilationPlan: plan)
     compilationApplyState = .running(applyPlan)
     compilationConversionState = .idle
@@ -806,6 +838,18 @@ final class AppModel {
       compilationImportState = .idle
       runLogErrorMessage = error.localizedDescription
     }
+  }
+
+  func collectionSelectionChanged(to album: CompilationAlbum?) {
+    if deferredAppend?.id != album?.id { deferredAppend = nil }
+    compilationAppendBuildID = nil
+    guard !isCompilationAppendRunning else { return }
+    clearCompilationAppendScratch(
+      defaultGrouping: album?.ruleset.groupingTokens.joined(separator: CompilationRuleset.groupingDelimiter) ?? ""
+    )
+    compilationApplyPlan = nil
+    compilationAppendFolder = nil
+    compilationAppendAlbumID = nil
   }
 
   private func appendCompilationToMusic(_ plan: CompilationApplyPlan, applyPlan: ApplyPlan) async {

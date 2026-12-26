@@ -13,6 +13,143 @@ struct MusicWatchFolderImporterTests {
   private static let watchFolder = URL(filePath: "/tmp/AutomaticallyAdd")
 
   @Test
+  func sameNamedSongsWithoutLengthsAreBothCopied() async throws {
+    var mutable = makeMultiTrackConversionPlan()
+    for index in mutable.tracks.indices {
+      mutable.tracks[index].tags.title = "Intro"
+      mutable.tracks[index].tags.trackNumber = nil
+      mutable.tracks[index].sourceTags = nil
+    }
+    let plan = mutable
+    let old = ImportedTrackRef(id: "old", title: "Intro", album: plan.albumTitle)
+    let music = MusicAppRecorder(albumReads: [[]])
+    _ = try await withDependencies {
+      $0.musicAppClient.importViaWatchFolder = { await music.importViaWatchFolder($0, $1) }
+      $0.musicAppClient.readAlbumTracks = { await music.readAlbumTracks($0) }
+    } operation: {
+      try await Self.fastImporter.importTracks(plan: plan, watchFolder: Self.watchFolder, existingLibraryTracks: [old])
+    }
+    #expect(await music.droppedFiles().map(\.urls) == [plan.tracks.map(\.verificationFile)])
+  }
+
+  @Test
+  func confirmsACompletePairingBeforeTheDeadline() async throws {
+    var mutable = makeMultiTrackConversionPlan()
+    for index in mutable.tracks.indices {
+      mutable.tracks[index].tags.title = "Intro"
+      mutable.tracks[index].tags.trackNumber = nil
+      mutable.tracks[index].sourceTags = AudioTags(durationSeconds: index == 0 ? 100 : 102)
+    }
+    let plan = mutable
+    let a = ImportedTrackRef(id: "a", title: "Intro", album: plan.albumTitle, durationSeconds: 101.5)
+    let b = ImportedTrackRef(id: "b", title: "Intro", album: plan.albumTitle, durationSeconds: 103.9)
+    let music = MusicAppRecorder(albumReads: [[a, b]])
+    let outcomes = try await withDependencies {
+      $0.musicAppClient.importViaWatchFolder = { await music.importViaWatchFolder($0, $1) }
+      $0.musicAppClient.readAlbumTracks = { await music.readAlbumTracks($0) }
+    } operation: {
+      try await Self.fastImporter.importTracks(plan: plan, watchFolder: Self.watchFolder, existingLibraryTracks: [])
+    }
+    // Closest first: the 102-second song takes the 101.5-second track.
+    #expect(outcomes.map { $0.libraryRef?.id } == ["b", "a"])
+    #expect(await music.readCount() == 1)
+  }
+
+  /// Both songs are within two seconds of the one in Music. The closer one is it; the other must
+  /// still be imported, whichever comes first in the append.
+  @Test(arguments: [[100.0, 101.0], [101.0, 100.0]])
+  func onlyTheClosestLengthCountsAsAlreadyInMusic(lengths: [Double]) async throws {
+    var mutable = makeMultiTrackConversionPlan()
+    for index in mutable.tracks.indices {
+      mutable.tracks[index].tags.title = "Intro"
+      mutable.tracks[index].tags.trackNumber = nil
+      mutable.tracks[index].sourceTags = AudioTags(durationSeconds: lengths[index])
+    }
+    let plan = mutable
+    let old = ImportedTrackRef(id: "old", title: "Intro", album: plan.albumTitle, durationSeconds: 101)
+    let music = MusicAppRecorder(albumReads: [[old]])
+    let outcomes = try await withDependencies {
+      $0.musicAppClient.importViaWatchFolder = { await music.importViaWatchFolder($0, $1) }
+      $0.musicAppClient.readAlbumTracks = { await music.readAlbumTracks($0) }
+    } operation: {
+      try await Self.fastImporter.importTracks(plan: plan, watchFolder: Self.watchFolder, existingLibraryTracks: [old])
+    }
+    #expect(outcomes.map(\.status) == lengths.map { $0 == 101 ? .alreadyPresent : .dropped })
+    #expect(await music.droppedFiles().map(\.urls)
+      == [zip(plan.tracks, lengths).filter { $0.1 == 100 }.map(\.0.verificationFile)])
+  }
+
+  /// After the import, one new track for each waiting song confirms them all, whatever the lengths say.
+  @Test(arguments: [nil, 150.0])
+  func newSongsAreConfirmedWithoutMatchingLengths(lengthInMusic: Double?) async throws {
+    var mutable = makeMultiTrackConversionPlan()
+    for index in mutable.tracks.indices {
+      mutable.tracks[index].tags.title = "Intro"
+      mutable.tracks[index].tags.trackNumber = nil
+      mutable.tracks[index].sourceTags = lengthInMusic.map { _ in AudioTags(durationSeconds: 100) }
+    }
+    let plan = mutable
+    let refs = ["old", "a", "b"].map {
+      ImportedTrackRef(id: $0, title: "Intro", album: plan.albumTitle, durationSeconds: lengthInMusic)
+    }
+    let music = MusicAppRecorder(albumReads: [[refs[0], refs[1]], refs])
+    let outcomes = try await withDependencies {
+      $0.musicAppClient.importViaWatchFolder = { await music.importViaWatchFolder($0, $1) }
+      $0.musicAppClient.readAlbumTracks = { await music.readAlbumTracks($0) }
+    } operation: {
+      try await Self.fastImporter.importTracks(
+        plan: plan, watchFolder: Self.watchFolder, existingLibraryTracks: [refs[0]])
+    }
+    #expect(outcomes.map(\.status) == [.imported, .imported])
+    #expect(Set(outcomes.compactMap { $0.libraryRef?.id }) == ["a", "b"])
+    #expect(await music.readCount() == 2)
+  }
+
+  @Test
+  func identicalSongsImportOnlyTheMissingDurationAndWaitForNewIDs() async throws {
+    var plan = makeMultiTrackConversionPlan()
+    for index in plan.tracks.indices {
+      plan.tracks[index].tags.title = "Intro"
+      plan.tracks[index].tags.trackNumber = nil
+      plan.tracks[index].sourceTags = AudioTags(durationSeconds: index == 0 ? 100 : 200)
+    }
+    let old = ImportedTrackRef(id: "old", title: "Intro", album: plan.albumTitle, durationSeconds: 101)
+    let new = ImportedTrackRef(id: "new", title: "Intro", album: plan.albumTitle, durationSeconds: 199)
+    let music = MusicAppRecorder(albumReads: [[old], [old, new]])
+    let outcomes = try await withDependencies {
+      $0.musicAppClient.importViaWatchFolder = { await music.importViaWatchFolder($0, $1) }
+      $0.musicAppClient.readAlbumTracks = { await music.readAlbumTracks($0) }
+    } operation: {
+      try await Self.fastImporter.importTracks(plan: plan, watchFolder: Self.watchFolder, existingLibraryTracks: [old])
+    }
+    #expect(outcomes.map(\.status) == [.alreadyPresent, .imported])
+    #expect(outcomes.map { $0.libraryRef?.id } == ["old", "new"])
+    #expect(await music.droppedFiles().map(\.urls) == [[plan.tracks[1].verificationFile]])
+    #expect(await music.readCount() == 2)
+  }
+
+  @Test
+  func identicalNewSongsWaitUntilBothAreVisible() async throws {
+    var plan = makeMultiTrackConversionPlan()
+    for index in plan.tracks.indices {
+      plan.tracks[index].tags.title = "Intro"
+      plan.tracks[index].tags.trackNumber = nil
+      plan.tracks[index].sourceTags = AudioTags(durationSeconds: index == 0 ? 100 : 200)
+    }
+    let a = ImportedTrackRef(id: "a", title: "Intro", album: plan.albumTitle, durationSeconds: 101)
+    let b = ImportedTrackRef(id: "b", title: "Intro", album: plan.albumTitle, durationSeconds: 199)
+    let music = MusicAppRecorder(albumReads: [[a], [b, a]])
+    let outcomes = try await withDependencies {
+      $0.musicAppClient.importViaWatchFolder = { await music.importViaWatchFolder($0, $1) }
+      $0.musicAppClient.readAlbumTracks = { await music.readAlbumTracks($0) }
+    } operation: {
+      try await Self.fastImporter.importTracks(plan: plan, watchFolder: Self.watchFolder, existingLibraryTracks: [])
+    }
+    #expect(outcomes.map { $0.libraryRef?.id } == ["a", "b"])
+    #expect(await music.readCount() == 2)
+  }
+
+  @Test
   func reportsAlreadyPresentTracksWithoutDropping() async throws {
     let plan = makeMultiTrackConversionPlan()
     let existing = plan.tracks.map(libraryRef(for:))

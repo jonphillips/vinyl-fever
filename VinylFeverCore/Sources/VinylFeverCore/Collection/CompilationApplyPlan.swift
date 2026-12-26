@@ -87,7 +87,8 @@ public struct CompilationApplyPlan: Equatable, Sendable {
     .map { file in
       let current = currentTagsByFileID[file.id] ?? AudioTags()
       let artwork: ArtworkDecision = current.hasEmbeddedArtwork ? .keepExisting : .applyFallback
-      let compilationDelta = Self.proposedTags(entry: entry, current: current, commentsNote: commentsNote)
+      let compilationDelta = Self.proposedTags(
+        entry: entry, current: current, filename: file.url, commentsNote: commentsNote)
       let proposed = RecipeTagMerge.merge(
         compilation: compilationDelta,
         recipes: recipeDeltasByFileID[file.id] ?? []
@@ -100,7 +101,9 @@ public struct CompilationApplyPlan: Equatable, Sendable {
         proposed: proposed,
         artwork: artwork,
         fallbackArtworkURL: artwork == .applyFallback ? fallbackArtworkURL?.standardizedFileURL : nil,
-        diffs: Self.diffs(current: current, proposed: proposed, artwork: artwork)
+        diffs: Self.diffs(
+          current: current, proposed: proposed, artwork: artwork,
+          filenameTitle: compilationDelta.title == proposed.title ? compilationDelta.title : nil)
       )
     }
     self.init(entry: entry, sourceRoot: sourceRoot, workingDirectory: workingDirectory, tracks: tracks)
@@ -122,6 +125,7 @@ public struct CompilationApplyPlan: Equatable, Sendable {
   private static func proposedTags(
     entry: CompilationAlbum,
     current: AudioTags,
+    filename: URL,
     commentsNote: String?
   ) -> ProposedTags {
     let grouping = mergedGrouping(existing: current.grouping, addedTokens: entry.ruleset.groupingTokens)
@@ -136,6 +140,8 @@ public struct CompilationApplyPlan: Equatable, Sendable {
       clearedFields.formUnion([.trackNumber, .trackTotal, .discNumber])
     }
     return ProposedTags(
+      title: current.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        ? nil : filename.deletingPathExtension().lastPathComponent,
       album: entry.identity.album,
       albumArtist: entry.identity.albumArtist,
       grouping: grouping,
@@ -151,7 +157,8 @@ public struct CompilationApplyPlan: Equatable, Sendable {
   private static func diffs(
     current: AudioTags,
     proposed: ProposedTags,
-    artwork: ArtworkDecision
+    artwork: ArtworkDecision,
+    filenameTitle: String?
   ) -> [CompilationTagDiff] {
     var diffs = [
       CompilationTagDiff(field: "Album", current: current.album, proposed: proposed.album),
@@ -182,6 +189,9 @@ public struct CompilationApplyPlan: Equatable, Sendable {
         proposed: artwork == .keepExisting ? "Keep existing" : "Apply fallback"
       ),
     ]
+    if let title = filenameTitle, title != current.title {
+      diffs.insert(CompilationTagDiff(field: "Title", current: current.title, proposed: title), at: 0)
+    }
     if proposed.comments != nil {
       diffs.insert(
         CompilationTagDiff(field: "Comments", current: current.comments, proposed: proposed.comments),

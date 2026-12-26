@@ -17,24 +17,7 @@ private struct LiveShowFolderScanner {
     let root = root.standardizedFileURL
     let contents = try directoryContents(at: root)
       .filter(isRegularFile)
-    let allFiles = try recursiveFiles(at: root)
-
-    let audioFiles = allFiles
-      .compactMap { url -> ScannedAudioFile? in
-        guard let format = AudioFormat(pathExtension: url.pathExtension) else {
-          return nil
-        }
-        let sortKey = relativePath(for: url, root: root)
-        return ScannedAudioFile(
-          id: uuid(),
-          url: url,
-          format: format,
-          sortKey: sortKey
-        )
-      }
-      .sorted { lhs, rhs in
-        lhs.sortKey.localizedStandardCompare(rhs.sortKey) == .orderedAscending
-      }
+    let audioFiles = try audioFiles(in: root)
 
     return ScannedShowFolder(
       root: root,
