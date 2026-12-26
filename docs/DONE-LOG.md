@@ -1,5 +1,11 @@
 # Done log
 
+## 2026-12-25 — Reopened shows and busy appends keep what Jon did (`effort/shows-and-appends`)
+
+- **Result:** Reopened shows retain their original files and selected source, and stale normalization cannot replace another review. Collection appends retain their preview while drops wait in the Inbox, supply missing titles, and match distinct Music tracks by duration.
+- **Verification:** Ran against 48de04b (pushed to origin/effort/shows-and-appends). Passed: xcodebuild -scheme VinylFeverMobile -destination platform=iOS Simulator,name=iPhone 18 Pro -skipMacroValidation -onlyUsePackageVersionsFromResolvedFile test; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation -onlyUsePackageVersionsFromResolvedFile test; swift test --package-path VinylFeverCore; scripts/check-drift.sh; xcodebuild -scheme VF Listening Poller -destination platform=macOS -skipMacroValidation -onlyUsePackageVersionsFromResolvedFile CODE_SIGNING_ALLOWED=NO build; xcodebuild -scheme VinylFeverMobile -destination generic/platform=iOS Simulator -skipMacroValidation -onlyUsePackageVersionsFromResolvedFile build-for-testing; xcodebuild -scheme VinylFever -destination platform=macOS -skipMacroValidation -onlyUsePackageVersionsFromResolvedFile build-for-testing. Failed: none. 397 core, 169 Mac and 214 mobile tests passed; drift checks passed.
+- **Waits:** 8 polls (0 short), 0.8M of 8.0M input
+
 ## 2026-12-24 — Imports lose nothing (`effort/imports-lose-nothing`)
 
 - **Result:** A finished Inbox append removes only the files it imported, so a song dropped during the run stays queued. Appends with no title recipe are matched in Music on the file title, and a different artist or album artist is no longer treated as already in Music. Try Again after a failed Music check no longer imports a live show twice. Discs that share filenames get separate copies. Files whose tags cannot be read are left out of an append and named in the preview.

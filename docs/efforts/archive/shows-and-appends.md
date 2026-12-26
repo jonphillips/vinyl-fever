@@ -7,7 +7,7 @@ gets its filename as its title, and two songs with the same name in one append a
 
 Takes `docs/bugs.md` **built-show-reopen**, **source-lost-on-reopen**, **notes-wrong-show**, **drop-resets-running-append**,
 **untagged-append-unrecognized**, **identical-songs-in-one-append**. Branch `effort/shows-and-appends`. One PR, no
-migration. The first three have failing tests in [the hunt](../reviews/2026-12-24-bug-hunt.md): copy each one in, see it
+migration. The first three have failing tests in [the hunt](../../reviews/2026-12-24-bug-hunt.md): copy each one in, see it
 fail, then fix it. Write the others the same way, test first. All fixtures are invented: the repo is public.
 
 ## Live Shows
