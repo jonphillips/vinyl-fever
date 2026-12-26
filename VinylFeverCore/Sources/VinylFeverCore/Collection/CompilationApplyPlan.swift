@@ -87,7 +87,8 @@ public struct CompilationApplyPlan: Equatable, Sendable {
     .map { file in
       let current = currentTagsByFileID[file.id] ?? AudioTags()
       let artwork: ArtworkDecision = current.hasEmbeddedArtwork ? .keepExisting : .applyFallback
-      let compilationDelta = Self.proposedTags(entry: entry, current: current, commentsNote: commentsNote)
+      let compilationDelta = Self.proposedTags(
+        entry: entry, current: current, filename: file.url, commentsNote: commentsNote)
       let proposed = RecipeTagMerge.merge(
         compilation: compilationDelta,
         recipes: recipeDeltasByFileID[file.id] ?? []
@@ -122,6 +123,7 @@ public struct CompilationApplyPlan: Equatable, Sendable {
   private static func proposedTags(
     entry: CompilationAlbum,
     current: AudioTags,
+    filename: URL,
     commentsNote: String?
   ) -> ProposedTags {
     let grouping = mergedGrouping(existing: current.grouping, addedTokens: entry.ruleset.groupingTokens)
@@ -136,6 +138,8 @@ public struct CompilationApplyPlan: Equatable, Sendable {
       clearedFields.formUnion([.trackNumber, .trackTotal, .discNumber])
     }
     return ProposedTags(
+      title: current.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        ? nil : filename.deletingPathExtension().lastPathComponent,
       album: entry.identity.album,
       albumArtist: entry.identity.albumArtist,
       grouping: grouping,
@@ -182,6 +186,9 @@ public struct CompilationApplyPlan: Equatable, Sendable {
         proposed: artwork == .keepExisting ? "Keep existing" : "Apply fallback"
       ),
     ]
+    if let title = proposed.title, title != current.title {
+      diffs.insert(CompilationTagDiff(field: "Title", current: current.title, proposed: title), at: 0)
+    }
     if proposed.comments != nil {
       diffs.insert(
         CompilationTagDiff(field: "Comments", current: current.comments, proposed: proposed.comments),

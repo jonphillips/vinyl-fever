@@ -291,12 +291,58 @@ public enum MusicLibraryMatcher {
     plan: ConversionPlan,
     libraryTracks: [ImportedTrackRef]
   ) -> LibraryResolutionResult {
-    LibraryResolutionResult(
+    var results: [ConversionTrackPlan.ID: LibraryTrackResolution] = [:]
+    var used: Set<String> = []
+    for track in plan.tracks {
+      let matches = libraryTracks.filter {
+        $0.locationPath == ImportedTrackRef.normalizedFilePath(track.verificationFile) && !used.contains($0.id)
+      }
+      if let match = resolution(track: track, matches: matches, strategy: .location), let ref = match.libraryRef {
+        results[track.id] = match
+        used.insert(ref.id)
+      }
+    }
+    let remaining = plan.tracks.filter { results[$0.id] == nil }
+    let candidates = Dictionary(uniqueKeysWithValues: remaining.map { track in
+      (track.id, fallbackMatches(track: track, libraryTracks: libraryTracks).filter { !used.contains($0.id) })
+    })
+    let counts = Dictionary(grouping: candidates.values.flatMap { $0 }, by: \.id).mapValues(\.count)
+    for track in remaining {
+      let matches = candidates[track.id] ?? []
+      if matches.count == 1, let ref = matches.first, counts[ref.id] == 1 {
+        results[track.id] = resolution(track: track, matches: matches, strategy: .albumTrackTitle)
+        used.insert(ref.id)
+      }
+    }
+    // Shared metadata can describe several distinct songs. Only pair them when lengths agree.
+    let pairs: [(track: ConversionTrackPlan, ref: ImportedTrackRef, distance: Double)] =
+      remaining.filter { results[$0.id] == nil }.flatMap { track in
+        (candidates[track.id] ?? []).compactMap { ref in
+          guard let a = track.sourceTags?.durationSeconds, let b = ref.durationSeconds,
+            abs(a - b) <= 2, (counts[ref.id] ?? 0) > 1 else { return nil }
+          return (track, ref, abs(a - b))
+        }
+      }.sorted {
+        if $0.distance != $1.distance { return $0.distance < $1.distance }
+        if $0.track.id != $1.track.id { return $0.track.id.uuidString < $1.track.id.uuidString }
+        return $0.ref.id < $1.ref.id
+      }
+    for pair in pairs where results[pair.track.id] == nil && !used.contains(pair.ref.id) {
+      results[pair.track.id] = resolution(track: pair.track, matches: [pair.ref], strategy: .albumTrackTitle)
+      used.insert(pair.ref.id)
+    }
+    for track in remaining where results[track.id] == nil {
+      let matches = (candidates[track.id] ?? []).filter { !used.contains($0.id) }
+      if matches.count > 1 {
+        results[track.id] = resolution(track: track, matches: matches, strategy: .albumTrackTitle)
+      } else {
+        results[track.id] = unresolved(track: track, failure: .notFound)
+      }
+    }
+    return LibraryResolutionResult(
       albumTitle: plan.albumTitle,
       libraryTracks: libraryTracks,
-      trackResolutions: plan.tracks.map { track in
-        resolve(track: track, libraryTracks: libraryTracks)
-      }
+      trackResolutions: plan.tracks.compactMap { results[$0.id] }
     )
   }
 
@@ -315,20 +361,24 @@ public enum MusicLibraryMatcher {
       return locationResolution
     }
 
+    return resolution(
+      track: track, matches: fallbackMatches(track: track, libraryTracks: libraryTracks),
+      strategy: .albumTrackTitle
+    ) ?? unresolved(track: track, failure: .notFound)
+  }
+
+  private static func fallbackMatches(
+    track: ConversionTrackPlan, libraryTracks: [ImportedTrackRef]
+  ) -> [ImportedTrackRef] {
     let expectedAlbum = AudioTagVerifier.normalizedMetadataString(track.tags.album)
     let expectedTitle = comparable(track.titleInMusic)
-    let fallbackMatches = libraryTracks.filter { libraryTrack in
+    return libraryTracks.filter { libraryTrack in
       AudioTagVerifier.normalizedMetadataString(libraryTrack.album) == expectedAlbum &&
         libraryTrack.trackNumber == track.tags.trackNumber &&
         comparable(libraryTrack.title) == expectedTitle &&
         agrees(track.tags.artist ?? track.sourceTags?.artist, libraryTrack.artist) &&
         agrees(track.tags.albumArtist, libraryTrack.albumArtist)
     }
-    return resolution(
-      track: track,
-      matches: fallbackMatches,
-      strategy: .albumTrackTitle
-    ) ?? unresolved(track: track, failure: .notFound)
   }
 
   /// Two names disagree only when both are known.

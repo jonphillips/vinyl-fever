@@ -26,6 +26,7 @@ struct CollectionsView: View {
           seedFolder: openSeedFolder
         )
         InboxSummarySection(
+          isRunning: model.isCompilationAppendRunning,
           summary: model.inboxSummary,
           filesByAlbumID: model.inboxFilesByAlbumID,
           albums: albums,
@@ -70,6 +71,7 @@ struct CollectionsView: View {
             artworkRepairState: model.compilationArtworkRepairState,
             conversionState: model.compilationConversionState,
             importState: model.compilationImportState,
+            isAppendRunning: model.isCompilationAppendRunning,
             isInboxSourced: model.isAppendSourcedFromInbox(album: selectedAlbum),
             revealWorkingFolder: {
               Task {
@@ -131,14 +133,7 @@ struct CollectionsView: View {
       guard oldValue != newValue else {
         return
       }
-      let defaultGrouping = newValue
-        .flatMap { id in albums.first { $0.id == id } }
-        .map { $0.ruleset.groupingTokens.joined(separator: CompilationRuleset.groupingDelimiter) }
-        ?? ""
-      model.clearCompilationAppendScratch(defaultGrouping: defaultGrouping)
-      model.compilationApplyPlan = nil
-      model.compilationAppendFolder = nil
-      model.compilationAppendAlbumID = nil
+      model.collectionSelectionChanged(to: newValue.flatMap { id in albums.first { $0.id == id } })
     }
     .onChange(of: albums.map(\.id)) { _, albumIDs in clearSelectionIfDeleted(albumIDs: albumIDs) }
     .toolbar {
@@ -195,7 +190,8 @@ struct CollectionsView: View {
   /// tracks it) and hand the URLs to the Inbox-backed append rail.
   private func stageDroppedFiles(onto album: CompilationAlbum, urls: [URL]) {
     selectedAlbumID = album.id
-    Task {
+    Task { @MainActor in
+      await Task.yield()
       await model.stageDroppedFilesForAppend(entry: album, files: urls)
     }
   }
@@ -278,6 +274,7 @@ private struct CollectionHeader: View {
 /// abandoning a queue without appending. An entry whose `albumID` no longer resolves against
 /// the registry (a since-deleted album) renders as "Unknown album" and is still clearable.
 private struct InboxSummarySection: View {
+  let isRunning: Bool
   let summary: [InboxAlbumSummary]
   let filesByAlbumID: [CompilationAlbum.ID: [URL]]
   let albums: [CompilationAlbum]
@@ -303,6 +300,7 @@ private struct InboxSummarySection: View {
             ForEach(summary) { entry in
               let album = albums.first { $0.id == entry.albumID }
               InboxSummaryRow(
+                isRunning: isRunning,
                 album: album,
                 fileCount: entry.fileCount,
                 files: filesByAlbumID[entry.albumID] ?? [],
@@ -318,6 +316,7 @@ private struct InboxSummarySection: View {
 }
 
 private struct InboxSummaryRow: View {
+  let isRunning: Bool
   let album: CompilationAlbum?
   let fileCount: Int
   let files: [URL]
@@ -358,6 +357,7 @@ private struct InboxSummaryRow: View {
             isConfirmingResume = true
           }
           .buttonStyle(.borderless)
+          .disabled(isRunning)
           .confirmationDialog(
             "Resume \(fileCount) staged file\(fileCount == 1 ? "" : "s")?",
             isPresented: $isConfirmingResume
@@ -378,6 +378,7 @@ private struct InboxSummaryRow: View {
           isConfirmingClear = true
         }
         .buttonStyle(.borderless)
+        .disabled(isRunning)
         .confirmationDialog(
           "Clear the staged queue for \(title ?? "this album")?",
           isPresented: $isConfirmingClear
@@ -774,6 +775,7 @@ private struct CompilationAppendSection: View {
   let artworkRepairState: CompilationArtworkRepairState
   let conversionState: ConversionRunState
   let importState: LibraryImportState
+  let isAppendRunning: Bool
   /// Whether the queue behind this preview is the album's drop-staged Inbox (vs. a picked
   /// folder). Gates the destructive per-item Remove — only app-owned staged copies are removable.
   let isInboxSourced: Bool
@@ -817,6 +819,7 @@ private struct CompilationAppendSection: View {
               policies: policies,
               setPolicy: setPolicy
             )
+            .disabled(isRunning)
             if folder != nil {
               VStack(alignment: .leading, spacing: 8) {
                 Text("This append only")
@@ -839,6 +842,7 @@ private struct CompilationAppendSection: View {
                   .font(.caption)
                   .foregroundStyle(.secondary)
               }
+              .disabled(isRunning)
             }
           }
           Spacer()
@@ -846,6 +850,7 @@ private struct CompilationAppendSection: View {
             Button(action: appendFolder) {
               Label("Append Folder", systemImage: "plus")
             }
+            .disabled(isRunning)
             Button(action: setCover) {
               Label("Set Cover…", systemImage: "photo")
             }
@@ -963,7 +968,7 @@ private struct CompilationAppendSection: View {
   }
 
   private var isRunning: Bool {
-    applyState.isRunning ||
+    isAppendRunning || applyState.isRunning ||
       artworkRepairState.isRunning ||
       conversionState.isRunning ||
       importState.isRunning

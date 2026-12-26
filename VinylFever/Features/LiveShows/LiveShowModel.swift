@@ -59,6 +59,7 @@ final class LiveShowModel {
 
   @ObservationIgnored private var setlistAutosaveTask: Task<Void, Never>?
   @ObservationIgnored private var isLoadingSetlistDraft = false
+  @ObservationIgnored private var normalizationRequestID = 0
 
   /// The one-second delay is the M28 S1 autosave debounce from the accepted brief.
   private static let setlistAutosaveDebounce = Duration.seconds(1)
@@ -354,6 +355,7 @@ final class LiveShowModel {
 
   func scanShowFolder(at url: URL) async {
     guard !isRunActive else { return }
+    normalizationRequestID += 1
     didCleanUpProducedFolders = false
     runGoal = .music
     importConfirmationMessage = ""
@@ -440,6 +442,8 @@ final class LiveShowModel {
   /// state. Clears the folder, the raw + parsed setlist, per-file metadata, and every
   /// run state. (No persistent imported-show list — that's out of scope for M6.)
   func clearScannedShow() {
+    normalizationRequestID += 1
+    setlistNormalizationState = .idle
     scannedShowFolder = nil
     scanErrorMessage = nil
     setlistInput = ""
@@ -485,11 +489,12 @@ final class LiveShowModel {
 
   private func readSetlistOnOpen() async {
     guard let folder = scannedShowFolder else { return }
+    let requestID = normalizationRequestID
     let workingURL = folder.root
       .appendingPathComponent(ApplyPlan.workingDirectoryName, isDirectory: true)
       .appendingPathComponent("setlist.txt")
     let workingExists = (try? await fileOperationClient.fileExists(workingURL)) == true
-    guard scannedShowFolder?.root == folder.root else { return }
+    guard normalizationRequestID == requestID else { return }
     let workingCandidate: SetlistSourceCandidate? = if workingExists,
       let text = try? loadTextFile(at: workingURL)
     {
@@ -537,17 +542,20 @@ final class LiveShowModel {
       return
     }
     setlistNormalizationState = .running
+    normalizationRequestID += 1
+    let requestID = normalizationRequestID
     do {
       let result = try await setlistNormalizer.normalize(candidate.text)
-      guard scannedShowFolder?.root == folder.root else { return }
+      guard normalizationRequestID == requestID else { return }
       setlistNormalizationState = .completed(result)
       loadSetlistDraft(result.draft, origin: .readWithAI(result))
       syncSelectedSourceLabel(to: result.draft.tags.source)
       setlistErrorMessage = nil
     } catch is CancellationError {
+      guard normalizationRequestID == requestID else { return }
       setlistNormalizationState = .idle
     } catch {
-      guard scannedShowFolder?.root == folder.root else { return }
+      guard normalizationRequestID == requestID else { return }
       setlistNormalizationState = .failed(error.localizedDescription)
       setlistErrorMessage = error.localizedDescription
       loadSetlistDraft(filenameDraft(for: folder), origin: .filenames)
@@ -635,15 +643,20 @@ final class LiveShowModel {
     }
 
     setlistNormalizationState = .running
+    normalizationRequestID += 1
+    let requestID = normalizationRequestID
     do {
       let result = try await setlistNormalizer.normalize(rawInput)
+      guard normalizationRequestID == requestID else { return }
       setlistNormalizationState = .completed(result)
       loadSetlistDraft(result.draft, origin: .readWithAI(result))
       syncSelectedSourceLabel(to: result.draft.tags.source)
       setlistErrorMessage = nil
     } catch is CancellationError {
+      guard normalizationRequestID == requestID else { return }
       setlistNormalizationState = .idle
     } catch {
+      guard normalizationRequestID == requestID else { return }
       setlistNormalizationState = .failed(error.localizedDescription)
     }
   }

@@ -208,6 +208,61 @@ struct LiveShowModelTests {
     #expect(model.scannedShowFolder == fixture.folder)
   }
 
+  /// Bug hunt: notes pasted for show A are still with the AI when Jon opens show B.
+  /// A's answer must not replace B's saved review.
+  @Test(arguments: [false, true])
+  func pastedNotesForOneShowDoNotOverwriteTheNextShowsSavedReview(reopenFirst: Bool) async throws {
+    let showA = try Fixture(text: "ARTIST: A\nALBUM: Album A\n\nSong A\n", audioNames: ["01.flac"], rootName: "show-a")
+    let showB = try Fixture(text: "ARTIST: B\nALBUM: Album B\n\nSong B\n", audioNames: ["01.flac"], rootName: "show-b")
+    defer { showA.remove(); showB.remove() }
+    let savedB = showB.root.appendingPathComponent("Working/setlist.txt")
+    try FileManager.default.createDirectory(at: savedB.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("ARTIST: B\nALBUM: Album B\n\nCorrected by Jon\n".utf8).write(to: savedB)
+
+    let clock = TestClock()
+    let (started, startedContinuation) = AsyncStream.makeStream(of: Void.self)
+    let (release, releaseContinuation) = AsyncStream.makeStream(of: Void.self)
+    let answerForA = Self.normalizationResult()
+    let model = withDependencies {
+      $0.fileSystemClient.isDirectory = { _ in true }
+      $0.fileSystemClient.scanShowFolder = { $0 == showA.root ? showA.folder : showB.folder }
+      $0.fileOperationClient.fileExists = { FileManager.default.fileExists(atPath: $0.path) }
+      $0.fileOperationClient.createDirectory = {
+        try FileManager.default.createDirectory(at: $0, withIntermediateDirectories: true)
+      }
+      $0.fileOperationClient.writeData = { data, url in try data.write(to: url) }
+      $0.apiKeyStore = .testValue
+      $0.apiKeyStore.setKey("sk-ant-test", for: .anthropic)
+      $0.uuid = .incrementing
+      $0.continuousClock = clock
+      $0.setlistNormalizer.normalize = { _ in
+        startedContinuation.yield()
+        for await _ in release { break }
+        return answerForA
+      }
+    } operation: { LiveShowModel() }
+
+    await Self.scan(model, at: showA.root)
+    model.setlistInput = "raw trading notes for show A\n01 something\n"
+    let paste = Task { await model.parseSetlistInput() }
+    for await _ in started { break }
+    #expect(!model.isRunActive)
+    await Self.scan(model, at: showB.root)
+    #expect(model.setlistDraft?.tracks.map(\.title) == ["Corrected by Jon"])
+    if reopenFirst { await Self.scan(model, at: showA.root) }
+
+    releaseContinuation.yield()
+    await paste.value
+    #expect(model.scannedShowFolder?.root == (reopenFirst ? showA.root : showB.root))
+    #expect(model.setlistDraft?.tracks.map(\.title) != answerForA.draft.tracks.map(\.title))
+
+    for _ in 0..<20 { await Task.yield() }
+    await clock.advance(by: .seconds(2))
+    for _ in 0..<20 { await Task.yield() }
+    let onDisk = try String(contentsOf: savedB, encoding: .utf8)
+    #expect(onDisk.contains("Corrected by Jon"), "show B's saved review is now: \(onDisk)")
+  }
+
   @Test
   func formattedCandidateParsesWithoutCallingNormalizer() async throws {
     let fixture = try Fixture(text: "ARTIST: Artist\nALBUM: Album\n\nSong\n")

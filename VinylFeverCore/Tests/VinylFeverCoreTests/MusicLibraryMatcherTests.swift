@@ -84,6 +84,54 @@ struct MusicLibraryMatcherTests {
   }
 
   @Test
+  func untaggedAppendWritesAndRecognizesFilenameTitle() {
+    let root = URL(filePath: "/Inbox/keepers", directoryHint: .isDirectory)
+    let file = ScannedAudioFile(id: UUID(1), url: root.appending(path: "Song.m4a"), format: .m4a, sortKey: "Song.m4a")
+    let plan = CompilationApplyPlan(
+      entry: CompilationAlbum(id: UUID(4), name: "Keepers",
+        identity: AlbumIdentity(album: "Keepers", albumArtist: "Various Artists")),
+      sourceRoot: root, files: [file], currentTagsByFileID: [file.id: AudioTags(title: "  ", hasAudioStream: true)])
+    #expect(plan.tracks[0].proposed.title == "Song")
+    #expect(plan.tracks[0].diffs.contains { $0.field == "Title" && $0.proposed == "Song" })
+    let conversion = ConversionPlan(applyPlan: ApplyPlan(compilationPlan: plan))
+    let music = ImportedTrackRef(id: "new", title: "Song", album: "Keepers", albumArtist: "Various Artists")
+    #expect(MusicLibraryMatcher.resolve(plan: conversion, libraryTracks: [music]).didResolveAll)
+  }
+
+  @Test
+  func sameNamedTracksUseDistinctLibraryMatchesByDuration() {
+    var plan = makeConversionPlan(format: .flac)
+    let first = plan.tracks[0]
+    var second = first
+    second = ConversionTrackPlan(id: UUID(99), sourceFile: first.sourceFile,
+      workingFile: first.workingFile, outputFile: first.outputFile.appendingPathExtension("second"),
+      tags: first.tags, trackTotal: first.trackTotal, coverURL: first.coverURL, action: first.action,
+      sourceTags: AudioTags(durationSeconds: 200))
+    plan.tracks[0].sourceTags = AudioTags(durationSeconds: 100)
+    plan.tracks.append(second)
+    let a = ImportedTrackRef(id: "a", title: first.tags.title, album: first.tags.album,
+      trackNumber: first.tags.trackNumber, durationSeconds: 101)
+    let b = ImportedTrackRef(id: "b", title: first.tags.title, album: first.tags.album,
+      trackNumber: first.tags.trackNumber, durationSeconds: 199)
+    let result = MusicLibraryMatcher.resolve(plan: plan, libraryTracks: [b, a])
+    #expect(result.trackResolutions.map { $0.libraryRef?.id } == ["a", "b"])
+    let partial = MusicLibraryMatcher.resolve(plan: plan, libraryTracks: [a])
+    #expect(partial.trackResolutions.filter { $0.libraryRef != nil }.count == 1)
+  }
+
+  @Test
+  func sameNamedTracksWithoutDurationsStayUnresolved() {
+    var plan = makeConversionPlan(format: .flac)
+    let first = plan.tracks[0]
+    plan.tracks.append(ConversionTrackPlan(id: UUID(99), sourceFile: first.sourceFile,
+      workingFile: first.workingFile, outputFile: first.outputFile.appendingPathExtension("second"),
+      tags: first.tags, trackTotal: first.trackTotal, coverURL: first.coverURL, action: first.action))
+    let music = ImportedTrackRef(id: "a", title: first.tags.title, album: first.tags.album,
+      trackNumber: first.tags.trackNumber)
+    #expect(MusicLibraryMatcher.resolve(plan: plan, libraryTracks: [music]).resolvedCount == 0)
+  }
+
+  @Test
   func leavesAmbiguousFallbackMatchesUnresolved() {
     let plan = makeConversionPlan(format: .flac)
     let track = plan.tracks[0]
