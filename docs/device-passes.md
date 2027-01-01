@@ -1,12 +1,11 @@
 # Device passes
 
 **Status:** Jon's list of owed real-device gates and held setup steps (jon-platform ADR-0005 D1).
-**Summary:** Everything Jon owes before a slice counts as verified, in one place. `NEXT_UP.md`'s
-**Owed** line points here, and `jon-platform/scripts/outstanding` lists the sections.
+**Summary:** Everything Jon owes before a slice counts as verified, in one place.
+`jon-platform/scripts/outstanding` lists the sections.
 
 The executor never reads this file. A gate's full steps live in its milestone's slice section,
-and this list names it and says where. When a gate passes, its line is deleted here and the pass
-goes in `DONE-LOG.md`.
+and this list names it and says where. When a gate passes, its line is deleted here.
 
 ## Device gates owed
 
@@ -43,8 +42,7 @@ daily use, and checks a file can answer moved to *Read from the files*, below.
 
 ## Read from the files (the architect)
 
-No sitting: the architect reads these on the mini and deletes each line with a DONE-LOG note. Jon's part, if
-any, is named.
+No sitting: the architect reads these on the mini and deletes each line. Jon's part, if any, is named.
 
 - **M17 S2:** a finished week (2026-11-20's) in `kept_and_passed` matches the ledger and the snapshot
   ([M17](milestones/archive/M17-taste-intelligence.md)).
@@ -86,8 +84,8 @@ any, is named.
 
 The gates above, as five sittings, rewritten 2026-12-12 after the triage. Each step ends with the gates it
 serves, and a gate clears once every step that names it passes. Report a sitting as "all pass", or give the step
-numbers that didn't, with a screenshot. The architect then deletes the cleared lines in a plan PR, with a DONE-LOG
-note. Steps are written as paragraphs, not a list, so `jon-todo` counts only the gates.
+numbers that didn't, with a screenshot. The architect then deletes the cleared lines in a plan PR.
+Steps are written as paragraphs, not a list, so the scripts that count gates see only the gates.
 
 ### 1 · The Macs (laptop and mini, about 30 minutes, plus a next-day step)
 
