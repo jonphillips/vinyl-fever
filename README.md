@@ -6,7 +6,7 @@ definitions, and metadata repair before and after Apple Music import. It also gi
 stages playlists from chat for review.
 
 **Status: in daily use.** Active work is in [docs/NEXT_UP.md](docs/NEXT_UP.md), and finished
-work is in [docs/DONE-LOG.md](docs/DONE-LOG.md).
+work is in the merged PRs (until 2027, also in [docs/DONE-LOG.md](docs/DONE-LOG.md)).
 
 ## Set up a Mac
 
